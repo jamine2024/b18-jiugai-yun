@@ -25,7 +25,7 @@
     var html = '';
     B18.SCREEN_LIST.forEach(function (item, i) {
       var active = item.id === activeId;
-      var done = i < doneIdx && !active;
+      var done = i <= doneIdx && !active;
       var cls = 'step' + (active ? ' is-active' : '') + (done ? ' is-done' : '');
       html += '<a class="' + cls + '" href="#/' + item.id + '"' + (active ? ' aria-current="page"' : '') + '>' +
         '<span class="step-num">' + (done ? '✓' : (i + 1)) + '</span>' +
