@@ -332,6 +332,14 @@ async function main() {
   await waitFor("document.querySelector('[data-action=\"confirm-onsite\"]')", 'onsite pre-confirm');
   await shot('06-onsite-pre');
 
+  // v1.9.1：首屏「核查流程」卡（4 步状态 + 当前该点的按钮）—— 不滚动就能看到，不用再往下找「出具核查单」
+  const flowTop = await evaluate("(function(){var f=document.querySelector('[data-onsite-flow]'); if(!f) return null; var r=f.getBoundingClientRect(); return {top: Math.round(r.top + window.scrollY), bottom: Math.round(r.bottom + window.scrollY), vh: window.innerHeight, stage: f.getAttribute('data-stage'), steps: f.querySelectorAll('[data-flow-step]').length};})()");
+  ok(!!flowTop && flowTop.top < flowTop.vh, 'v1.9.1 首屏就有「核查流程」卡（top ' + (flowTop && flowTop.top) + ' < ' + (flowTop && flowTop.vh) + '）', flowTop);
+  ok(!!flowTop && flowTop.stage === 'record' && flowTop.steps === 4, 'v1.9.1 流程卡 4 步：① 现场核查 / ② 出具核查内容 / ③ 双方确认 / ④ 更新报价', flowTop);
+  ok(await evaluate("!!document.querySelector('[data-onsite-flow] [data-flow-action]') && document.querySelector('[data-onsite-flow] [data-flow-action]').disabled === true"), 'v1.9.1 未填全核查表：首屏「出具核查单」禁用');
+  ok(await evaluate("!!document.querySelector('[data-onsite-flow] [data-action=\"mark-checks-ok\"]') && !!document.querySelector('[data-onsite-flow] [data-scroll-to=\"onsite-checks-title\"]')"), 'v1.9.1 首屏流程卡里有「未记录项全部标为正常」与「去填核查表 ↓」');
+  ok((await evaluate("document.querySelector('[data-onsite-flow]').innerText")).includes('还有 8 项核查表未记录结论') || (await evaluate('document.body.innerText')).includes('还差 8 项'), 'v1.9.1 首屏流程卡写出还差几项');
+
   // v1.9 现场核查三步：① 核查表填全 → ② 出具核查内容 → ③ 双方确认 → 更新报价
   ok(await evaluate("document.querySelector('[data-action=\"confirm-onsite\"]').disabled === true"), '未出具核查单：双方确认并更新报价禁用');
   ok(await evaluate("!!document.querySelector('[data-action=\"issue-onsite-report\"]') && !!document.querySelector('[data-action=\"mark-checks-ok\"]')"), '现场页有「出具核查单」与一键标正常入口');
@@ -341,6 +349,10 @@ async function main() {
   ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 960, '出具后报价仍是 960');
   ok((await evaluate('B18.store.get().onsiteReport.quoteAfter')) === 1080, '核查单预览：960 → 1,080');
   ok((await evaluate('document.body.innerText')).includes('已出具 · 待双方确认'), '页面显示已出具 · 待双方确认');
+  ok((await evaluate("document.querySelector('[data-onsite-flow]').getAttribute('data-stage')")) === 'sign', 'v1.9.1 出具后流程卡进入「③ 待双方确认」');
+  ok((await evaluate("(document.querySelector('[data-onsite-flow] [data-onsite-flow-code]')||{innerText:''}).innerText")) === (await evaluate('B18.store.get().onsiteReport.code')), 'v1.9.1 流程卡显示 HC 单号');
+  ok(await evaluate("document.querySelector('[data-onsite-flow] [data-flow-action]').disabled === true"), 'v1.9.1 没签齐时首屏「双方确认并更新报价」也禁用');
+  ok((await evaluate("document.querySelector('[data-onsite-flow]').innerText")).includes('待业主 / 委托人确认'), 'v1.9.1 首屏流程卡列出「待业主 / 委托人确认」');
   ok(await evaluate("document.querySelector('[data-action=\"confirm-onsite\"]').disabled === true"), '还没双方确认：更新报价按钮仍禁用');
   ok((await evaluate('document.body.innerText')).includes('待业主 / 委托人确认') && (await evaluate('document.body.innerText')).includes('待现场核查人确认'), '按钮下逐条列出缺项原因');
   ok(await evaluate('document.querySelector("#sign-owner").disabled === false'), '已出具后客户可填写业主签字');
@@ -358,6 +370,16 @@ async function main() {
   ok((await evaluate('B18.store.get().build.orderCode')) === (await evaluate('B18.store.get().order.code')), '施工单挂订单号');
   ok(/^SG-\d{8}-\d{4}$/.test(await evaluate('B18.store.get().build.code')), '施工单号 SG-YYYYMMDD-NNNN');
   ok((await evaluate('document.body.innerText')).includes('去签合同'), '现场确认页出现去签合同入口');
+  // v1.9.1：已确认态——流程卡全完成、确认摘要（核查单 / 施工单 / 确认人 / 时间）、双方确认清单、没有可点的「撤回重出」
+  ok((await evaluate("document.querySelector('[data-onsite-flow]').getAttribute('data-stage')")) === 'done', 'v1.9.1 确认后流程卡 data-stage=done');
+  ok((await evaluate("document.querySelector('[data-onsite-flow]').innerText")).includes('去签合同') && (await evaluate("document.querySelector('[data-onsite-flow]').innerText")).includes('已更新 ¥1,080'), 'v1.9.1 确认后首屏流程卡：已更新 ¥1,080 + 去签合同');
+  const confMeta = await evaluate("(document.querySelector('[data-onsite-confirmed-meta]')||{innerText:''}).innerText.replace(/\\s+/g,' ')");
+  ok(confMeta.includes('核查单号') && confMeta.includes('HC-') && confMeta.includes('施工单号') && confMeta.includes('SG-') && confMeta.includes('确认人') && confMeta.includes('双方确认时间'), 'v1.9.1 确认摘要：核查单号 / 施工单号 / 确认人 / 双方确认时间', confMeta);
+  ok(await evaluate("document.querySelectorAll('[data-sign-status]').length === 4 && document.querySelectorAll('[data-sign-status].is-done').length === 4"), 'v1.9.1 双方确认状态清单 4 项全部已确认（业主 / 核查人 / 已说明 / 确认并更新报价）');
+  ok((await evaluate("document.querySelector('[data-sign-status=\"confirm\"]').innerText")).includes('¥960 → ¥1,080'), 'v1.9.1 确认状态清单写出报价 ¥960 → ¥1,080');
+  ok(await evaluate("document.querySelectorAll('[data-action=\"revoke-onsite-report\"]').length === 0 && document.querySelectorAll('[data-action=\"issue-onsite-report\"]').length === 0"), 'v1.9.1 已确认后没有「撤回重出」/「出具核查单」按钮');
+  const reportCardTxt = await evaluate("document.querySelector('[data-onsite-report]').innerText.replace(/\\s+/g,' ')");
+  ok(reportCardTxt.includes('核查单号') && reportCardTxt.includes('HC-') && reportCardTxt.includes('调整前 ¥960 → 调整后 ¥1,080') && reportCardTxt.includes('确认人'), 'v1.9.1 现场核查单：核查单号 / 出具人 / 调整前后报价 / 确认人', reportCardTxt.slice(0, 200));
   await shot('07-onsite-done');
 
   // v1.6：现场确认 → 合同签订（业务员生成 → 客户签甲方 → 业务员签乙方 → 合同生效才进施工）
@@ -1494,6 +1516,24 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await checkNoOverflow('375 v1.7 预约表单');
   await shot('54-v17-appointment-mobile');
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await evaluate('B18.actions.resetDemo()');
+
+  // v1.9.1：v1.8 旧记录（已现场确认、但没有核查单快照）——不出现「未出具」徽标，也不出现「出具核查单」/「撤回重出」按钮
+  await role('customer');
+  await evaluate("(function(){B18.actions.selectScheme('cream');B18.actions.generateEstimate();B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号',contact:'王女士',note:''});B18.actions.placeOrder();return true;})()");
+  await goto('#/onsite');
+  await role('manager');
+  await confirmOnsiteByUi('v1.9.1 旧记录前置');
+  await evaluate("(function(){var s=JSON.parse(localStorage.getItem(B18.STORAGE_KEY)); delete s.onsiteReport; localStorage.setItem(B18.STORAGE_KEY, JSON.stringify(s)); location.reload(); return true;})()");
+  await sleep(500);
+  await waitFor("document.readyState==='complete' && !!window.B18 && B18.store.get().onsiteConfirmed===true && !B18.store.get().onsiteReport", 'v191 legacy state loaded');
+  await role('manager');
+  await goto('#/onsite');
+  await waitFor("!!document.querySelector('[data-onsite-flow]')", 'v191 legacy onsite rendered');
+  ok((await evaluate("document.querySelector('[data-onsite-flow]').getAttribute('data-stage')")) === 'done', 'v1.9.1 旧记录：流程卡 stage=done');
+  ok(await evaluate("document.querySelectorAll('[data-action=\"issue-onsite-report\"]').length === 0 && document.querySelectorAll('[data-action=\"revoke-onsite-report\"]').length === 0"), 'v1.9.1 旧记录：没有「出具核查单」与「撤回重出」按钮');
+  ok(!(await evaluate("(document.querySelector('[data-onsite-issue]')||{innerText:''}).innerText")).includes('未出具'), 'v1.9.1 旧记录：② 卡不再显示「未出具」徽标');
+  ok((await evaluate("(document.querySelector('[data-onsite-issue]')||{innerText:''}).innerText")).includes('旧记录'), 'v1.9.1 旧记录：② 卡写明「旧记录」');
   await evaluate('B18.actions.resetDemo()');
 
   ok(consoleErrors.length === 0, '控制台无错误', consoleErrors);

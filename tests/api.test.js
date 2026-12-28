@@ -70,7 +70,7 @@ async function guestAct(action, args) {
 
 test('健康检查 + 登录：只有 3 个独立员工账号（密码 b18demo）；旧 customer 与访客不能登录；未登录 401', async () => {
   const h = await api('GET', '/api/health');
-  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.9.0');
+  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.9.1');
   eq((await api('POST', '/api/auth/login', { username: 'customer', password: 'b18demo' })).status, 401, 'v1.6 的 customer 账号已不存在');
   eq((await api('POST', '/api/auth/login', { username: 'guest', password: 'b18demo' })).status, 401, '访客不能登录管理系统');
   eq((await api('POST', '/api/auth/login', { username: 'sales', password: 'wrong' })).status, 401);

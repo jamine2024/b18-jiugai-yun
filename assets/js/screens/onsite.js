@@ -20,10 +20,12 @@
   }
 
   function bind(root, api) {
+    function each(selector, fn) { Array.prototype.forEach.call(root.querySelectorAll(selector), fn); }
+
     // v1.9：① 现场记录 → ② 工程管家出具核查单（带面积 / 单价 / 补充备注）→ ③ 双方确认 → 更新报价。
-    var issueBtn = root.querySelector('[data-action="issue-onsite-report"]');
-    if (issueBtn) {
-      issueBtn.addEventListener('click', function () {
+    // v1.9.1：首屏「核查流程」卡与下方明细卡各有一份按钮，这里全量绑定（querySelectorAll），点哪个都走同一套动作。
+    each('[data-action="issue-onsite-report"]', function (btn) {
+      btn.addEventListener('click', function () {
         var opts = {};
         var qtyEl = root.querySelector('#onsite-repair-qty');
         var priceEl = root.querySelector('#onsite-repair-price');
@@ -35,26 +37,23 @@
         if (res && res.ok) api.ui.toast('已出具核查单 ' + (res.code || '') + '，请双方确认');
         else if (res && res.error) api.ui.toast(res.error, 'error');
       });
-    }
-    var revokeBtn = root.querySelector('[data-action="revoke-onsite-report"]');
-    if (revokeBtn) {
-      revokeBtn.addEventListener('click', function () {
+    });
+    each('[data-action="revoke-onsite-report"]', function (btn) {
+      btn.addEventListener('click', function () {
         var res = api.actions.revokeOnsiteReport();
         if (res && res.ok) api.ui.toast('已撤回核查单，可修改后重新出具');
         else if (res && res.error) api.ui.toast(res.error, 'error');
       });
-    }
-    var markOkBtn = root.querySelector('[data-action="mark-checks-ok"]');
-    if (markOkBtn) {
-      markOkBtn.addEventListener('click', function () {
+    });
+    each('[data-action="mark-checks-ok"]', function (btn) {
+      btn.addEventListener('click', function () {
         var res = api.actions.markOnsiteChecksOk();
         if (res && res.ok) api.ui.toast(res.filled ? '已把 ' + res.filled + ' 项未记录结论标为「正常」' : '核查表已全部有结论');
         else if (res && res.error) api.ui.toast(res.error, 'error');
       });
-    }
-    var confirmBtn = root.querySelector('[data-action="confirm-onsite"]');
-    if (confirmBtn) {
-      confirmBtn.addEventListener('click', function () {
+    });
+    each('[data-action="confirm-onsite"]', function (btn) {
+      btn.addEventListener('click', function () {
         var official = api.quote.isOfficialTemplate(api.state);
         var res = api.actions.confirmOnsite();
         if (res && res.ok) {
@@ -65,21 +64,23 @@
           api.ui.toast(res.error, 'error');
         }
       });
-    }
-    var pickerBtn = root.querySelector('[data-action="open-onsite-picker"]');
-    if (pickerBtn) {
-      pickerBtn.addEventListener('click', function () {
+    });
+    each('[data-action="open-onsite-picker"]', function (btn) {
+      btn.addEventListener('click', function () {
         if (api.picker && typeof api.picker.open === 'function') api.picker.open({ from: 'onsite' });
       });
-    }
-    var goBuild = root.querySelector('[data-action="go-build"]');
-    if (goBuild) {
-      goBuild.addEventListener('click', function () { api.go('contract'); });
-    }
-    var goQuote = root.querySelector('[data-action="go-quote"]');
-    if (goQuote) {
-      goQuote.addEventListener('click', function () { api.go('quote'); });
-    }
+    });
+    each('[data-action="go-build"]', function (btn) { btn.addEventListener('click', function () { api.go('contract'); }); });
+    each('[data-action="go-quote"]', function (btn) { btn.addEventListener('click', function () { api.go('quote'); }); });
+    // 流程卡里的「去填核查表 ↓ / 去 ③ 双方确认 ↓」只滚动定位并聚焦标题，不改状态。
+    each('[data-scroll-to]', function (btn) {
+      btn.addEventListener('click', function () {
+        var el = document.getElementById(btn.getAttribute('data-scroll-to'));
+        if (!el) return;
+        if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        try { el.setAttribute('tabindex', '-1'); el.focus({ preventScroll: true }); } catch (err) {}
+      });
+    });
 
     // 现场实测录入：面积 / 单价改动时即时重算「本次新增小计」与「确认后合计」，不写状态。
     var qtyInput = root.querySelector('#onsite-repair-qty');
@@ -352,6 +353,125 @@
     return out;
   }
 
+  // v1.9.1：首屏「核查流程」卡。原来「出具核查单」在页面 y≈3164px（现场信息 / 8 行核查表 / 实测录入 / 待整改之后），
+  // 首屏看不到；这里把 4 步状态与「当前该点的按钮」顶到页头下面，动作仍走 build() 里绑定的同一批 data-action。
+  function flowRoleHint(api, action) {
+    var roles = api.config.roles;
+    var need = roles && roles.need ? roles.need(action) : '工程管家';
+    if (api.config.session && api.config.session.mode === 'server') {
+      return '由' + need + '在管理系统（/admin.html）操作；客户系统是共用访客，只能填写业主 / 委托人与已说明。';
+    }
+    return '由' + need + '操作（本地演示可在页头切换角色）。';
+  }
+
+  function flowCardHtml(state, api, official) {
+    var ui = api.ui;
+    var report = state.onsiteReport || null;
+    var confirmed = state.onsiteConfirmed === true;
+    var sign = state.onsiteSign || {};
+    var role = api.config.session.role;
+    var canIssue = api.config.roles.can(role, 'issueOnsiteReport');
+    var canConfirm = api.config.roles.can(role, 'confirmOnsite');
+    var checks = (api.catalog.ONSITE_CHECKS || []).filter(function (c) { return official || !c.officialOnly; });
+    var missing = missingCheckNames(state, api, official);
+    var doneCount = checks.length - missing.length;
+    var ownerSigned = !!sign.owner;
+    var inspectorSigned = !!sign.inspector;
+    var agreed = sign.agreed === true;
+    var signMissing = [];
+    if (!ownerSigned) signMissing.push('待业主 / 委托人确认');
+    if (!inspectorSigned) signMissing.push('待现场核查人确认');
+    if (!agreed) signMissing.push('未勾选「已说明」');
+    var signedAll = !!report && signMissing.length === 0;
+
+    var stage = 'record';
+    if (confirmed) stage = 'done';
+    else if (!report) stage = missing.length ? 'record' : 'report';
+    else stage = signedAll ? 'confirm' : 'sign';
+
+    // ④ 更新报价：已出具按核查单快照；未出具按当前合计 + 默认 / 已改写修补预估（与 ② 卡同口径）。
+    var before, after;
+    if (report) { before = report.quoteBefore; after = report.quoteAfter; }
+    else {
+      before = api.quote.totals(state).total;
+      after = before;
+      if (official) {
+        var e = (state.officialEdits && state.officialEdits.repair) || {};
+        var q = Number(e.qty) > 0 ? Number(e.qty) : 3;
+        var p = Number(e.price) > 0 ? Number(e.price) : 40;
+        after = Math.round((before + Math.round(q * p * 100) / 100) * 100) / 100;
+      }
+    }
+    var delta = Math.round((after - before) * 100) / 100;
+    var quoteDetail = confirmed
+      ? '已更新 ' + ui.money(after)
+      : (ui.money(before) + ' → ' + ui.money(after) + (delta > 0 ? '（+' + delta + ' 元，确认后生效）' : '（不改变合计）'));
+
+    var step1Class = stage === 'record' ? 'current' : 'done';
+    var step1Detail = '已记录 ' + doneCount + ' / ' + checks.length + ' 项' + (missing.length ? '（还差 ' + missing.length + ' 项）' : '');
+    var step2Class = stage === 'record' ? 'todo' : (stage === 'report' ? 'current' : 'done');
+    var step2Detail = report
+      ? ('<span data-onsite-flow-code>' + ui.esc(report.code) + '</span> · ' + (confirmed ? '已确认' : '已出具 · 待双方确认'))
+      : (confirmed ? '旧记录（无核查单）' : '未出具');
+    var step3Class = (stage === 'record' || stage === 'report') ? 'todo' : (stage === 'sign' ? 'current' : 'done');
+    var step3Detail = !report
+      ? '出具核查单后填写'
+      : (signedAll
+        ? '已确认 · ' + ui.esc((sign.owner || '') + ' / ' + (sign.inspector || ''))
+        : '待确认：' + ui.esc(signMissing.join('、')));
+    var step4Class = stage === 'confirm' ? 'current' : (stage === 'done' ? 'done' : 'todo');
+
+    function step(key, num, title, detail, cls) {
+      return '<li class="onsite-flow-step is-' + cls + '" data-flow-step="' + key + '">' +
+        '<span class="onsite-flow-num" aria-hidden="true">' + num + '</span>' +
+        '<span class="onsite-flow-copy"><strong>' + ui.esc(title) + '</strong><small>' + detail + '</small></span>' +
+      '</li>';
+    }
+
+    var action = '';
+    var why = '';
+    if (stage === 'record') {
+      why = '还有 ' + missing.length + ' 项核查表未记录结论：' + missing.slice(0, 4).join('、') + (missing.length > 4 ? ' 等' : '');
+      if (!canIssue) why += '；' + flowRoleHint(api, 'issueOnsiteReport');
+      action = '<button class="b18-btn b18-btn-primary" type="button" data-flow-action data-action="issue-onsite-report" disabled>出具核查单</button>' +
+        (canIssue ? '<button class="b18-btn b18-btn-ghost" type="button" data-action="mark-checks-ok">未记录项全部标为正常</button>' : '') +
+        '<button class="b18-btn b18-btn-ghost" type="button" data-scroll-to="onsite-checks-title">去填核查表 ↓</button>';
+    } else if (stage === 'report') {
+      if (!canIssue) why = flowRoleHint(api, 'issueOnsiteReport');
+      action = '<button class="b18-btn b18-btn-primary" type="button" data-flow-action data-action="issue-onsite-report"' + (canIssue ? '' : ' disabled') + '>出具核查单</button>' +
+        '<button class="b18-btn b18-btn-ghost" type="button" data-scroll-to="onsite-issue-title">查看核查内容 ↓</button>';
+    } else if (stage === 'sign') {
+      why = '双方确认未完成：' + signMissing.join('、');
+      if (!canConfirm) why += '；' + flowRoleHint(api, 'confirmOnsite');
+      action = '<button class="b18-btn b18-btn-primary" type="button" data-flow-action data-action="confirm-onsite" disabled>双方确认并更新报价</button>' +
+        '<button class="b18-btn b18-btn-ghost" type="button" data-scroll-to="onsite-sign-title">去 ③ 双方确认 ↓</button>';
+    } else if (stage === 'confirm') {
+      if (!canConfirm) why = flowRoleHint(api, 'confirmOnsite');
+      action = '<button class="b18-btn b18-btn-primary" type="button" data-flow-action data-action="confirm-onsite"' + (canConfirm ? '' : ' disabled') + '>双方确认并更新报价</button>' +
+        '<button class="b18-btn b18-btn-ghost" type="button" data-scroll-to="onsite-sign-title">查看双方确认 ↓</button>';
+    } else {
+      action = '<button class="b18-btn b18-btn-primary" type="button" data-flow-action data-action="go-build">去签合同 ' + ICON_ARROW + '</button>' +
+        '<button class="b18-btn b18-btn-ghost" type="button" data-action="go-quote">查看更新后的暂估单</button>';
+    }
+
+    var stageLabel = {
+      record: '① 现场核查', report: '② 待出具核查单', sign: '③ 待双方确认', confirm: '③ 待确认并更新报价', done: '已完成 · 已更新报价'
+    }[stage];
+    return '<section class="b18-card onsite-flowcard" data-onsite-flow data-stage="' + stage + '" aria-labelledby="onsite-flow-title">' +
+      '<div class="onsite-flow-head">' +
+        '<h2 class="b18-section-title" id="onsite-flow-title">核查流程</h2>' +
+        '<span class="b18-badge ' + (stage === 'done' ? 'b18-badge-ok' : 'b18-badge-info') + '">' + ui.esc(stageLabel) + '</span>' +
+      '</div>' +
+      '<ol class="onsite-flow-steps">' +
+        step('record', '1', '① 现场核查', step1Detail, step1Class) +
+        step('report', '2', '② 出具核查内容', step2Detail, step2Class) +
+        step('sign', '3', '③ 双方确认', step3Detail, step3Class) +
+        step('quote', '4', '④ 更新报价', quoteDetail, step4Class) +
+      '</ol>' +
+      '<div class="onsite-flow-action">' + action + (why ? '<p class="b18-hint onsite-flow-why" data-flow-why>' + ui.esc(why) + '</p>' : '') + '</div>' +
+    '</section>';
+  }
+
   // v1.9 第②步：出具核查内容。未出具：显示核查结论 / 实测 / 整改 / 报价调整预览与「出具核查单」；
   // 已出具：显示 HC 单号 / 出具人 / 时间，锁定后续修改，只留「撤回重出」。
   function issueCardHtml(state, api, official) {
@@ -360,6 +480,13 @@
     var role = api.config.session.role;
     var canIssue = api.config.roles.can(role, 'issueOnsiteReport');
     var missing = missingCheckNames(state, api, official);
+    // v1.8 旧记录：已确认但没有核查单快照 —— 不能补出具，也不要再显示「未出具」徽标和按钮。
+    if (!report && state.onsiteConfirmed) {
+      return '<section class="b18-card onsite-issue" data-onsite-issue aria-labelledby="onsite-issue-title">' +
+        '<div class="onsite-block-head"><h2 class="b18-section-title" id="onsite-issue-title">② 出具核查内容</h2><span class="b18-badge b18-badge-ok">旧记录</span></div>' +
+        '<p class="b18-hint">旧记录：本次现场核查在 v1.9 之前已确认，没有核查单快照，无法补出具。要按新流程重走一遍，请用页头「重置」或「回退」。</p>' +
+      '</section>';
+    }
     var before, after;
     if (report) {
       before = report.quoteBefore; after = report.quoteAfter;
@@ -387,15 +514,21 @@
       '</ul>';
     var body;
     if (report) {
-      body = '<p class="b18-hint onsite-issue-meta">核查单 <strong data-onsite-report-code>' + ui.esc(report.code) + '</strong> · 出具人 ' + ui.esc(report.issuedBy || '工程管家') + (report.issuedAt ? ' · ' + ui.esc(ui.when(report.issuedAt) || '') : '') + '</p>' +
-        facts +
-        '<p class="b18-hint">核查内容已锁定：核查结论、实测、待整改与报价调整以这张核查单为准。修改需先撤回重出（会清空双方签字）。</p>' +
-        '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-action="revoke-onsite-report"' + (canIssue ? '' : ' disabled') + '>撤回重出</button>' +
-        (canIssue ? '' : '<p class="b18-hint">撤回重出由工程管家操作（本地演示可在页头切换角色）。</p>');
+      var metaLine = '<p class="b18-hint onsite-issue-meta">核查单 <strong data-onsite-report-code>' + ui.esc(report.code) + '</strong> · 出具人 ' + ui.esc(report.issuedBy || '工程管家') + (report.issuedAt ? ' · ' + ui.esc(ui.when(report.issuedAt) || '') : '') + '</p>';
+      if (state.onsiteConfirmed) {
+        // 已确认：核查单与双方签字锁定，不再显示「撤回重出」（点了也只会报「已确认，不能撤回」）。
+        body = metaLine + facts +
+          '<p class="b18-hint">已确认：核查内容与双方签字已锁定，不能再撤回或修改。</p>';
+      } else {
+        body = metaLine + facts +
+          '<p class="b18-hint">核查内容已锁定：核查结论、实测、待整改与报价调整以这张核查单为准。修改需先撤回重出（会清空双方签字）。</p>' +
+          '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-action="revoke-onsite-report"' + (canIssue ? '' : ' disabled') + '>撤回重出</button>' +
+          (canIssue ? '' : '<p class="b18-hint">' + ui.esc(flowRoleHint(api, 'revokeOnsiteReport')) + '</p>');
+      }
     } else {
       var why = '';
       if (missing.length) why += '还有 ' + missing.length + ' 项核查表未记录结论：' + missing.slice(0, 4).join('、') + (missing.length > 4 ? ' 等' : '') + '。';
-      if (!canIssue) why += (why ? ' ' : '') + '出具核查单由工程管家操作（本地演示可在页头切换角色）。';
+      if (!canIssue) why += (why ? ' ' : '') + flowRoleHint(api, 'issueOnsiteReport');
       body = facts +
         '<p class="b18-hint">核对现场记录无误后由工程管家出具核查单。出具只生成核查单与报价预览，不改报价；双方确认后才更新报价并生成施工单。</p>' +
         '<button class="b18-btn b18-btn-primary" type="button" data-action="issue-onsite-report"' + (missing.length || !canIssue ? ' disabled' : '') + '>出具核查单</button>' +
@@ -436,30 +569,47 @@
     var badge = confirmed
       ? '<span class="b18-badge b18-badge-ok">已确认</span>'
       : (report ? '<span class="b18-badge b18-badge-pending">待双方确认</span>' : '<span class="b18-badge b18-badge-info">待出具核查单</span>');
-    var confirmBlock = '';
-    if (!confirmed) {
-      confirmBlock = '<button class="b18-btn b18-btn-primary b18-btn-block onsite-confirm-btn" type="button" data-action="confirm-onsite"' + (reasons.length ? ' disabled' : '') + '>双方确认并更新报价</button>' +
-        (reasons.length ? '<ul class="onsite-block-reasons" data-onsite-confirm-reasons>' + reasons.map(function (r) { return '<li>' + ui.esc(r) + '</li>'; }).join('') + '</ul>' : '');
-    } else if (report && report.confirmedAt) {
-      confirmBlock = '<p class="b18-hint onsite-confirm-meta">确认人：' + ui.esc(report.confirmedBy || '工程管家') + ' · ' + ui.esc(ui.when(report.confirmedAt) || '') + ' · 报价 ' + ui.esc(ui.money(report.quoteBefore)) + ' → ' + ui.esc(ui.money(report.quoteAfter)) + '</p>';
+
+    // v1.9.1：双方确认状态清单 —— 每一方是否已签、签字人、签字时间；以及「确认并更新报价」的经办人与时间。
+    function statusRow(key, label, done, valueHtml) {
+      return '<li class="' + (done ? 'is-done' : 'is-todo') + '" data-sign-status="' + key + '">' +
+        '<span>' + ui.esc(label) + '</span><strong>' + valueHtml + '</strong></li>';
     }
+    var ownerText = sign.owner ? (ui.esc(sign.owner) + (sign.ownerAt ? ' · ' + ui.esc(ui.when(sign.ownerAt) || '') : '')) : '待确认';
+    var inspectorText = sign.inspector ? (ui.esc(sign.inspector) + (sign.inspectorAt ? ' · ' + ui.esc(ui.when(sign.inspectorAt) || '') : '')) : '待确认';
+    var confirmText = (report && report.confirmedAt)
+      ? ui.esc((report.confirmedBy || '工程管家') + (ui.when(report.confirmedAt) ? ' · ' + ui.when(report.confirmedAt) : '') + ' · ' + ui.money(report.quoteBefore) + ' → ' + ui.money(report.quoteAfter))
+      : '待完成';
+    var statusList = '<ul class="onsite-sign-status" data-onsite-sign-status>' +
+      statusRow('owner', '业主 / 委托人', !!sign.owner, ownerText) +
+      statusRow('inspector', '现场核查人', !!sign.inspector, inspectorText) +
+      statusRow('agreed', '已说明', sign.agreed === true, sign.agreed === true ? '已勾选' : '未勾选') +
+      statusRow('confirm', '确认并更新报价', !!(report && report.confirmedAt), confirmText) +
+    '</ul>';
+
     var intro = confirmed
       ? '双方确认已完成，报价与施工单已生成。'
       : (editableAny
         ? '业主 / 委托人在客户系统确认（或由工程管家现场代填）；现场核查人由工程管家填写姓名，再勾选已说明。'
         : '工程管家出具核查单后，才能填写双方确认。');
+    var formHtml = '';
+    if (!confirmed) {
+      formHtml = '<div class="onsite-sign-grid">' +
+        '<div class="b18-field"><label for="sign-owner">业主 / 委托人</label><input class="b18-input" id="sign-owner" type="text" maxlength="30" data-onsite-sign-field="owner" value="' + ui.esc(sign.owner) + '" placeholder="' + ui.esc(appt.contact || '姓名') + '"' + ownerDis + '></div>' +
+        '<div class="b18-field"><label for="sign-inspector">现场核查人</label><input class="b18-input" id="sign-inspector" type="text" maxlength="30" data-onsite-sign-field="inspector" value="' + ui.esc(sign.inspector) + '" placeholder="例如：旧改云现场工程师"' + inspectorDis + '></div>' +
+      '</div>' +
+      '<label class="onsite-agree"><input type="checkbox" id="sign-agreed" data-onsite-sign-field="agreed"' + (sign.agreed ? ' checked' : '') + (editable ? '' : ' disabled') + '> 已向业主 / 委托人说明本次确认内容、仍待核查项与后续流程</label>' +
+      '<button class="b18-btn b18-btn-primary b18-btn-block onsite-confirm-btn" type="button" data-action="confirm-onsite"' + (reasons.length ? ' disabled' : '') + '>双方确认并更新报价</button>' +
+      (reasons.length ? '<ul class="onsite-block-reasons" data-onsite-confirm-reasons>' + reasons.map(function (r) { return '<li>' + ui.esc(r) + '</li>'; }).join('') + '</ul>' : '');
+    }
     return '<article class="b18-card onsite-sign" data-onsite-sign aria-labelledby="onsite-sign-title">' +
       '<div class="onsite-block-head">' +
         '<h2 class="b18-section-title" id="onsite-sign-title">③ 双方确认</h2>' +
         badge +
       '</div>' +
       '<p class="b18-hint">' + ui.esc(intro) + '</p>' +
-      '<div class="onsite-sign-grid">' +
-        '<div class="b18-field"><label for="sign-owner">业主 / 委托人</label><input class="b18-input" id="sign-owner" type="text" maxlength="30" data-onsite-sign-field="owner" value="' + ui.esc(sign.owner) + '" placeholder="' + ui.esc(appt.contact || '姓名') + '"' + ownerDis + '></div>' +
-        '<div class="b18-field"><label for="sign-inspector">现场核查人</label><input class="b18-input" id="sign-inspector" type="text" maxlength="30" data-onsite-sign-field="inspector" value="' + ui.esc(sign.inspector) + '" placeholder="例如：旧改云现场工程师"' + inspectorDis + '></div>' +
-      '</div>' +
-      '<label class="onsite-agree"><input type="checkbox" id="sign-agreed" data-onsite-sign-field="agreed"' + (sign.agreed ? ' checked' : '') + (editable ? '' : ' disabled') + '> 已向业主 / 委托人说明本次确认内容、仍待核查项与后续流程</label>' +
-      confirmBlock +
+      statusList +
+      formHtml +
     '</article>';
   }
 
@@ -482,16 +632,29 @@
     }).join('') || '<li class="report-empty">暂无待整改问题</li>';
     var weatherLabel = '未填';
     (api.catalog.ONSITE_WEATHER || []).forEach(function (w) { if (w[0] === (info.weather || '')) weatherLabel = w[1]; });
-    var when = state.build && state.build.at ? ui.when(state.build.at) : '';
-    var moneyLine = official
-      ? '暂估合计 ' + ui.money(totals.officialTotal) + '（仍待核查 ' + totals.officialPending + ' 项不计入）'
-      : (totals.hasPriced ? '合计 ' + ui.money(totals.total) + '（待核价 ' + totals.pendingCount + ' 项不计入）' : '待核价（' + totals.pendingCount + ' 项未填价）');
+    var report = state.onsiteReport || null;
+    var when = report && report.confirmedAt ? ui.when(report.confirmedAt) : (state.build && state.build.at ? ui.when(state.build.at) : '');
+    var moneyLine;
+    if (report) {
+      // v1.9.1：核查单上的报价写「调整前 → 调整后」，不再只写暂估合计。
+      var diff = Math.round((report.quoteAfter - report.quoteBefore) * 100) / 100;
+      moneyLine = '调整前 ' + ui.money(report.quoteBefore) + ' → 调整后 ' + ui.money(report.quoteAfter) +
+        (diff > 0 ? '（+' + diff + ' 元）' : '（不改变合计）') +
+        (state.onsiteConfirmed ? ' · 已确认' : ' · 待双方确认');
+    } else {
+      moneyLine = official
+        ? '暂估合计 ' + ui.money(totals.officialTotal) + '（仍待核查 ' + totals.officialPending + ' 项不计入）'
+        : (totals.hasPriced ? '合计 ' + ui.money(totals.total) + '（待核价 ' + totals.pendingCount + ' 项不计入）' : '待核价（' + totals.pendingCount + ' 项未填价）');
+    }
     return '<section class="b18-card onsite-report" data-onsite-report aria-labelledby="onsite-report-title">' +
       '<div class="onsite-report-head">' +
         '<div><p class="eyebrow">旧改云 · 实地记录</p><h2 id="onsite-report-title">现场核查单</h2></div>' +
         '<div class="onsite-report-actions no-print"><button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-print-onsite>打印核查单</button></div>' +
       '</div>' +
       '<dl class="onsite-report-meta">' +
+        '<div><dt>核查单号</dt><dd data-onsite-report-meta="code">' + ui.esc(report ? report.code : '未出具') + '</dd></div>' +
+        '<div><dt>出具人</dt><dd>' + ui.esc(report ? (report.issuedBy || '工程管家') : '—') + '</dd></div>' +
+        '<div><dt>出具时间</dt><dd>' + ui.esc(report && report.issuedAt ? (ui.when(report.issuedAt) || '') : '—') + '</dd></div>' +
         '<div><dt>订单号</dt><dd>' + ui.esc(state.build && state.build.orderCode ? state.build.orderCode : (appt.code || '待生成')) + '</dd></div>' +
         '<div><dt>上门地址</dt><dd>' + ui.esc(appt.address || '未填写') + '</dd></div>' +
         '<div><dt>联系人</dt><dd>' + ui.esc(appt.contact || '未填写') + '</dd></div>' +
@@ -505,9 +668,10 @@
       '<h3>现场实测</h3><ul class="report-list">' + measures + '</ul>' +
       '<h3>待整改问题</h3><ul class="report-list">' + issues + '</ul>' +
       '<div class="onsite-report-sign">' +
-        '<div><span>业主 / 委托人</span><b>' + ui.esc(sign.owner || appt.contact || '未填写') + '</b></div>' +
-        '<div><span>现场核查人</span><b>' + ui.esc(sign.inspector || '未填写') + '</b></div>' +
+        '<div><span>业主 / 委托人（签字时间）</span><b>' + ui.esc((sign.owner || appt.contact || '未填写') + (sign.owner && sign.ownerAt ? ' · ' + (ui.when(sign.ownerAt) || '') : '')) + '</b></div>' +
+        '<div><span>现场核查人（签字时间）</span><b>' + ui.esc((sign.inspector || '未填写') + (sign.inspector && sign.inspectorAt ? ' · ' + (ui.when(sign.inspectorAt) || '') : '')) + '</b></div>' +
         '<div><span>说明确认</span><b>' + (sign.agreed ? '已确认' : '未确认') + '</b></div>' +
+        '<div><span>确认人</span><b>' + ui.esc(report && report.confirmedBy ? report.confirmedBy : '尚未确认') + '</b></div>' +
         '<div><span>确认时间</span><b>' + ui.esc(when || '尚未确认') + '</b></div>' +
       '</div>' +
       '<p class="onsite-report-foot">本单为现场记录，不构成最终结算；金额以暂估单与现场确认后的报价为准。</p>' +
@@ -572,6 +736,7 @@
           '</div>' +
           '<span class="onsite-head-tip">' + ICON_CHECK + ' 现场记录 · 演示预填</span>' +
         '</header>' +
+        flowCardHtml(state, api, true) +
 
         '<div class="onsite-layout">' +
           '<div class="onsite-main">' +
@@ -712,6 +877,7 @@
   function renderConfirmed(root, api) {
     var ui = api.ui;
     var state = api.state;
+    var report = state.onsiteReport || null;
     var totals = api.quote.totals(state);
     var rows = api.quote.rows(state);
     var paint = null;
@@ -749,6 +915,7 @@
           '</div>' +
           '<span class="b18-badge b18-badge-ok onsite-confirmed-badge">' + ICON_CHECK + ' 现场核查已确认</span>' +
         '</header>' +
+        flowCardHtml(state, api, true) +
 
         '<div class="onsite-success-grid">' +
           '<section class="b18-card b18-card--brand onsite-result" aria-labelledby="onsite-result-label">' +
@@ -796,6 +963,12 @@
                 '<span>下一步：签订合同，合同生效后进入施工</span>' +
               '</div>' +
             '</div>' +
+            '<ul class="onsite-confirmed-meta" data-onsite-confirmed-meta>' +
+              '<li><span>核查单号</span><strong>' + ui.esc(report ? report.code : '旧记录（无核查单）') + '</strong></li>' +
+              '<li><span>施工单号</span><strong>' + ui.esc(state.build && state.build.code ? state.build.code : '—') + '</strong></li>' +
+              '<li><span>确认人</span><strong>' + ui.esc(report && report.confirmedBy ? report.confirmedBy : '—') + '</strong></li>' +
+              '<li><span>双方确认时间</span><strong>' + ui.esc(report && report.confirmedAt ? (ui.when(report.confirmedAt) || '') : (verifiedAt || '—')) + '</strong></li>' +
+            '</ul>' +
             (verifiedAt ? '<p class="onsite-verified-time">确认时间：' + ui.esc(verifiedAt) + '</p>' : '') +
           '</section>' +
         '</div>' +
@@ -882,6 +1055,7 @@
           '</div>' +
           '<span class="onsite-head-tip">扩展模板 · ' + ui.esc(tpl.name) + '</span>' +
         '</header>' +
+        flowCardHtml(state, api, false) +
 
         '<div class="onsite-layout">' +
           '<div class="onsite-main">' +
@@ -963,6 +1137,7 @@
   function renderExtensionConfirmed(root, api) {
     var ui = api.ui;
     var state = api.state;
+    var report = state.onsiteReport || null;
     var tpl = templateOf(api, state);
     var totals = api.quote.totals(state);
     var rows = api.quote.rows(state);
@@ -982,6 +1157,7 @@
           '</div>' +
           '<span class="b18-badge b18-badge-ok onsite-confirmed-badge">' + ICON_CHECK + ' 现场核查已确认</span>' +
         '</header>' +
+        flowCardHtml(state, api, false) +
 
         '<div class="onsite-success-grid">' +
           '<section class="b18-card b18-card--brand onsite-result" aria-labelledby="onsite-ext-result-label">' +
@@ -1026,6 +1202,12 @@
                 '<span>下一步：签订合同，合同生效后进入施工</span>' +
               '</div>' +
             '</div>' +
+            '<ul class="onsite-confirmed-meta" data-onsite-confirmed-meta>' +
+              '<li><span>核查单号</span><strong>' + ui.esc(report ? report.code : '旧记录（无核查单）') + '</strong></li>' +
+              '<li><span>施工单号</span><strong>' + ui.esc(state.build && state.build.code ? state.build.code : '—') + '</strong></li>' +
+              '<li><span>确认人</span><strong>' + ui.esc(report && report.confirmedBy ? report.confirmedBy : '—') + '</strong></li>' +
+              '<li><span>双方确认时间</span><strong>' + ui.esc(report && report.confirmedAt ? (ui.when(report.confirmedAt) || '') : (verifiedAt || '—')) + '</strong></li>' +
+            '</ul>' +
             (verifiedAt ? '<p class="onsite-verified-time">确认时间：' + ui.esc(verifiedAt) + '</p>' : '') +
           '</section>' +
         '</div>' +

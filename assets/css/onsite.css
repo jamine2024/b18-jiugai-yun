@@ -382,3 +382,30 @@
 .onsite-block-reasons { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
 .onsite-confirm-meta { margin-top: 8px; }
 @media (max-width: 640px) { .onsite-issue-facts { grid-template-columns: 1fr 1fr; } }
+
+
+/* ---------- v1.9.1：首屏「核查流程」卡 / 双方确认状态 / 已确认摘要 ---------- */
+.onsite-flowcard { display: flex; flex-direction: column; gap: 12px; padding: 18px 22px; }
+.onsite-flow-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.onsite-flow-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.onsite-flow-step { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper-2); min-width: 0; }
+.onsite-flow-num { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12.5px; font-weight: 700; background: var(--line); color: var(--muted); }
+.onsite-flow-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.onsite-flow-copy strong { font-size: 13.5px; }
+.onsite-flow-copy small { color: var(--muted); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+.onsite-flow-step.is-current { border-color: var(--brand); background: var(--brand-soft); }
+.onsite-flow-step.is-current .onsite-flow-num { background: var(--brand); color: #fff; }
+.onsite-flow-step.is-done .onsite-flow-num { background: var(--ok-bg); color: var(--ok); }
+.onsite-flow-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.onsite-flow-why { flex-basis: 100%; margin: 0; color: var(--clay); }
+.onsite-sign-status { list-style: none; margin: 0 0 10px; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+.onsite-sign-status li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; color: var(--muted); background: var(--paper-2); }
+.onsite-sign-status li strong { color: var(--ink); font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.onsite-sign-status li.is-done { border-color: #cbdccf; background: var(--ok-bg); }
+.onsite-sign-status li.is-todo strong { color: var(--pending); }
+.onsite-confirmed-meta { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; }
+.onsite-confirmed-meta li { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.onsite-confirmed-meta span { font-size: 11.5px; color: var(--muted); }
+.onsite-confirmed-meta strong { font-size: 13px; word-break: break-word; }
+@media (max-width: 900px) { .onsite-flow-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } .onsite-confirmed-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .onsite-flow-steps, .onsite-sign-status { grid-template-columns: 1fr; } }

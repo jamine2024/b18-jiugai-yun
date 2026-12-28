@@ -80,7 +80,7 @@ function createApi(db) {
     const p = url.pathname;
     const method = req.method || 'GET';
 
-    if (p === '/api/health') { json(res, 200, { ok: true, name: 'b18-jiugai-yun', version: '1.9.0' }); return true; }
+    if (p === '/api/health') { json(res, 200, { ok: true, name: 'b18-jiugai-yun', version: '1.9.1' }); return true; }
 
     if (p === '/api/auth/login' && method === 'POST') {
       const body = await readBody(req);

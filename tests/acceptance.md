@@ -481,3 +481,53 @@
 - GitHub Pages 已上线：`assets/js/contract.js` 返回 `B18.version = '1.9.0'`，含 `onsiteReport`；`assets/js/actions.js` 含 `issueOnsiteReport / revokeOnsiteReport / markOnsiteChecksOk`。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **489 checks, 0 failed**（静态托管无后端 → 本地演示模式；含 v1.9 三步流程的断言；无站外请求、控制台零错误）。
 - 收尾提交：本验收记录紧随 `9760893`。
+
+---
+
+# v1.9.1 验收记录（2026-12-29）
+
+## 需求
+
+现场核查并出具核查内容、双方确认后才更新报价——v1.9 已经把三步做进状态和门禁，但用户打开现场核查页看不到「出具核查单」、也没有选项，担心双方确认与后续内容不完整。
+
+## 诊断（v1.9 实况）
+
+- 「出具核查单」按钮位于现场页 y≈3164px（1440 宽视口首屏 1100px）：页头往下依次是现场记录单 / 现场信息 / 8 行核查表（683px）/ 现场实测录入 / 实测记录 / 待整改，首屏看不到按钮，也没有流程提示。
+- 核查表未填全时按钮默认禁用，原因只写在按钮下方的小字里；没有一眼可见的「怎么才能出具」。
+- 已确认页 ② 卡仍渲染可点的「撤回重出」，点了返回「已确认，不能撤回」。
+- v1.8 旧记录（`onsiteConfirmed:true` 且无 `onsiteReport`）显示「未出具」徽标 + 可点的「出具核查单」。
+- ③ 双方确认只有输入框组 + 一句「确认人 · 时间 · 报价」，已存的 `ownerAt / inspectorAt` 不展示；打印核查单缺核查单号 / 出具人 / 出具时间 / 调整前后报价 / 双方签字时间 / 确认人。
+
+## 改动范围
+
+- assets/js/screens/onsite.js：
+  - 新增 `flowCardHtml(state, api, official)`：页头 `</header>` 后插入 `section.b18-card.onsite-flowcard[data-onsite-flow]`，`data-stage = record | report | sign | confirm | done`，4 步 `li[data-flow-step="record|report|sign|quote"]`（现场核查 已记录 x / y → 出具核查内容 未出具 / 已出具 · HC-… → 双方确认 待确认（缺…）/ 已确认 → 更新报价 ¥960 → ¥1,080 / 已更新 ¥1,080）；当前该点的按钮 `[data-flow-action]`（复用 `data-action`），禁用原因 `[data-flow-why]`。未填全给「未记录项全部标为正常」+「去填核查表 ↓」（`[data-scroll-to]` 平滑滚动并聚焦标题，不改状态）；已确认给「去签合同 →」「查看更新后的暂估单」。官方 / 扩展 × 未确认 / 已确认四段渲染都在页头后插入。
+  - `flowRoleHint()`：联机（`session.mode === 'server'`）提示由工程管家在管理系统 `/admin.html` 操作、客户系统访客只能填业主 / 委托人与已说明；本地演示提示可在页头切换角色。
+  - `bind()` 改为 `each()` = `querySelectorAll` 绑定 `issue-onsite-report / revoke-onsite-report / mark-checks-ok / confirm-onsite / open-onsite-picker / go-build / go-quote`，流程卡与明细卡两处按钮都生效；新增 `[data-scroll-to]`。
+  - `issueCardHtml()`：`!report && state.onsiteConfirmed` 旧记录只写「旧记录：本次现场核查在 v1.9 之前已确认，没有核查单快照，无法补出具」，不出「未出具」、不出按钮；`report && confirmed` 只写「已确认：核查内容与双方签字已锁定，不能再撤回或修改」，不出「撤回重出」。
+  - `signHtml()`：新增 `ul[data-onsite-sign-status]`，四项 `li[data-sign-status="owner|inspector|agreed|confirm"]`（`is-done` / `is-todo`）——业主 / 委托人、现场核查人 `姓名 · 签字时间`（`ownerAt / inspectorAt`）、已说明 已勾选 / 未勾选、确认并更新报价 `确认人 · 时间 · ¥960 → ¥1,080`；已确认后只显示清单，不再显示输入框与确认按钮。
+  - `reportHtml()`（页面与打印单共用）：表头加 核查单号 `[data-onsite-report-meta="code"]` / 出具人 / 出具时间；报价行 `调整前 ¥X → 调整后 ¥Y（+Z 元） · 已确认 / 待双方确认`；签字区双方带签字时间，增「确认人」行，确认时间用 `report.confirmedAt`（旧数据回落 `build.at`）。
+  - `renderConfirmed()` / `renderExtensionConfirmed()`：`[data-onsite-confirmed-meta]` 摘要——核查单号 / 施工单号 / 确认人 / 双方确认时间，旧记录写「旧记录（无核查单）」。
+- assets/css/onsite.css：v1.9.1 流程卡（4 列步骤条、is-current / is-done、按钮与原因）、双方确认清单、确认摘要样式；900 / 560 断点。
+- assets/js/contract.js、package.json、server/api.js：版本 1.9.1（`/api/health` 亦返回 1.9.1）。
+- tests/calc.test.js、tests/api.test.js：版本断言 1.9.1。
+- tests/e2e.mjs：新增 v1.9.1 断言（流程卡首屏可见 `top < innerHeight`、stage record → sign → done、4 步、首屏按钮禁用与原因、一键标正常 / 去填核查表、双方确认清单 4 项 is-done 且含 `¥960 → ¥1,080`、确认摘要含 HC- / SG- / 确认人 / 双方确认时间、已确认后无 revoke / issue 按钮、打印单含核查单号 / 调整前后 / 确认人、v1.8 旧记录场景 reload 后无 issue / revoke 且不含「未出具」含「旧记录」）。
+- README.md、docs/backend.md、docs/one-page.html：v1.9.1 说明与版本号。
+
+## 验收点
+
+- [x] 现场核查页首屏（1440×1100）就能看到「核查流程」卡与当前该点的按钮：1440 宽 top≈422、bottom≈685；375 宽无横向溢出（scrollWidth = 375），卡 left 18 / right 357
+- [x] 流程卡阶段流转：核查表未填全 record（出具核查单禁用 + 写明还差几项哪些项 + 未记录项全部标为正常 / 去填核查表 ↓）→ 填全 report（出具核查单可点）→ 已出具 sign（HC 单号、确认按钮禁用、列出待业主 / 委托人确认）→ 双方签齐 confirm → 双方确认并更新报价后 done（已更新 ¥1,080 + 去签合同 + 查看更新后的暂估单）
+- [x] ③ 双方确认清单：业主 / 委托人、现场核查人带姓名与签字时间（ownerAt / inspectorAt）、已说明状态、确认并更新报价（确认人 · 时间 · ¥960 → ¥1,080）；已确认后不再渲染输入框与确认按钮
+- [x] 已确认页摘要：核查单号、施工单号、确认人、双方确认时间
+- [x] 已确认后 ② 卡没有「撤回重出」也没有「出具核查单」；v1.8 旧记录（删除 onsiteReport 后 reload）流程卡 stage=done、无出具 / 撤回按钮、② 卡不含「未出具」且含「旧记录」
+- [x] 打印版现场核查单：核查单号、出具人、出具时间、调整前 → 调整后报价（+120 元）、双方签字时间、确认人
+- [x] 联机模式提示去 /admin.html 由工程管家操作；本地演示提示页头切换角色
+- [x] 业务规则未改：calc 86 组 / 1921 条、api 11 组 / 481 条全部通过；admin.e2e 110 条通过；e2e 控制台零错误、无站外请求
+
+## 自动化结果
+
+- node tests/calc.test.js → 86 test groups passed, 1921 assertions.
+- node tests/api.test.js → 11 api test groups passed, 481 assertions.
+- node tests/e2e.mjs（本地 file://）→ 509 checks, 0 failed.
+- node tests/admin.e2e.mjs（真后端 + Chrome headless）→ 110 checks, 0 failed.

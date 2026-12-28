@@ -1,4 +1,4 @@
-# 旧改云 v1.9 · 演示后端与管理系统说明
+# 旧改云 v1.9.1 · 演示后端与管理系统说明
 
 演示后端在 `server/`，零 npm 依赖，需要 **Node ≥ 22.5**（`node:sqlite`）。它同时托管仓库根目录的静态文件和 `/api/*`：
 
@@ -61,7 +61,7 @@ events  (id, order_id, actor, role, action, at)
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/health` | 匿名：`{ ok:true, name:'b18-jiugai-yun', version:'1.9.0' }`；客户系统 `api.js` 用它判断是否联机 |
+| GET | `/api/health` | 匿名：`{ ok:true, name:'b18-jiugai-yun', version:'1.9.1' }`；客户系统 `api.js` 用它判断是否联机 |
 | GET | `/api/guest/state` | 返回访客共用订单 `{ ok, id, owner:true, code, state, undo:{depth,label} }`；没有订单就建 |
 | POST | `/api/guest/sync` | `{ action, state, undo? }`：客户端本地先算好的完整 state，不需要 `id`（固定写访客订单）。服务端先 `engine.can('customer', action)`（403 + 越权文案），再 `normalize(state)` 后落库并记事件（`guest / customer`）；`undo` 原样保存；返回 `{ ok:true, code }` |
 | POST | `/api/guest/actions` | `{ action, args }`：服务端以 `customer` 角色在访客订单上 `engine.runAction`（服务端权威执行）。角色不允许 403；业务校验失败 HTTP 200 + `{ ok:false, error }`；成功返回 `{ ok:true, result, state, undo, id }` 并写 events |
