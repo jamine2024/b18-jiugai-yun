@@ -219,3 +219,10 @@
 
 - node tests/calc.test.js → 51 test groups passed, 956 assertions.
 - node tests/e2e.mjs → 325 checks, 0 failed（无外部网络请求；控制台零错误；375px 无横向溢出）
+
+## 发布与线上验收
+
+- 功能提交：`e7ffaf5`（v1.4：客户下单与施工单（采购项进场 → 节点 → 进度 → 完工））。
+- 推送：`origin/main` 由 `21fa3ef` fast-forward 到 `e7ffaf5`（`git ls-remote origin refs/heads/main` 与本地 HEAD 一致）。
+- 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **325 checks, 0 failed**（2026-12-28 20:25；GitHub Pages 已切到新版本：index 引用 build.js / build.css，旧 progress.js 返回 404；无站外请求、控制台零错误）。线上验收用 `e7ffaf5` 的独立 worktree 运行，与 Pages 实际内容一致。
+- 提交快照本地复跑（同上 worktree）：`node tests/calc.test.js` → 51 组 / 956 条断言；`node tests/e2e.mjs` → 325 条检查，0 失败。
