@@ -9,14 +9,53 @@
     return JSON.parse(JSON.stringify(obj));
   }
 
+  function has(obj, key) {
+    return Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function stepRank(step) {
+    var i = B18.STEP_ORDER.indexOf(step);
+    return i < 0 ? -1 : i;
+  }
+
+  function cleanAppointment(a) {
+    if (!a || typeof a !== 'object') return null;
+    var out = {
+      date: String(a.date || '').trim(),
+      slot: String(a.slot || '').trim(),
+      address: String(a.address || '').trim(),
+      contact: String(a.contact || '').trim(),
+      note: String(a.note || '').trim(),
+      createdAt: Number(a.createdAt) || 0
+    };
+    return out.date || out.slot || out.address || out.contact ? out : null;
+  }
+
+  function cleanProgress(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    list.forEach(function (p) {
+      if (!p || typeof p !== 'object') return;
+      var phase = String(p.phase || '').trim();
+      if (!phase) return;
+      out.push({
+        phase: phase.slice(0, 40),
+        at: Number(p.at) || 0,
+        note: String(p.note || '').trim().slice(0, 200)
+      });
+    });
+    return out;
+  }
+
+  // 只认白名单字段，防止 localStorage 里残留的旧数据或未知字段污染状态。
   function normalize(state) {
     var out = clone(B18.DEFAULT_STATE);
     if (!state || typeof state !== 'object') return out;
     if (B18.STEP_ORDER.indexOf(state.step) >= 0) out.step = state.step;
-    if (state.scheme && B18.SCHEMES[state.scheme]) out.scheme = state.scheme;
-    if (state.appointment && typeof state.appointment === 'object') out.appointment = state.appointment;
+    if (state.scheme && has(B18.SCHEMES, state.scheme)) out.scheme = state.scheme;
+    out.appointment = cleanAppointment(state.appointment);
     out.onsiteConfirmed = state.onsiteConfirmed === true;
-    if (Array.isArray(state.progress)) out.progress = state.progress.filter(function (p) { return p && p.phase; });
+    out.progress = cleanProgress(state.progress);
     out.updatedAt = Number(state.updatedAt) || 0;
     return out;
   }
@@ -50,8 +89,22 @@
   }
 
   function patch(partial) {
-    if (!partial) return current;
-    current = normalize(Object.assign({}, current, partial, { updatedAt: Date.now() }));
+    if (!partial || typeof partial !== 'object') return current;
+    var next = Object.assign({}, current);
+    // step 只允许前进：任何屏或旧数据都不能把流程拨回上一步。
+    Object.keys(partial).forEach(function (key) {
+      if (key === 'step') {
+        if (stepRank(partial.step) > stepRank(current.step)) next.step = partial.step;
+      } else if (key === 'updatedAt' || key === 'version') {
+        // 由 store 自己维护，不接受外部覆盖。
+      } else {
+        next[key] = partial[key];
+      }
+    });
+    // 现场核查一旦确认就不允许回退。
+    if (current.onsiteConfirmed) next.onsiteConfirmed = true;
+    next.updatedAt = Date.now();
+    current = normalize(next);
     save();
     notify();
     return current;

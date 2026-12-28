@@ -12,8 +12,12 @@
     return rank(a) >= rank(b) ? a : b;
   }
 
+  function hasScheme(name) {
+    return typeof name === 'string' && Object.prototype.hasOwnProperty.call(B18.SCHEMES, name);
+  }
+
   function selectScheme(name) {
-    if (!B18.SCHEMES[name]) return { ok: false, error: '请选择一版配色。' };
+    if (!hasScheme(name)) return { ok: false, error: '请选择一版配色。' };
     var state = B18.store.get();
     B18.store.patch({ scheme: name, step: maxStep(state.step, 'design') });
     return { ok: true };
@@ -39,7 +43,7 @@
     if (!contact) return { ok: false, error: '请填写联系人。' };
     var state = B18.store.get();
     B18.store.patch({
-      appointment: { date: date, slot: slot, address: address, contact: contact, note: note, createdAt: Date.now() },
+      appointment: { date: date, slot: slot, address: address, contact: contact, note: note.slice(0, 300), createdAt: Date.now() },
       step: maxStep(state.step, 'appointment')
     });
     return { ok: true };
