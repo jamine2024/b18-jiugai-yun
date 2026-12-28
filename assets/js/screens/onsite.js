@@ -127,7 +127,7 @@
       '<div class="b18-page onsite-page">' +
         '<header class="b18-page-head onsite-head">' +
           '<div>' +
-            '<p class="eyebrow">环节 5 · 现场核查</p>' +
+            '<p class="eyebrow">06 · 现场核查</p>' +
             '<h1>把现场记录，变成可核对的价格</h1>' +
             '<p class="lede">只需确认现场记录，报价、采购与进度一起更新。未核查的项目仍然不写 0 元。</p>' +
           '</div>' +
@@ -314,7 +314,7 @@
       '<div class="b18-page onsite-page onsite-page--confirmed">' +
         '<header class="b18-page-head onsite-head">' +
           '<div>' +
-            '<p class="eyebrow">环节 5 · 现场核查</p>' +
+            '<p class="eyebrow">06 · 现场核查</p>' +
             '<h1>现场核查已确认，报价已更新</h1>' +
             '<p class="lede">现场记录已写入，报价、采购清单与施工进度一起更新。</p>' +
           '</div>' +
@@ -391,7 +391,12 @@
   /* ---------- 扩展模板：现场核查 ---------- */
 
   function templateOf(api, state) {
-    return (api.catalog && api.catalog.TEMPLATE_BY_ID && api.catalog.TEMPLATE_BY_ID[state.templateId]) || { name: '扩展模板', desc: '' };
+    var tpl = (api.catalog && api.catalog.TEMPLATE_BY_ID && api.catalog.TEMPLATE_BY_ID[state.templateId]) || { name: '扩展模板', desc: '' };
+    // 按「改造范围」生成的清单：现场页标题用范围标签（整屋全改 · 轻改 · 半包 等）。
+    if (state.scope && state.scope.label && api.config && typeof api.config.scopeLabel === 'function') {
+      return Object.assign({}, tpl, { name: api.config.scopeLabel(state) });
+    }
+    return tpl;
   }
 
   function scopeListHtml(rows, ui) {
@@ -438,7 +443,7 @@
       '<div class="b18-page onsite-page onsite-page--ext">' +
         '<header class="b18-page-head onsite-head">' +
           '<div>' +
-            '<p class="eyebrow">环节 5 · 现场核查 · 扩展模板</p>' +
+            '<p class="eyebrow">06 · 现场核查 · 扩展模板</p>' +
             '<h1>现场记录（演示模板）</h1>' +
             '<p class="lede">扩展模板不会自动注入官方样例的基层局部修补；现场新增项按待核价进入清单，填写数量与演示单价后才计入演示合计。</p>' +
           '</div>' +
@@ -537,7 +542,7 @@
       '<div class="b18-page onsite-page onsite-page--ext onsite-page--confirmed">' +
         '<header class="b18-page-head onsite-head">' +
           '<div>' +
-            '<p class="eyebrow">环节 5 · 现场核查 · 扩展模板</p>' +
+            '<p class="eyebrow">06 · 现场核查 · 扩展模板</p>' +
             '<h1>现场核查已确认（演示模板）</h1>' +
             '<p class="lede">扩展模板的现场记录已确认；不会自动加入官方样例的 3㎡ × 40 元，演示合计只随已填写数量和演示单价的项目变化。</p>' +
           '</div>' +

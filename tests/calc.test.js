@@ -68,7 +68,7 @@ function officialReady() {
   B18.actions.bookAppointment({ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示地址', contact: '王女士', note: '保留木地板' });
 }
 
-test('目录：16 色 / 4 族 / 5 类 25 项 / 6 模板 / 10 单位', () => {
+test('目录：16 色 / 4 族 / 5 类 25 项 / 6 方案模板 + 1 隐藏范围模板 / 11 单位', () => {
   const c = B18.catalog;
   eq(c.COLORS.length, 16);
   eq(c.COLORS.filter((x) => x.official).length, 2);
@@ -76,9 +76,12 @@ test('目录：16 色 / 4 族 / 5 类 25 项 / 6 模板 / 10 单位', () => {
   eq(c.COLOR_FAMILIES.length, 4);
   eq(c.CATEGORIES.length, 5);
   eq(c.LIBRARY.length, 25);
-  eq(c.TEMPLATES.length, 6);
+  eq(c.TEMPLATES.filter((t) => !t.hidden).length, 6);
+  eq(c.TEMPLATES.filter((t) => t.hidden).length, 1);
+  eq(c.TEMPLATE_BY_ID.scope.hidden, true);
   eq(c.TEMPLATES.filter((t) => t.isOfficial).length, 1);
-  eq(c.UNITS.length, 10);
+  eq(c.UNITS.length, 11);
+  ok(c.UNITS.indexOf('间') >= 0, 'UNITS 增加「间」');
   ok(c.LIBRARY.every((it) => it.materialName && it.defaultUnit && Array.isArray(it.tags)), '每个项目都要有单位、标签与 materialName');
   ok(c.COLORS.filter((x) => !x.official).every((x) => x.family && x.img), '每个演示色都要有分组与图片路径');
   ok(c.TEMPLATES.filter((t) => !t.isOfficial).every((t) => t.scope.length >= 0), '扩展模板要有范围定义');
@@ -687,6 +690,334 @@ test('新增字段随重置清空；切换扩展模板保留咨询 / 收藏 / �
   deep(s.procurement, {});
   eq(s.journal.length, 0);
   eq(s.onsiteNote, '');
+});
+
+/* ================= v1.3：改造范围（整屋 / 局部·整间重做 / 只改一部分）+ 风格 → 配色 ================= */
+
+test('v1.3 目录：6 风格覆盖 14 演示色，官方 2 色只在官方风格；8 条演示参考区间带来源', () => {
+  const c = B18.catalog;
+  eq(c.STYLES.length, 6);
+  eq(c.STYLES[0].id, 'official');
+  deep(c.STYLE_BY_ID.official.colors, ['cream', 'grey']);
+  ok(c.STYLES.filter((s) => s.id !== 'official').every((s) => s.colors.length >= 3 && s.colors.length <= 5), '演示风格 3–5 色');
+  const demo = c.STYLES.filter((s) => s.id !== 'official').reduce((m, s) => m.concat(s.colors), []);
+  const demoIds = c.COLORS.filter((x) => !x.official).map((x) => x.id);
+  ok(demoIds.every((id) => demo.indexOf(id) >= 0), '14 个演示色都落在至少一个演示风格里');
+  ok(demo.indexOf('cream') < 0 && demo.indexOf('grey') < 0, '演示风格不含官方 2 色');
+  ok(c.STYLES.every((s) => s.name && s.tagline && s.desc && s.fit), '风格有名称 / 卖点 / 说明 / 适配');
+  eq(c.REF_RANGES.length, 8);
+  ok(c.REF_RANGES.some((r) => r.id === 'whole_half' && r.value.indexOf('600–800') >= 0), '半包 600–800 元/㎡');
+  ok(c.REF_RANGES.some((r) => r.id === 'whole_full' && r.value.indexOf('1000–1500') >= 0), '全包 1000–1500 元/㎡');
+  ok(c.REF_RANGES.some((r) => r.id === 'kitchen_bath_redo' && r.value.indexOf('1.2 万–2 万') >= 0), '厨卫局改 1.2–2 万/间');
+  ok(c.REF_RANGES.some((r) => r.id === 'mep_redo' && r.value.indexOf('8,000–15,000') >= 0), '水电全改 8000–15000');
+  ok(c.REF_RANGE_SOURCE.indexOf('wangshifu-repair') >= 0 && c.REF_RANGE_SOURCE.indexOf('不参与合计') >= 0, '参考区间标注出处与不进合计');
+  deep(Object.keys(c.PRICING_LABELS).sort(), ['area', 'item', 'room']);
+  c.SCOPES.whole.levels.forEach((lv) => ok(lv.items.every((d) => d.code || c.ITEM_BY_ID[d.itemId]), '整屋 ' + lv.id + ' 项目都在项目库'));
+  c.SCOPES.partial.rooms.forEach((r) => {
+    ok(r.redo.items.every((d) => d.code || c.ITEM_BY_ID[d.itemId]), r.id + ' 整间重做项目都在项目库');
+    ok(r.parts.length >= 5 && r.parts.every((p) => !!c.ITEM_BY_ID[p.id] && p.qty > 0), r.id + ' 只改一部分项目都在项目库且有示例数量');
+  });
+});
+
+test('v1.3 七屏顺序：咨询 → 范围 → 风格配色 → 暂估 → 预约 → 现场核查 → 更新', () => {
+  eq(B18.SCREEN_LIST.length, 7);
+  deep(B18.SCREEN_LIST.map((x) => x.id), ['knowledge', 'scope', 'design', 'quote', 'appointment', 'onsite', 'progress']);
+  deep(B18.SCREEN_LIST.map((x) => x.step), ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'updated']);
+  eq(B18.SCREEN_LIST[1].label, '范围');
+  eq(B18.SCREEN_LIST[2].label, '风格配色');
+  eq(B18.SCREEN_LIST[2].title, '风格与配色');
+  deep(B18.STEP_ORDER, ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'updated']);
+  eq(B18.STEP_LABELS.scope, '已定范围');
+  eq(B18.version, '1.3.0');
+  eq(B18.DEFAULT_STATE.styleId, null);
+  eq(B18.DEFAULT_STATE.scope, null);
+});
+
+test('v1.3 风格 → 配色：先选风格再选色，官方风格只限官方模板；选色不改价格', () => {
+  let s = B18.store.get();
+  eq(B18.styleLabel(s), '官方样例');
+  eq(B18.scopeLabel(s), '保留木地板的客厅');
+  eq(s.styleId, null);
+  eq(B18.actions.selectStyle('nope').ok, false);
+  ok(B18.actions.selectStyle('cream_wood').ok, '官方模板也能先试演示风格');
+  s = B18.store.get();
+  eq(s.styleId, 'cream_wood');
+  eq(s.step, 'design');
+  deep(s.compareColors, ['warm_white', 'oatmeal', 'milk_coffee'], '对比条换成该风格前 3 色');
+  eq(B18.styleLabel(s), '奶油原木');
+  eq(B18.quote.totals(s).officialTotal, 960, '选风格不改官方暂估');
+  eq(B18.quote.totals(s).officialPending, 3);
+  eq(s.scheme, null);
+  const h = s.history.length;
+  ok(B18.actions.selectStyle('cream_wood').ok);
+  eq(B18.store.get().history.length, h, '同一风格重复点不写历史');
+  ok(B18.actions.selectStyle('official').ok);
+  deep(B18.store.get().compareColors, ['cream', 'grey']);
+  // 扩展模板不能选官方样例风格
+  B18.actions.switchTemplate('kitchen');
+  eq(B18.store.get().styleId, null);
+  eq(B18.styleLabel(B18.store.get()), '');
+  const bad = B18.actions.selectStyle('official');
+  eq(bad.ok, false);
+  ok(String(bad.error).indexOf('官方') >= 0, '官方风格只在官方模板下可选');
+  eq(B18.store.get().styleId, null);
+  ok(B18.actions.selectStyle('natural_nordic').ok);
+  deep(B18.store.get().compareColors, ['pea_green', 'sage', 'warm_white']);
+  eq(B18.styleLabel(B18.store.get()), '自然北欧');
+});
+
+test('v1.3 改造范围：整屋全改 轻改 / 标准 / 深度 × 半包 / 全包', () => {
+  let r = B18.actions.applyScope({ kind: 'whole', level: 'light', pack: 'half' });
+  ok(r.ok);
+  eq(r.label, '整屋全改 · 轻改 · 半包');
+  let s = B18.store.get();
+  eq(s.templateId, 'scope');
+  eq(s.step, 'scope');
+  eq(s.scope.kind, 'whole');
+  eq(s.scope.level, 'light');
+  eq(s.scope.pack, 'half');
+  eq(s.scope.label, '整屋全改 · 轻改 · 半包');
+  eq(s.scope.pricing, 'area');
+  deep(s.scope.refs, ['whole_half', 'whole_full']);
+  eq(s.customItems.length, 8);
+  ok(s.customItems.every((x) => x.price === null && x.origin === 'scope' && /^sc-/.test(x.id)), '单价留空、来源 scope');
+  let rows = B18.quote.rows(s);
+  eq(rows.length, 8);
+  ok(rows.every((x) => x.status === 'pending' && x.amount === null), '全部待核价');
+  let t = B18.quote.totals(s);
+  eq(t.officialTotal, 0);
+  eq(t.total, 0);
+  eq(t.pendingCount, 8);
+  eq(t.hasPriced, false);
+  eq(B18.scopeLabel(s), '整屋全改 · 轻改 · 半包');
+  const wall = s.customItems.find((x) => x.itemId === 'wall_paint');
+  eq(wall.qty, 65);
+  eq(wall.unit, '平方米');
+  eq(s.history[s.history.length - 1].type, 'scope_applied');
+
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'standard', pack: 'full' }).ok);
+  s = B18.store.get();
+  eq(s.scope.label, '整屋全改 · 标准 · 全包');
+  eq(s.customItems.length, 10);
+  ok(s.customItems.some((x) => x.itemId === 'kitchen_redo' && x.unit === '间' && x.qty === 1), '厨房整间重做 1 间');
+  ok(s.customItems.some((x) => x.itemId === 'bath_redo' && x.unit === '间'), '卫生间整间重做 1 间');
+  deep(s.scope.refs, ['whole_half', 'whole_full', 'whole_total']);
+  eq(B18.quote.totals(s).pendingCount, 10);
+
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'deep', pack: 'half' }).ok);
+  s = B18.store.get();
+  eq(s.customItems.length, 11);
+  ok(s.customItems.some((x) => x.itemId === 'mep_full_redo' && x.qty === 1), '深度含水全改');
+  ok(s.scope.refs.indexOf('mep_redo') >= 0);
+  eq(B18.quote.totals(s).pendingCount, 11);
+  // 再次应用同范围是重新生成，不累加
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'deep', pack: 'half' }).ok);
+  eq(B18.store.get().customItems.length, 11);
+});
+
+test('v1.3 改造范围：局部改 · 整间重做（厨卫按间，卧室 / 客厅按项）', () => {
+  ok(B18.actions.applyScope({ kind: 'partial', room: 'kitchen', extent: 'redo' }).ok);
+  let s = B18.store.get();
+  eq(s.scope.label, '局部改 · 厨房 · 整间重做');
+  eq(s.scope.pricing, 'room');
+  eq(B18.catalog.PRICING_LABELS[s.scope.pricing], '按间（元/间）');
+  deep(s.scope.refs, ['kitchen_bath_redo', 'kitchen_6']);
+  eq(s.customItems.length, 1);
+  eq(s.customItems[0].itemId, 'kitchen_redo');
+  eq(s.customItems[0].unit, '间');
+  eq(s.customItems[0].qty, 1);
+  eq(s.customItems[0].price, null);
+  eq(B18.quote.rows(s)[0].status, 'pending');
+  eq(B18.quote.rows(s)[0].amount, null);
+
+  ok(B18.actions.applyScope({ kind: 'partial', room: 'bath', extent: 'redo' }).ok);
+  s = B18.store.get();
+  eq(s.scope.pricing, 'room');
+  eq(s.customItems.length, 1);
+  eq(s.customItems[0].itemId, 'bath_redo');
+
+  ok(B18.actions.applyScope({ kind: 'partial', room: 'bedroom', extent: 'redo' }).ok);
+  s = B18.store.get();
+  eq(s.scope.pricing, 'item');
+  eq(s.customItems.length, 6);
+  ok(s.customItems.every((x) => x.price === null));
+  deep(s.scope.refs, []);
+
+  ok(B18.actions.applyScope({ kind: 'partial', room: 'living', extent: 'redo' }).ok);
+  s = B18.store.get();
+  eq(s.customItems.length, 7);
+  deep(s.scope.refs, ['wall_whole']);
+  eq(s.scope.label, '局部改 · 客厅 · 整间重做');
+});
+
+test('v1.3 改造范围：局部改 · 只改一部分（至少 1 项、只认该空间的合法项）', () => {
+  eq(B18.actions.applyScope({ kind: 'partial', room: 'kitchen', extent: 'part', parts: [] }).ok, false);
+  eq(B18.store.get().templateId, 'official', '空勾选不生成');
+  eq(B18.actions.applyScope({ kind: 'partial', room: 'kitchen', extent: 'part', parts: ['nope', 'wall_moisture'] }).ok, false, '别的空间的项不算');
+  eq(B18.actions.applyScope({ kind: 'partial', room: 'kitchen', extent: 'part' }).ok, false);
+
+  const r = B18.actions.applyScope({ kind: 'partial', room: 'kitchen', extent: 'part', parts: ['wall_paint', 'grout', 'wall_paint', 'bogus'] });
+  ok(r.ok);
+  let s = B18.store.get();
+  eq(s.scope.label, '局部改 · 厨房 · 只改一部分（只刷墙面、只做美缝）');
+  eq(s.scope.pricing, 'item');
+  deep(s.scope.parts, ['wall_paint', 'grout']);
+  deep(s.scope.refs, []);
+  eq(s.customItems.length, 2);
+  eq(s.customItems[0].name, '墙面涂刷');
+  eq(s.customItems[0].qty, 18);
+  eq(s.customItems[0].unit, '平方米');
+  eq(s.customItems[1].name, '美缝');
+  eq(s.customItems[1].qty, 12);
+  eq(s.customItems[1].unit, '平方米');
+  ok(s.customItems.every((x) => x.price === null && x.origin === 'scope'));
+  eq(B18.quote.totals(s).pendingCount, 2);
+  eq(B18.quote.totals(s).total, 0);
+
+  ok(B18.actions.applyScope({ kind: 'partial', room: 'living', extent: 'part', parts: ['wall_paint', 'tile_repair', 'grout'] }).ok);
+  s = B18.store.get();
+  eq(s.scope.label, '局部改 · 客厅 · 只改一部分（只刷墙面、只补瓷砖 等 3 项）');
+  eq(s.customItems.length, 3);
+  eq(s.customItems.find((x) => x.itemId === 'tile_repair').unit, '处');
+  eq(B18.quote.totals(s).pendingCount, 3);
+});
+
+test('v1.3 改造范围：非法选择被拒绝且不改状态', () => {
+  const before = JSON.stringify(B18.store.get());
+  eq(B18.actions.applyScope().ok, false);
+  eq(B18.actions.applyScope({ kind: 'whatever' }).ok, false);
+  eq(B18.actions.applyScope({ kind: 'whole', level: 'nope', pack: 'half' }).ok, false);
+  eq(B18.actions.applyScope({ kind: 'whole', level: 'light', pack: 'nope' }).ok, false);
+  eq(B18.actions.applyScope({ kind: 'partial', room: 'garage', extent: 'redo' }).ok, false);
+  eq(B18.actions.applyScope({ kind: 'partial', room: 'kitchen', extent: 'half' }).ok, false);
+  eq(JSON.stringify(B18.store.get()), before, '失败不改状态');
+  eq(B18.store.get().templateId, 'official');
+});
+
+test('v1.3 改造范围：切范围清空流程与官方改写；官方入口回到 960 并仍可 1,080', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  eq(B18.quote.totals(B18.store.get()).officialTotal, 1080);
+  ok(B18.actions.selectStyle('official').ok);
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'light', pack: 'half' }).ok);
+  let s = B18.store.get();
+  eq(s.appointment, null);
+  deep(s.apptPrep, []);
+  eq(s.onsiteConfirmed, false);
+  eq(s.progress.length, 0);
+  deep(s.journal, []);
+  deep(s.procurement, {});
+  deep(s.officialEdits, {});
+  eq(s.styleId, null, '官方风格不带到范围清单');
+  eq(s.step, 'scope');
+  eq(B18.quote.totals(s).officialTotal, 0);
+  eq(B18.quote.totals(s).total, 0);
+
+  // 选回官方样例（隐藏的 scope 模板 → official）
+  ok(B18.actions.applyScope({ kind: 'official' }).ok);
+  s = B18.store.get();
+  eq(s.templateId, 'official');
+  eq(s.scope, null);
+  eq(s.styleId, null);
+  eq(s.customItems.length, 0);
+  eq(B18.quote.totals(s).officialTotal, 960);
+  // 官方 960 → 1,080 回归（先选官方风格再选米白）
+  B18.actions.resetDemo();
+  ok(B18.actions.selectStyle('official').ok);
+  officialReady();
+  eq(B18.quote.totals(B18.store.get()).officialTotal, 960);
+  eq(B18.actions.confirmOnsite().ok, true);
+  eq(B18.quote.totals(B18.store.get()).officialTotal, 1080);
+  eq(B18.quote.totals(B18.store.get()).officialPending, 3);
+});
+
+test('v1.3 切模板清空范围与风格；恢复官方样例一并清空', () => {
+  B18.actions.switchTemplate('kitchen');
+  ok(B18.actions.selectStyle('modern_min').ok);
+  ok(B18.actions.applyScope({ kind: 'partial', room: 'bath', extent: 'part', parts: ['grout', 'tile_repair'] }).ok);
+  let s = B18.store.get();
+  eq(s.styleId, 'modern_min', '演示风格在换范围时保留');
+  eq(s.templateId, 'scope');
+  B18.actions.switchTemplate('kitchen');
+  s = B18.store.get();
+  eq(s.templateId, 'kitchen');
+  eq(s.scope, null);
+  eq(s.styleId, null);
+  ok(B18.actions.selectStyle('midcentury').ok);
+  B18.actions.restoreOfficialSample();
+  s = B18.store.get();
+  eq(s.templateId, 'official');
+  eq(s.scope, null);
+  eq(s.styleId, null);
+  eq(B18.quote.totals(s).officialTotal, 960);
+});
+
+test('v1.3 范围清单 → 选风格 → 主色 → 暂估：未填价合计仍为待核价', () => {
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'standard', pack: 'half' }).ok);
+  ok(B18.actions.selectStyle('quiet_gray').ok);
+  let s = B18.store.get();
+  eq(s.step, 'design');
+  deep(s.compareColors, ['graphite', 'gray_blue', 'oatmeal']);
+  ok(B18.actions.selectScheme('graphite').ok);
+  s = B18.store.get();
+  eq(s.scheme, 'graphite');
+  eq(s.step, 'design');
+  ok(B18.actions.generateEstimate().ok);
+  s = B18.store.get();
+  eq(s.step, 'estimate');
+  const t = B18.quote.totals(s);
+  eq(t.officialTotal, 0);
+  eq(t.total, 0);
+  eq(t.hasPriced, false);
+  eq(t.pendingCount, 10);
+  ok(B18.quote.rows(s).every((r) => r.status === 'pending'));
+  eq(B18.styleLabel(s), '静奢灰调');
+  eq(B18.scopeLabel(s), '整屋全改 · 标准 · 半包');
+});
+
+test('v1.3 存储清洗：scope / styleId 白名单；scope 与模板不成对退回官方', () => {
+  const scopeState = (extra) => Object.assign({
+    version: 2, templateId: 'scope', step: 'scope', scheme: null, compareColors: ['cream', 'grey'], favorites: [],
+    scope: { kind: 'whole', level: 'standard', pack: 'full', label: '<img onerror=1>', pricing: 'room', refs: ['whole_total', 'nope', 3, 'whole_total'], at: 5 },
+    styleId: 'nope', customItems: [], history: [], updatedAt: 1
+  }, extra || {});
+  let B = boot(makeStorage({ [key]: JSON.stringify(scopeState()) }));
+  let s = B.store.get();
+  eq(s.templateId, 'scope');
+  eq(s.scope.label, '整屋全改 · 标准 · 全包');
+  eq(s.scope.pricing, 'area');
+  deep(s.scope.refs, ['whole_half', 'whole_full', 'whole_total'], 'refs 由当前枚举重算，不吃外部列表');
+  eq(s.scope.at, 5);
+  eq(s.styleId, null);
+
+  // 合法 styleId 保留
+  B = boot(makeStorage({ [key]: JSON.stringify(scopeState({ styleId: 'cream_wood' })) }));
+  eq(B.store.get().styleId, 'cream_wood');
+
+  // scope 合法但 templateId 不是 scope → scope 清空
+  B = boot(makeStorage({ [key]: JSON.stringify(scopeState({ templateId: 'official' })) }));
+  eq(B.store.get().scope, null);
+  eq(B.store.get().templateId, 'official');
+
+  // templateId=scope 但 scope 非法 → 退回官方
+  B = boot(makeStorage({ [key]: JSON.stringify(scopeState({ scope: { kind: 'partial', room: 'kitchen', extent: 'part', parts: ['nope'] } })) }));
+  eq(B.store.get().templateId, 'official');
+  eq(B.store.get().scope, null);
+  B = boot(makeStorage({ [key]: JSON.stringify(scopeState({ scope: { kind: 'whole', level: 'deep', pack: 'nope' } })) }));
+  eq(B.store.get().templateId, 'official');
+  B = boot(makeStorage({ [key]: JSON.stringify(scopeState({ scope: { kind: 'partial', room: 'garage', extent: 'redo' } })) }));
+  eq(B.store.get().templateId, 'official');
+  B = boot(makeStorage({ [key]: JSON.stringify(scopeState({ scope: null })) }));
+  eq(B.store.get().templateId, 'official');
+
+  // 只改一部分：只保留该空间的合法枚举并去重
+  B = boot(makeStorage({ [key]: JSON.stringify(scopeState({ scope: { kind: 'partial', room: 'kitchen', extent: 'part', parts: ['grout', 'grout', 'nope', 'wall_paint'] } })) }));
+  s = B.store.get();
+  eq(s.templateId, 'scope');
+  deep(s.scope.parts, ['grout', 'wall_paint']);
+  eq(s.scope.label, '局部改 · 厨房 · 只改一部分（只做美缝、只刷墙面）');
+  eq(s.scope.pricing, 'item');
+  deep(s.scope.refs, []);
 });
 
 console.log('\n' + passed + ' test groups passed, ' + assertions + ' assertions.');

@@ -155,7 +155,8 @@ function localTomorrow() {
 
 async function checkNoOverflow(label) {
   const m = await evaluate('({sw:document.documentElement.scrollWidth, iw:window.innerWidth, body:document.body.scrollWidth})');
-  ok(m.sw <= m.iw + 1 && m.body <= m.iw + 1, label + ' 无横向溢出 (' + m.sw + '/' + m.body + ' vs ' + m.iw + ')', m);
+  // mobile 模拟下内容溢出会把布局视口撑宽（innerWidth 从 375 变大），所以同时要求视口没被撑开。
+  ok(m.sw <= m.iw + 1 && m.body <= m.iw + 1 && m.iw <= 376, label + ' 无横向溢出 (' + m.sw + '/' + m.body + ' vs ' + m.iw + ')', m);
 }
 
 async function main() {
@@ -184,12 +185,26 @@ async function main() {
   ok((await evaluate('B18.store.get().step')) === 'inquiry', '重置后 step=inquiry');
   ok((await evaluate('B18.store.get().scheme')) === null, '重置后 scheme=null');
 
-  // 配色
-  await click('a[href="#/design"]', '开始选配色');
+  // v1.3 范围屏（新版第 2 屏）：先定改造范围，再进风格配色
+  ok((await evaluate('document.querySelectorAll(".step").length')) === 7, '顶部 7 步：咨询 / 范围 / 风格配色 / 暂估 / 预约 / 现场核查 / 更新');
+  ok((await evaluate('document.querySelectorAll(".flow-list li").length')) === 5, '首页链路 5 步');
+  await click('#screen-knowledge .know-cta a[href="#/scope"]', '先选改造范围');
+  await waitFor("location.hash==='#/scope'", 'route scope');
+  await waitFor("document.querySelector('[data-scope-official]') && document.querySelector('[data-scope-apply]')", 'scope wizard');
+  ok((await evaluate('document.querySelector(".scope-official").innerText')).includes('960'), '范围屏保留官方样例入口与 960 口径');
+  ok((await evaluate('document.querySelector(".scope-summary-title").innerText')) === '整屋全改 · 轻改 · 半包', '默认整屋全改 · 轻改 · 半包');
+  ok((await evaluate('document.querySelector(".scope-summary-pricing").innerText')).includes('按施工面积'), '整屋按施工面积计价');
+  ok((await evaluate('document.querySelector(".scope-summary-count").innerText')).includes('清单 8 项'), '轻改 8 项清单');
+  ok((await evaluate('B18.store.get().scope')) === null, '未点生成前不写 state.scope');
+
+  // 官方样例主线：从范围屏走官方样例 → 风格配色
+  await click('[data-scope-official]', '用官方样例去选风格配色');
   await waitFor("location.hash==='#/design'", 'route design');
-  await waitFor("document.querySelectorAll('.design-card').length===2", 'design cards');
-  ok((await evaluate('document.querySelectorAll(".design-card").length')) === 2, '两版配色卡');
-  ok((await evaluate('document.querySelectorAll(".swatch").length')) === 14, '14 个演示色卡');
+  await waitFor("document.querySelectorAll('.style-card').length===6", 'style cards (official template)');
+  ok((await evaluate('document.querySelectorAll(".style-card").length')) === 6, '官方模板 6 个风格卡（官方 + 5 演示）');
+  ok(await evaluate('!!document.querySelector(".style-card[data-style=\\"official\\"]")'), '官方模板含官方样例风格');
+  ok((await evaluate('document.querySelectorAll(".design-card").length')) === 2, '默认官方样例风格显示两版配色卡');
+  ok((await evaluate('document.querySelectorAll(".swatch").length')) === 0, '未展开全部色库时只显示当前风格的 2 色大卡');
   ok((await evaluate('document.querySelectorAll(".compare-card").length')) === 2, '默认 2 格对比');
   ok((await evaluate('document.body.innerText')).includes('预置配色示意'), '配色标注非实拍');
   await click('.design-card[data-scheme="cream"]', '选米白');
@@ -346,14 +361,27 @@ async function main() {
   await click('#workspace-drawer [data-ws-close]', '关闭抽屉');
 
   await goto('#/design');
-  await waitFor("document.querySelectorAll('.design-card').length===2 && document.querySelectorAll('.swatch').length===14", 'design v2');
-  await click('.swatch[data-color="pea_green"]', '豆绿加入对比');
-  ok((await evaluate('B18.store.get().compareColors')).includes('pea_green'), '豆绿进入对比');
-  ok((await evaluate('B18.store.get().compareColors.length')) === 3, '对比最多 3 个');
-  await click('.swatch[data-color="mist_blue"]', '尝试第 4 个');
-  ok((await evaluate('B18.store.get().compareColors.length')) === 3, '第 4 个被拒绝');
-  await click('[data-set-primary="pea_green"]', '设豆绿为主色');
-  ok((await evaluate('B18.store.get().scheme')) === 'pea_green', '主色=豆绿');
+  // v1.3 扩展模板（厨房）配色：先选风格，只显示该风格 5 色；未选风格不铺色卡
+  await waitFor("document.querySelectorAll('.style-card').length===5", 'design styles (ext template)');
+  ok((await evaluate('document.querySelectorAll(".design-card").length')) === 0, '扩展模板不出官方样例风格');
+  ok((await evaluate('document.querySelectorAll(".swatch").length')) === 0, '未选风格不显示色卡');
+  ok((await evaluate('document.body.innerText')).includes('还没选风格'), '未选风格给提示');
+  await click('.style-card[data-style="cream_wood"]', '选奶油原木风格');
+  await waitFor("B18.store.get().styleId==='cream_wood'", 'style cream_wood');
+  await waitFor("document.querySelectorAll('#swatch-grid .swatch').length===5", 'cream_wood 5 colors');
+  ok((await evaluate('document.querySelector("#swatch-grid").innerText')).includes('暖白'), '只显示奶油原木推荐色（暖白…）');
+  ok(!(await evaluate('document.querySelector("#swatch-grid").innerText')).includes('墨绿'), '不含其它风格的墨绿');
+  ok((await evaluate('B18.store.get().compareColors.length')) === 3, '选风格后对比条换成该风格前 3 色');
+  await click('.swatch[data-color="apricot"]', '对比已满 3 个时再加浅杏');
+  ok((await evaluate('B18.store.get().compareColors.length')) === 3, '对比最多 3 个，第 4 个被拒绝');
+  ok((await evaluate('B18.store.get().compareColors')).includes('apricot') === false, '浅杏未进入对比');
+  await click('.swatch[data-color="oatmeal"]', '移出燕麦白');
+  ok((await evaluate('B18.store.get().compareColors')).includes('oatmeal') === false, '燕麦白移出对比');
+  await click('.swatch[data-color="apricot"]', '浅杏加入对比');
+  ok((await evaluate('B18.store.get().compareColors')).includes('apricot'), '浅杏进入对比');
+  ok((await evaluate('B18.store.get().compareColors.length')) === 3, '对比仍是 3 个');
+  await click('#swatch-grid [data-set-primary="apricot"]', '设浅杏为主色');
+  ok((await evaluate('B18.store.get().scheme')) === 'apricot', '主色=浅杏');
   await shot('10f-design-compare');
 
   await click('[data-open-workspace]', '打开方案抽屉返回官方');
@@ -395,7 +423,7 @@ async function main() {
 
   // 375 视图：初始态各屏
   await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
-  for (const id of ['knowledge', 'design', 'quote', 'appointment', 'onsite', 'progress']) {
+  for (const id of ['knowledge', 'scope', 'design', 'quote', 'appointment', 'onsite', 'progress']) {
     await goto('#/' + id);
     await sleep(200);
     await checkNoOverflow('375 初始 ' + id);
@@ -405,7 +433,7 @@ async function main() {
   await checkNoOverflow('375 方案抽屉');
   await click('#workspace-drawer [data-ws-close]', '375 关闭方案抽屉');
   await evaluate("B18.actions.switchTemplate('kitchen')");
-  for (const id of ['design', 'quote', 'onsite', 'progress']) {
+  for (const id of ['scope', 'design', 'quote', 'onsite', 'progress']) {
     await goto('#/' + id);
     await sleep(200);
     await checkNoOverflow('375 扩展 ' + id);
@@ -427,7 +455,7 @@ async function main() {
     B18.actions.confirmOnsite();
     B18.actions.startConstruction();
   })()`);
-  for (const id of ['design', 'quote', 'appointment', 'onsite', 'progress']) {
+  for (const id of ['scope', 'design', 'quote', 'appointment', 'onsite', 'progress']) {
     await goto('#/' + id);
     await sleep(200);
     await checkNoOverflow('375 完成态 ' + id);
@@ -478,7 +506,13 @@ async function main() {
 
   // 配色工作室：明度 / 收藏 / 色彩参数 / 相近色 / 复制
   await goto('#/design');
-  await waitFor("document.querySelectorAll('.design-card').length===2 && document.querySelectorAll('.swatch').length===14", 'design v12');
+  await waitFor("document.querySelectorAll('.style-card').length===6 && document.querySelectorAll('.design-card').length===2", 'design v12 (style → color)');
+  ok((await evaluate('document.querySelectorAll(".swatch").length')) === 0, '配色：默认只显示官方样例风格的 2 张配色卡');
+  // v1.3：先选风格；「查看全部 16 色」展开后才进入原来的色库筛选（官方 2 + 演示 14 = 16）
+  await click('[data-toggle-all-colors]', '配色：查看全部 16 色');
+  await waitFor("document.querySelectorAll('#swatch-grid .swatch').length===16", 'library 16');
+  ok((await evaluate('document.querySelector("#swatch-count").innerText')).includes('16 / 16'), '配色：全部色库 16 / 16');
+  ok(await evaluate('!!document.querySelector("#swatch-grid .swatch[data-color=\\"cream\\"]") && !!document.querySelector("#swatch-grid .swatch[data-color=\\"sage\\"]")'), '配色：全部色库含官方 2 色与演示 14 色');
   ok((await evaluate('document.querySelectorAll(".light-tab").length')) === 4, '配色：4 个明度筛选');
   await click('.light-tab[data-light="deep"]', '配色：筛选深色');
   await waitFor("document.querySelectorAll('.swatch').length===3", 'light deep -> 3');
@@ -488,19 +522,19 @@ async function main() {
   await waitFor("document.querySelectorAll('.swatch').length===2", 'family cool -> 2');
   ok((await evaluate('document.querySelectorAll(".swatch").length')) === 2, '配色：冷调 2 张');
   await click('.family-tab[data-family="all"]', '配色：全部色系');
-  await waitFor("document.querySelectorAll('.swatch').length===14", 'family all -> 14');
+  await waitFor("document.querySelectorAll('.swatch').length===16", 'family all -> 16');
   await setValue('#color-search', '豆绿');
   await waitFor("document.querySelectorAll('.swatch').length===1", 'color search 豆绿');
   ok((await evaluate('document.querySelector(".swatch").innerText')).includes('豆绿'), '配色：按名字搜索');
   await setValue('#color-search', '');
-  await waitFor("document.querySelectorAll('.swatch').length===14", 'color search cleared');
+  await waitFor("document.querySelectorAll('.swatch').length===16", 'color search cleared');
   await click('.swatch-fav[data-fav="sage"]', '配色：收藏鼠尾草绿');
   await waitFor("B18.store.get().favorites.includes('sage')", 'favorite saved');
   await click('[data-fav-only]', '配色：只看收藏');
   await waitFor("document.querySelectorAll('.swatch').length===1", 'fav only -> 1');
   ok((await evaluate('document.querySelector(".swatch").innerText')).includes('鼠尾草绿'), '配色：只看收藏只剩收藏色');
   await click('[data-fav-only]', '配色：取消只看收藏');
-  await waitFor("document.querySelectorAll('.swatch').length===14", 'fav only off -> 14');
+  await waitFor("document.querySelectorAll('.swatch').length===16", 'fav only off -> 16');
   await click('.swatch[data-color="sage"]', '配色：鼠尾草绿加入对比');
   await waitFor("B18.store.get().compareColors.includes('sage')", 'sage in compare');
   ok((await evaluate('document.querySelectorAll(".compare-params").length')) >= 3, '配色：对比卡显示色值/明度');
@@ -516,6 +550,9 @@ async function main() {
   await shot('22-design-metrics');
   await click('.swatch-fav[data-fav="sage"]', '配色：取消收藏');
   await waitFor("B18.store.get().favorites.length===0", 'favorite removed');
+  await click('[data-toggle-all-colors]', '配色：收起全部色库');
+  await waitFor("document.querySelectorAll('.design-card').length===2 && document.querySelectorAll('.swatch').length===0", 'back to official style cards');
+  ok((await evaluate('document.querySelector("[data-toggle-all-colors]").innerText')).includes('查看全部 16 色'), '配色：收起后按钮回到「查看全部 16 色」');
   await evaluate('B18.actions.resetDemo()');
 
   // 预约：快捷日期 / 房屋情况 / 预约编号 / 时间线 / 准备清单 / 日历 / 取消
@@ -652,6 +689,172 @@ async function main() {
   await goto('#/design');
   await sleep(200);
   await checkNoOverflow('375 v1.2 配色参数');
+  await evaluate('B18.actions.resetDemo()');
+
+  /* ================= v1.3 验收：改造范围（整屋 / 局部·整间重做 / 只改一部分）+ 风格 → 配色 ================= */
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await evaluate('B18.actions.resetDemo()');
+  await goto('#/knowledge');
+  await waitFor("document.querySelectorAll('.step').length===7 && document.querySelectorAll('.flow-list li').length===5", 'v13 knowledge');
+  ok((await evaluate('document.querySelector("#screen-knowledge .know-cta a[href=\\"#/scope\\"]").innerText')).includes('改造范围'), '首页主 CTA 指向范围屏');
+
+  // 范围屏：默认整屋全改 · 轻改 · 半包
+  await click('#screen-knowledge .know-cta a[href="#/scope"]', '首页 → 范围');
+  await waitFor("location.hash==='#/scope'", 'route scope v13');
+  await waitFor("document.querySelector('[data-scope-apply]')", 'scope wizard');
+  ok((await evaluate('document.querySelector(".scope-summary-title").innerText')) === '整屋全改 · 轻改 · 半包', '范围：默认整屋全改·轻改·半包');
+  ok((await evaluate('document.querySelector(".scope-summary-pricing").innerText')).includes('按施工面积'), '范围：整屋按施工面积计价');
+  ok((await evaluate('document.querySelector(".scope-summary-count").innerText')).includes('清单 8 项'), '范围：轻改 8 项清单');
+  const sum0 = await evaluate('document.querySelector(".scope-summary").innerText');
+  ok(sum0.includes('600–800') && sum0.includes('1000–1500'), '范围：半包 / 全包演示参考区间');
+  ok(sum0.includes('wangshifu-repair') && sum0.includes('不参与合计'), '范围：参考区间标注出处与不进合计');
+  ok((await evaluate('B18.store.get().scope')) === null, '范围：未点生成前不写 state.scope');
+  ok((await evaluate('getComputedStyle(document.querySelector(\'[data-scope-panel="whole"]\')).display')) !== 'none', '范围：默认显示整屋面板');
+  ok((await evaluate('getComputedStyle(document.querySelector(\'[data-scope-panel="partial"]\')).display')) === 'none', '范围：默认隐藏局部面板');
+  await click('[data-scope-level="standard"]', '范围：标准');
+  ok((await evaluate('document.querySelector(".scope-summary-title").innerText')) === '整屋全改 · 标准 · 半包', '范围：摘要跟着切到标准');
+  ok((await evaluate('document.querySelector(".scope-summary-count").innerText')).includes('清单 10 项'), '范围：标准 10 项（含厨卫整间重做）');
+  await click('[data-scope-level="deep"]', '范围：深度');
+  await click('[data-scope-pack="full"]', '范围：全包');
+  ok((await evaluate('document.querySelector(".scope-summary-title").innerText')) === '整屋全改 · 深度 · 全包', '范围：深度·全包');
+  ok((await evaluate('document.querySelector(".scope-summary-count").innerText')).includes('清单 11 项'), '范围：深度 11 项（含水电全改）');
+  ok((await evaluate('document.querySelector(".scope-summary").innerText')).includes('8,000–15,000'), '范围：深度带水电参考区间');
+  await shot('30-scope-whole');
+  await click('[data-scope-level="standard"]', '范围：选回标准');
+  await click('[data-scope-pack="half"]', '范围：选回半包');
+  await click('[data-scope-apply]', '范围：生成整屋清单');
+  await waitFor("B18.store.get().templateId==='scope' && B18.store.get().scope && B18.store.get().scope.level==='standard'", 'scope applied');
+  await waitFor("location.hash==='#/design'", 'scope → design');
+  ok((await evaluate('B18.store.get().step')) === 'scope', '范围：生成后 step=scope');
+  ok((await evaluate('B18.store.get().customItems.length')) === 10, '范围：生成 10 项清单');
+  ok((await evaluate('B18.store.get().customItems.every(x=>x.price===null && x.origin==="scope")')) === true, '范围：生成项单价为空、来源 scope');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 0 && (await evaluate('B18.quote.totals(B18.store.get()).pendingCount')) === 10, '范围：未填价合计为 0、10 项待核价');
+  ok((await evaluate('document.getElementById("mode-banner").innerText')).includes('整屋全改 · 标准 · 半包'), '范围：全局提示条显示范围标签');
+  await waitFor("document.querySelectorAll('.style-card').length===5", 'scope design styles');
+  ok(await evaluate('!document.querySelector(".style-card[data-style=\\"official\\"]")'), '范围：清单不出官方样例风格');
+  ok((await evaluate('document.querySelectorAll(".swatch").length')) === 0, '范围：未选风格不出色卡');
+  ok((await evaluate('document.body.innerText')).includes('还没选风格'), '范围：未选风格给提示');
+  await click('.style-card[data-style="cream_wood"]', '范围：选奶油原木风格');
+  await waitFor("B18.store.get().styleId==='cream_wood'", 'scope style cream_wood');
+  await waitFor("document.querySelectorAll('#swatch-grid .swatch').length===5", 'cream_wood 5 colors (scope)');
+  ok((await evaluate('document.querySelector("#swatch-grid").innerText')).includes('暖白') && (await evaluate('document.querySelector("#swatch-grid").innerText')).includes('奶咖'), '风格：只显示奶油原木推荐色');
+  ok(!(await evaluate('document.querySelector("#swatch-grid").innerText')).includes('墨绿'), '风格：不含其它风格的墨绿');
+  await click('[data-toggle-all-colors]', '风格：查看全部 16 色');
+  await waitFor("document.querySelectorAll('#swatch-grid .swatch').length===16", 'scope library 16');
+  ok((await evaluate('document.querySelector("#swatch-count").innerText')).includes('16 / 16'), '风格：展开全部色库 16 / 16');
+  ok(await evaluate('!!document.querySelector("#swatch-grid .swatch[data-color=\\"cream\\"]") && !!document.querySelector("#swatch-grid .swatch[data-color=\\"ink_green\\"]")'), '风格：色库含官方米白与墨绿');
+  await click('.family-tab[data-family="cool"]', '风格：色库冷调');
+  await waitFor("document.querySelectorAll('#swatch-grid .swatch').length===2", 'scope library cool 2');
+  await click('.family-tab[data-family="all"]', '风格：色库全部');
+  await waitFor("document.querySelectorAll('#swatch-grid .swatch').length===16", 'scope library all 16');
+  await click('[data-toggle-all-colors]', '风格：收起全部色库');
+  await waitFor("document.querySelectorAll('#swatch-grid .swatch').length===5", 'back to cream_wood 5');
+  ok((await evaluate('document.querySelector("[data-toggle-all-colors]").innerText')).includes('查看全部 16 色'), '风格：收起后按钮回到查看全部 16 色');
+  await click('#swatch-grid [data-set-primary="milk_coffee"]', '范围：奶咖设为主色');
+  await waitFor("B18.store.get().scheme==='milk_coffee'", 'scope scheme milk_coffee');
+  ok((await evaluate('document.querySelector(".design-summary").innerText')).includes('10 项'), '范围：配色页摘要显示清单 10 项');
+  await shot('31-design-scope');
+  await click('[data-confirm]', '范围：用奶咖生成暂估单');
+  await waitFor("location.hash==='#/quote'", 'scope quote');
+  await waitFor("document.querySelector('[data-quote-total]')", 'scope quote rendered');
+  const qtext = await evaluate('document.body.innerText');
+  ok(qtext.includes('整屋全改 · 标准 · 半包') && qtext.includes('按施工面积（㎡）') && qtext.includes('奶油原木') && qtext.includes('奶咖'), '暂估单：顶部范围摘要（范围 / 计价 / 风格 / 主色）');
+  ok(qtext.includes('演示参考区间') && qtext.includes('不参与合计') && qtext.includes('wangshifu-repair'), '暂估单：显示演示参考区间与出处');
+  ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('待核价'), '暂估单：未填价主 KPI 显示待核价');
+  ok(!(await evaluate('document.body.innerText')).match(/¥\s*0\b/), '暂估单：范围清单无 ¥0');
+  ok((await evaluate('document.querySelectorAll(".b18-table tr.is-pending").length')) === 10, '暂估单：10 行待核价');
+  ok((await evaluate('document.body.innerText')).includes('DEMO-EXT-SCOPE'), '暂估单：单号标注扩展范围');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 0 && (await evaluate('B18.quote.totals(B18.store.get()).hasPriced')) === false, '暂估单：参考区间不进合计');
+  await shot('32-scope-quote');
+
+  // 回范围屏看结果 → 重新选择范围 → 局部改 · 只改一部分
+  await goto('#/scope');
+  await waitFor("document.querySelector('[data-scope-edit]')", 'scope result view');
+  const rtext = await evaluate('document.body.innerText');
+  ok(rtext.includes('整屋全改 · 标准 · 半包') && rtext.includes('10 项 · 单价待核价'), '范围结果页：标题与计数');
+  ok(rtext.includes('计价方式：按施工面积（㎡）'), '范围结果页：计价方式');
+  ok(rtext.includes('风格：奶油原木'), '范围结果页：显示已选风格');
+  ok(rtext.includes('下一步：选风格配色'), '范围结果页：下一步入口');
+  await shot('33-scope-result');
+  await click('[data-scope-edit]', '范围：重新选择范围');
+  await waitFor("document.querySelector('[data-scope-kind]')", 'scope wizard again');
+  await click('[data-scope-kind="partial"]', '范围：局部改');
+  ok((await evaluate('getComputedStyle(document.querySelector(\'[data-scope-panel="whole"]\')).display')) === 'none', '范围：切到局部改后隐藏整屋面板');
+  ok((await evaluate('document.querySelectorAll("[data-scope-extent]").length')) === 2, '范围：局部改显示整间重做 / 只改一部分两个选项');
+  ok((await evaluate('document.querySelector(".scope-summary-title").innerText')) === '局部改 · 厨房 · 整间重做', '范围：局部改默认厨房整间重做');
+  ok((await evaluate('document.querySelector(".scope-summary-pricing").innerText')).includes('按间'), '范围：厨房整间重做按间计价');
+  ok((await evaluate('document.querySelector(".scope-summary-count").innerText')).includes('清单 1 项'), '范围：整间重做 1 项');
+  ok((await evaluate('document.querySelector(".scope-summary").innerText')).includes('1.2 万–2 万'), '范围：厨卫局改参考区间');
+  await click('[data-scope-room="living"]', '范围：客厅');
+  ok((await evaluate('document.querySelector(".scope-summary-title").innerText')) === '局部改 · 客厅 · 整间重做', '范围：客厅整间重做');
+  await click('[data-scope-extent="part"]', '范围：只改一部分');
+  ok(await evaluate('document.querySelector("[data-scope-apply]").disabled'), '范围：没勾项目时不能生成');
+  ok((await evaluate('document.querySelectorAll(".scope-part").length')) === 8, '范围：客厅 8 个可勾项目');
+  await click('[data-scope-part="wall_paint"]', '范围：勾只刷墙面');
+  await waitFor("!document.querySelector('[data-scope-apply]').disabled", 'scope apply enabled');
+  ok((await evaluate('document.querySelector(".scope-summary-title").innerText')).includes('只改一部分（只刷墙面）'), '范围：只改一部分摘要');
+  await shot('34-scope-part');
+  await click('[data-scope-apply]', '范围：生成局部改清单');
+  await waitFor("B18.store.get().scope && B18.store.get().scope.extent==='part'", 'scope part applied');
+  await waitFor("location.hash==='#/design'", 'part → design');
+  ok((await evaluate('B18.store.get().customItems.length')) === 1 && (await evaluate('B18.store.get().customItems[0].name')) === '墙面涂刷', '范围：局部改生成 1 项墙面涂刷');
+  ok((await evaluate('B18.store.get().styleId')) === 'cream_wood', '范围：换范围保留演示风格偏好');
+  ok((await evaluate('B18.store.get().scheme')) === 'milk_coffee', '范围：换范围保留主色');
+  ok((await evaluate('B18.store.get().scope.pricing')) === 'item', '范围：只改一部分按项计价');
+  await goto('#/quote');
+  await waitFor("document.querySelector('[data-quote-total]')", 'part quote');
+  const ptext = await evaluate('document.body.innerText');
+  ok(ptext.includes('局部改 · 客厅 · 只改一部分（只刷墙面）') && ptext.includes('按项 / 按㎡ / 按处'), '暂估单：局部改范围标签与计价方式');
+  ok((await evaluate('document.querySelectorAll(".b18-table tr.is-pending").length')) === 1, '暂估单：只改一部分 1 行待核价');
+  ok(!(await evaluate('document.querySelector(".quote-scheme-strip").innerText')).includes('960'), '暂估单：局部改不出现官方 960 口径');
+  ok(await evaluate('!document.querySelector(".quote-ref-card")'), '暂估单：只改一部分无参考区间卡片');
+  await shot('35-part-quote');
+  const partId = await evaluate('B18.store.get().customItems[0].id');
+  await setValue('[data-qty="' + partId + '"]', '30'); await sleep(250);
+  await setValue('[data-price="' + partId + '"]', '50'); await sleep(300);
+  ok((await evaluate('B18.quote.totals(B18.store.get()).customTotal')) === 1500, '范围清单：填演示单价后小计 1,500');
+  ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('1,500'), '范围清单：页面主 KPI 1,500');
+  ok(!(await evaluate('document.body.innerText')).match(/¥\s*0\b/), '范围清单：填价后页面无 ¥0');
+
+  // 方案抽屉入口：6 个模板 + 按改造范围选择
+  await evaluate('B18.actions.resetDemo()');
+  await goto('#/knowledge');
+  await click('[data-open-workspace]', '打开方案抽屉 v13');
+  await waitFor("!document.getElementById('workspace-drawer').hidden", 'drawer open v13');
+  ok((await evaluate('document.querySelectorAll("#workspace-drawer .tpl-card").length')) === 6, '方案抽屉：仍是 6 个方案模板（隐藏模板不列卡片）');
+  ok(await evaluate('!!document.querySelector("#workspace-drawer [data-ws-scope]")'), '方案抽屉：有「按改造范围选择」入口');
+  await click('#workspace-drawer [data-ws-scope]', '抽屉：按改造范围选择');
+  await waitFor("location.hash==='#/scope'", 'drawer → scope');
+  ok((await evaluate('document.getElementById("workspace-drawer").hidden')) === true, '方案抽屉：点入口后关闭');
+  await waitFor("document.querySelector('[data-scope-apply]')", 'scope wizard from drawer');
+  ok((await evaluate('document.querySelector(".scope-summary-title").innerText')) === '整屋全改 · 轻改 · 半包', '方案抽屉：进来是默认范围向导');
+
+  // 375 视图：范围向导 / 范围结果 / 风格配色 / 范围暂估单
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+  await evaluate('B18.actions.resetDemo()');
+  await goto('#/scope');
+  await sleep(200);
+  await checkNoOverflow('375 v1.3 范围向导');
+  await shot('36-mobile-scope');
+  await evaluate("B18.actions.applyScope({kind:'whole',level:'deep',pack:'full'})");
+  await sleep(250);
+  ok(await evaluate('!!document.querySelector("[data-scope-edit]")'), '375 v1.3 范围结果页渲染');
+  await checkNoOverflow('375 v1.3 范围结果');
+  await goto('#/design');
+  await waitFor("document.querySelectorAll('.style-card').length===5", '375 v1.3 design styles');
+  await sleep(200);
+  await checkNoOverflow('375 v1.3 风格卡');
+  await click('.style-card[data-style="midcentury"]', '375 v1.3 选复古中古');
+  await waitFor("document.querySelectorAll('#swatch-grid .swatch').length===5", '375 v1.3 5 colors');
+  await sleep(200);
+  await checkNoOverflow('375 v1.3 风格配色');
+  await click('[data-toggle-all-colors]', '375 v1.3 展开全部 16 色');
+  await waitFor("document.querySelectorAll('#swatch-grid .swatch').length===16", '375 v1.3 library 16');
+  await checkNoOverflow('375 v1.3 全部色库');
+  await goto('#/quote');
+  await sleep(250);
+  await checkNoOverflow('375 v1.3 范围暂估单');
+  await shot('37-mobile-scope-quote');
   await evaluate('B18.actions.resetDemo()');
 
   ok(externalRequests.length === 0, '无外部网络请求', externalRequests);

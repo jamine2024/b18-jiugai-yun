@@ -142,7 +142,7 @@
     return '' +
       '<header class="b18-page-head appointment-head">' +
         '<div>' +
-          '<p class="eyebrow">04 · 预约上门</p>' +
+          '<p class="eyebrow">05 · 预约上门</p>' +
           '<h1>预约现场核查</h1>' +
           '<p class="lede">' + (showSuccess
             ? '预约已记下。接下来由工作人员上门核查，再把现场记录带回报价单。'

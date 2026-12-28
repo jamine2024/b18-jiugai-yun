@@ -94,7 +94,8 @@
     var ui = api.ui;
     var state = api.state;
     var official = api.quote.isOfficialTemplate(state);
-    var tpl = (api.catalog.TEMPLATE_BY_ID[state.templateId] || { name: '扩展模板' });
+    // 按「改造范围」生成的清单显示范围标签；其它模板回退模板名。
+    var tplName = (api.config && typeof api.config.scopeLabel === 'function') ? api.config.scopeLabel(state) : ((api.catalog.TEMPLATE_BY_ID[state.templateId] || { name: '扩展模板' }).name);
     var badge = official ? '尚未确认现场记录' : '扩展模板 · 尚未确认';
     var title = official
       ? '现场核查确认后，这里会生成采购清单与施工进度'
@@ -107,13 +108,13 @@
       '<div class="b18-page progress-page">' +
         '<header class="b18-page-head progress-head">' +
           '<div>' +
-            '<p class="eyebrow">环节 6 · 更新' + (official ? '' : ' · 扩展模板') + '</p>' +
+            '<p class="eyebrow">07 · 更新' + (official ? '' : ' · 扩展模板') + '</p>' +
             '<h1>采购与施工进度</h1>' +
             '<p class="lede">' + (official
               ? '现场核查确认后，采购清单与施工进度会在这里一起生成。'
               : '扩展模板：确认现场记录后，按已定价的扩展项目推导采购清单与进度。') + '</p>' +
           '</div>' +
-          '<span class="b18-badge b18-badge-info progress-empty-badge">' + ui.esc(badge) + (official ? '' : ' · ' + ui.esc(tpl.name)) + '</span>' +
+          '<span class="b18-badge b18-badge-info progress-empty-badge">' + ui.esc(badge) + (official ? '' : ' · ' + ui.esc(tplName)) + '</span>' +
         '</header>' +
 
         '<section class="b18-card progress-empty" aria-labelledby="progress-empty-title">' +
@@ -180,7 +181,8 @@
     var ui = api.ui;
     var state = api.state;
     var official = api.quote.isOfficialTemplate(state);
-    var tpl = (api.catalog.TEMPLATE_BY_ID[state.templateId] || { name: '扩展模板' });
+    // 按「改造范围」生成的清单显示范围标签；其它模板回退模板名。
+    var tplName = (api.config && typeof api.config.scopeLabel === 'function') ? api.config.scopeLabel(state) : ((api.catalog.TEMPLATE_BY_ID[state.templateId] || { name: '扩展模板' }).name);
     var totals = api.quote.totals(state);
     var rows = api.quote.rows(state);
     var paint = findRow(rows, 'paint');
@@ -328,7 +330,7 @@
       if (!pricedLines) pricedLines = '<div><span>暂无已定价项目</span><span>待核价</span></div>';
       sideHtml =
         '<section class="b18-card b18-card--brand progress-summary progress-summary--ext" aria-labelledby="progress-summary-title">' +
-          '<p class="progress-summary-label" id="progress-summary-title">' + ui.esc(tpl.name) + ' · 演示合计</p>' +
+          '<p class="progress-summary-label" id="progress-summary-title">' + ui.esc(tplName) + ' · 演示合计</p>' +
           '<p class="progress-summary-amount">' + (totals.hasPriced ? ui.esc(ui.money(totals.total)) : '待核价') + '</p>' +
           '<p class="progress-summary-sub">价格由填写者确定，非企业报价；含 ' + ui.esc(totals.pendingCount) + ' 项待核价未计入</p>' +
           '<div class="progress-summary-lines">' + pricedLines + '</div>' +
@@ -346,7 +348,7 @@
       '<div class="b18-page progress-page' + (official ? '' : ' progress-page--ext') + '">' +
         '<header class="b18-page-head progress-head">' +
           '<div>' +
-            '<p class="eyebrow">环节 6 · 更新' + (official ? '' : ' · 扩展模板') + '</p>' +
+            '<p class="eyebrow">07 · 更新' + (official ? '' : ' · 扩展模板') + '</p>' +
             '<h1>采购与施工进度</h1>' +
             '<p class="lede">' + (official
               ? '采购清单由已确认报价项推导；进度为演示登记，可随时回到现场记录核对。'

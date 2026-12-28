@@ -74,7 +74,9 @@
     var pending = row.status === 'pending';
     var st = statusOf(row);
     var name = row.item || row.name;
-    var origin = row.origin === 'template' ? '模板项' : (row.origin === 'onsite' ? '现场新增' : '项目库');
+    // origin: template=方案模板带入，scope=按改造范围生成，onsite=现场新增，其余=从项目库添加。
+    var origin = row.origin === 'template' ? '模板项'
+      : (row.origin === 'onsite' ? '现场新增' : (row.origin === 'scope' ? '改造范围' : '项目库'));
     return '<tr class="quote-row quote-row--library quote-row--' + ui.esc(row.status) + (pending ? ' is-pending is-pending-custom' : '') + '" data-row-id="' + ui.esc(row.id) + '">' +
       '<td class="item-name">' +
         '<span class="quote-item-name">' + ui.esc(name) + '</span>' +
@@ -173,6 +175,42 @@
       '</div>';
   }
 
+  // v1.3：按「改造范围」生成的清单，在暂估单顶部带一条范围摘要（范围 / 计价方式 / 风格 / 主色）。
+  function scopeStripHtml(state, api) {
+    if (!state.scope || api.quote.isOfficialTemplate(state)) return '';
+    var esc = api.ui.esc;
+    var sc = state.scope;
+    var pricing = api.catalog.PRICING_LABELS[sc.pricing] || '—';
+    var styleName = api.config.styleLabel ? api.config.styleLabel(state) : '';
+    var scheme = state.scheme && B18.SCHEMES[state.scheme] ? B18.SCHEMES[state.scheme] : null;
+    return '<div class="quote-scope-strip" aria-label="改造范围摘要">' +
+      '<div class="quote-scope-cell"><span>改造范围</span><strong>' + esc(sc.label) + '</strong></div>' +
+      '<div class="quote-scope-cell"><span>计价方式</span><strong>' + esc(pricing) + '</strong></div>' +
+      '<div class="quote-scope-cell"><span>风格</span><strong>' + esc(styleName || '未选') + '</strong></div>' +
+      '<div class="quote-scope-cell"><span>主色</span><strong>' + (scheme ? esc(scheme.name) : '未选') + '</strong></div>' +
+      '<button class="b18-textlink" type="button" data-go="scope">改范围 / 换风格</button>' +
+    '</div>';
+  }
+
+  // 演示参考区间：只读文字提示，不进表、不进 calc、不进合计。
+  function refsCardHtml(state, api) {
+    if (!state.scope || api.quote.isOfficialTemplate(state)) return '';
+    var esc = api.ui.esc;
+    var map = api.catalog.REF_RANGE_BY_ID || {};
+    var list = (state.scope.refs || []).map(function (id) { return map[id]; }).filter(Boolean);
+    if (!list.length) return '';
+    return '<section class="b18-card b18-card--soft quote-ref-card no-print" aria-label="演示参考区间">' +
+      '<div class="quote-ref-head"><p class="eyebrow">演示参考区间 · 不进合计</p>' +
+      '<span class="b18-badge b18-badge-info">仅作文字参考</span></div>' +
+      '<ul class="quote-ref-list">' + list.map(function (r) {
+        return '<li><span class="quote-ref-label">' + esc(r.label) + '</span>' +
+          '<strong class="b18-num">' + esc(r.value) + '</strong>' +
+          '<small>' + esc(r.note) + '</small></li>';
+      }).join('') + '</ul>' +
+      '<p class="b18-hint">' + esc(api.catalog.REF_RANGE_SOURCE) + '</p>' +
+    '</section>';
+  }
+
   B18.screens.quote = {
     id: 'quote',
     render: function (root, api) {
@@ -181,6 +219,8 @@
       var state = api.state;
       var officialMode = api.quote.isOfficialTemplate(state);
       var tpl = api.catalog.TEMPLATE_BY_ID[state.templateId || 'official'] || api.catalog.TEMPLATE_BY_ID.official;
+      // 按范围生成的清单用范围标签当案例名（整屋全改 · 轻改 · 半包 …），其它模板仍是模板名。
+      var caseName = api.config.scopeLabel ? api.config.scopeLabel(state) : tpl.name;
       var rows = api.quote.rows(state);
       var totals = api.quote.totals(state);
       var done = state.onsiteConfirmed === true;
@@ -256,12 +296,12 @@
         '<div class="b18-page quote-page">' +
           '<header class="b18-page-head quote-page-head">' +
             '<div>' +
-              '<p class="eyebrow">03 · 旧改预算</p>' +
+              '<p class="eyebrow">04 · 旧改预算</p>' +
               '<div class="quote-title-row">' +
                 '<h1>暂估单</h1>' +
                 '<span class="b18-badge ' + stateBadge + '">' + esc(stateLabel) + '</span>' +
                 (officialMode && done ? '<span class="b18-badge b18-badge-ok">已核查</span>' : '') +
-                (!officialMode ? '<span class="b18-badge b18-badge-info">' + esc(tpl.name) + '</span>' : '') +
+                (!officialMode ? '<span class="b18-badge b18-badge-info">' + esc(caseName) + '</span>' : '') +
               '</div>' +
               '<p class="lede">' + (officialMode
                 ? '先把能算的算清楚，把还没看的单独列出来。暂估不是最终价，核查后才会更新。'
@@ -270,7 +310,7 @@
             '<div class="quote-policy" aria-label="报价口径"><span class="quote-policy-dot" aria-hidden="true"></span><span>未检查项目不写 0 元</span></div>' +
           '</header>' +
 
-          schemeStripHtml(state, api) + editNoteHtml +
+          scopeStripHtml(state, api) + schemeStripHtml(state, api) + editNoteHtml +
 
           '<div class="quote-toolbar no-print">' +
             '<div class="quote-toolbar-copy">' +
@@ -293,7 +333,7 @@
                   '<div class="quote-brandline"><span class="quote-logo">旧改云</span><span class="quote-doc">暂估单</span></div>' +
                   '<p class="b18-hint" id="quote-sheet-title">' + (officialMode
                     ? '模拟案例：保留木地板的客厅 · 净墙面 32 平方米'
-                    : '扩展演示模板：' + esc(tpl.name) + ' · 数量为示例，单价待填') + '</p>' +
+                    : '扩展演示模板：' + esc(caseName) + ' · 数量为示例，单价待填') + '</p>' +
                 '</div>' +
                 '<div class="quote-sheet-meta">' +
                   '<span>单号：' + (officialMode ? 'DEMO-B18-001' : 'DEMO-EXT-' + esc(String(tpl.id).toUpperCase())) + '</span>' +
@@ -302,7 +342,7 @@
               '</div>' +
 
               '<div class="quote-meta-grid">' +
-                '<div><span>案例</span><strong>' + esc(tpl.name) + '</strong></div>' +
+                '<div><span>案例</span><strong>' + esc(caseName) + '</strong></div>' +
                 '<div><span>配色</span><strong>' + (scheme ? esc(scheme.name) + (scheme.official ? ' · 官方' : ' · 演示') : '未选择') + '</strong></div>' +
                 '<div><span>' + (officialMode ? '官方待核查' : '待核价') + '</span><strong>' + (officialMode ? totals.officialPending : totals.pendingCount) + ' 项</strong></div>' +
               '</div>' +
@@ -347,6 +387,7 @@
               '</section>' +
             '</aside>' +
           '</div>' +
+          refsCardHtml(state, api) +
         '</div>';
 
       Array.prototype.forEach.call(root.querySelectorAll('[data-go]'), function (btn) {

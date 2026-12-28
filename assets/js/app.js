@@ -42,9 +42,11 @@
     var id = state.templateId || 'official';
     var tpl = B18.catalog.TEMPLATE_BY_ID[id];
     if (id !== 'official' && tpl) {
+      // 按「改造范围」生成的清单显示范围标签（整屋全改 / 局部改 …），其余模板仍显示模板名。
+      var label = typeof B18.scopeLabel === 'function' ? B18.scopeLabel(state) : tpl.name;
       banner.hidden = false;
       banner.innerHTML = '<div class="mode-banner-inner"><span class="mode-dot"></span>' +
-        '<span><b>扩展演示模板 · ' + ui.esc(tpl.name) + '</b>　数量为示例、单价待填；非组委会数据</span>' +
+        '<span><b>扩展演示模板 · ' + ui.esc(label) + '</b>　数量为示例、单价待填；非组委会数据</span>' +
         '<button class="mode-banner-btn" type="button" data-restore-official>回到官方样例</button></div>';
       return;
     }

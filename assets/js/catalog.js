@@ -44,7 +44,7 @@
     { id: 'mep', name: '水电与设备', hint: '开关、灯具与卫浴五金' }
   ];
 
-  var UNITS = ['平方米', '种', '项', '米', '处', '块', '扇', '套', '个', '组'];
+  var UNITS = ['平方米', '种', '项', '米', '处', '块', '扇', '套', '个', '组', '间'];
 
   function item(id, name, categoryId, defaultUnit, tags, materialName, official) {
     return {
@@ -155,8 +155,154 @@
       id: 'blank', name: '空白方案', badge: '自定义', isOfficial: false,
       desc: '从项目库自由添加，所有项目先以待核价进入；单价由演示填写。',
       scope: []
+    },
+    {
+      // 由「改造范围」生成清单时使用的隐藏模板：不出现在方案抽屉的 6 张卡里，显示名取 state.scope.label。
+      id: 'scope', name: '按改造范围生成', badge: '改造范围', isOfficial: false, hidden: true,
+      desc: '按「改造范围」生成：数量为示例、单价待填；非组委会数据。',
+      scope: []
     }
   ];
+
+  // ---------- v1.3 风格 → 配色 ----------
+  // 风格只存颜色 id 的推荐组合，不复制颜色数据；14 个演示色都至少落在一个演示风格里，官方 2 色只在「官方样例」风格里。
+  var STYLES = [
+    { id: 'official', name: '官方样例', tagline: '米白 / 浅灰', desc: '组委会样例的两版配色；不改变 32㎡ × 30 元的暂估。', fit: '官方 5 分钟主线', colors: ['cream', 'grey'] },
+    { id: 'cream_wood', name: '奶油原木', tagline: '暖白 + 奶咖 / 浅杏 / 浅驼', desc: '暖白打底，奶咖或浅杏上墙，浅驼做柜体与软装；和木地板容易协调。', fit: '保留木地板、采光一般、想显亮的客厅', colors: ['warm_white', 'oatmeal', 'milk_coffee', 'apricot', 'light_camel'] },
+    { id: 'modern_min', name: '现代简约', tagline: '暖白留白 + 石墨灰 / 雾蓝 / 灰蓝', desc: '大面积暖白留白，单面石墨灰、雾蓝或灰蓝做背景墙；克制耐看。', fit: '喜欢干净线条与冷调单面墙的客厅', colors: ['warm_white', 'oatmeal', 'graphite', 'mist_blue', 'gray_blue'] },
+    { id: 'natural_nordic', name: '自然北欧', tagline: '豆绿 / 鼠尾草绿 + 暖白', desc: '豆绿或鼠尾草绿上墙，暖白、燕麦白留白，浅驼收口；配浅木色自然。', fit: '喜欢绿植、浅木家具的自然氛围', colors: ['pea_green', 'sage', 'warm_white', 'oatmeal', 'light_camel'] },
+    { id: 'midcentury', name: '复古中古', tagline: '陶土粉 / 藕粉 + 可可棕 / 墨绿', desc: '陶土粉或藕粉打底，可可棕、墨绿做单面墙；复古但不甜腻。', fit: '喜欢中古家具与深色单面墙的家', colors: ['terracotta', 'dusty_rose', 'cocoa', 'ink_green', 'light_camel'] },
+    { id: 'quiet_gray', name: '静奢灰调', tagline: '石墨灰 / 灰蓝 + 燕麦白 / 藕粉 / 鼠尾草绿', desc: '灰调为主，燕麦白打底，藕粉或鼠尾草绿做点缀；低调安静。', fit: '偏好灰调、低饱和与安静氛围的家', colors: ['graphite', 'gray_blue', 'oatmeal', 'dusty_rose', 'sage'] }
+  ];
+
+  // ---------- v1.3 改造范围 ----------
+  // 口径照公开同赛道工程 wangshifu-repair（README 五、报价怎么算）：
+  // 整屋全改按施工面积、厨卫整间重做按间、只改一部分按项 / 按㎡ / 按处。
+  // 这里的数量全部是示例；单价一律留空（待核价），不写企业报价。
+  var WHOLE_LIGHT = [
+    { itemId: 'wall_paint', qty: 65, note: '整屋墙面 · 90㎡ 示例' },
+    { itemId: 'ceiling_paint', qty: 40, note: '整屋顶面 · 示例' },
+    { itemId: 'floor_protection', qty: 50, note: '成品保护 · 示例' },
+    { itemId: 'interior_door_renovation', qty: 4, note: '室内门 · 示例' },
+    { itemId: 'switch_socket_replace', qty: 10, note: '开关插座 · 示例' },
+    { itemId: 'light_replace', qty: 5, note: '灯具 · 示例' },
+    { itemId: 'skirting', qty: 30, note: '踢脚线 · 示例' },
+    { itemId: 'local_repair', qty: 5, note: '基层局部修补 · 示例' }
+  ];
+  var KITCHEN_REDO = { code: 'kitchen_redo', name: '厨房整间重做', qty: 1, unit: '间', categoryId: 'mep', materialName: '厨房整装材料', tags: ['整间重做', '拆旧', '防水', '贴砖', '洁具五金'], note: '含拆旧、防水、贴砖、洁具安装 · 示例 1 间' };
+  var BATH_REDO = { code: 'bath_redo', name: '卫生间整间重做', qty: 1, unit: '间', categoryId: 'mep', materialName: '卫生间整装材料', tags: ['整间重做', '防水', '贴砖', '洁具五金'], note: '含防水、贴砖、美缝、卫浴五金 · 示例 1 间' };
+  var MEP_FULL = { code: 'mep_full_redo', name: '水电全改（老房）', qty: 1, unit: '项', categoryId: 'mep', materialName: '水电改造材料', tags: ['水电全改', '老房', '按项'], note: '看户型和点位数量 · 示例 1 项' };
+
+  var SCOPES = {
+    whole: {
+      id: 'whole', name: '整屋全改', desc: '整套一起改：墙顶面、门与开关灯具起步，按程度再加厨卫与水电。',
+      levels: [
+        { id: 'light', name: '轻改', desc: '墙顶面 + 门 + 开关灯具，不拆不改水电', items: WHOLE_LIGHT, refs: ['whole_half', 'whole_full'] },
+        { id: 'standard', name: '标准', desc: '轻改 + 厨房、卫生间整间重做', items: WHOLE_LIGHT.concat([KITCHEN_REDO, BATH_REDO]), refs: ['whole_half', 'whole_full', 'whole_total'] },
+        { id: 'deep', name: '深度', desc: '标准 + 水电全改', items: WHOLE_LIGHT.concat([KITCHEN_REDO, BATH_REDO, MEP_FULL]), refs: ['whole_half', 'whole_full', 'whole_total', 'mep_redo'] }
+      ],
+      packs: [
+        { id: 'half', name: '半包', desc: '人工 + 辅材，主材自购' },
+        { id: 'full', name: '全包', desc: '人工 + 辅材 + 主材' }
+      ]
+    },
+    partial: {
+      id: 'partial', name: '局部改', desc: '只动一个空间：整间重做，或只改其中几项。',
+      rooms: [
+        {
+          id: 'kitchen', name: '厨房',
+          redo: { label: '厨房整间重做', items: [KITCHEN_REDO], refs: ['kitchen_bath_redo', 'kitchen_6'] },
+          parts: [
+            { id: 'wall_paint', label: '只刷墙面', qty: 18 },
+            { id: 'ceiling_paint', label: '只换顶面', qty: 8 },
+            { id: 'cabinet_door_renovation', label: '只换橱柜门板', qty: 6 },
+            { id: 'countertop_replace', label: '只换台面', qty: 3 },
+            { id: 'grout', label: '只做美缝', qty: 12 },
+            { id: 'tile_repair', label: '只补瓷砖', qty: 2 },
+            { id: 'cabinet_hardware', label: '只换柜门五金', qty: 2 },
+            { id: 'switch_socket_replace', label: '只换开关插座', qty: 4 },
+            { id: 'light_replace', label: '只换灯具', qty: 2 }
+          ]
+        },
+        {
+          id: 'bath', name: '卫生间',
+          redo: { label: '卫生间整间重做', items: [BATH_REDO], refs: ['kitchen_bath_redo'] },
+          parts: [
+            { id: 'wall_moisture', label: '只做墙面防潮', qty: 12 },
+            { id: 'wall_paint', label: '只刷墙面', qty: 12 },
+            { id: 'ceiling_paint', label: '只换顶面', qty: 5 },
+            { id: 'tile_repair', label: '只补瓷砖', qty: 3 },
+            { id: 'grout', label: '只做美缝', qty: 10 },
+            { id: 'bathroom_hardware', label: '只换卫浴五金', qty: 1 },
+            { id: 'switch_socket_replace', label: '只换开关插座', qty: 2 },
+            { id: 'light_replace', label: '只换灯具', qty: 1 }
+          ]
+        },
+        {
+          id: 'bedroom', name: '卧室',
+          redo: {
+            label: '卧室整间重做', refs: [],
+            items: [
+              { itemId: 'wall_paint', qty: 24, note: '卧室墙面 · 示例' },
+              { itemId: 'ceiling_paint', qty: 24, note: '卧室顶面 · 示例' },
+              { itemId: 'floor_protection', qty: 18, note: '木地板保护 · 示例' },
+              { itemId: 'interior_door_renovation', qty: 1, note: '室内门 · 示例' },
+              { itemId: 'switch_socket_replace', qty: 4, note: '开关插座 · 示例' },
+              { itemId: 'light_replace', qty: 1, note: '卧室灯具 · 示例' }
+            ]
+          },
+          parts: [
+            { id: 'wall_paint', label: '只刷墙面', qty: 24 },
+            { id: 'ceiling_paint', label: '只换顶面', qty: 24 },
+            { id: 'floor_protection', label: '只做木地板保护', qty: 18 },
+            { id: 'interior_door_renovation', label: '只改室内门颜色', qty: 1 },
+            { id: 'switch_socket_replace', label: '只换开关插座', qty: 4 },
+            { id: 'light_replace', label: '只换灯具', qty: 1 },
+            { id: 'skirting', label: '只换踢脚线', qty: 18 }
+          ]
+        },
+        {
+          id: 'living', name: '客厅',
+          redo: {
+            label: '客厅整间重做', refs: ['wall_whole'],
+            items: [
+              { itemId: 'wall_paint', qty: 30, note: '客厅墙面 · 示例' },
+              { itemId: 'ceiling_paint', qty: 20, note: '客厅顶面 · 示例' },
+              { itemId: 'floor_protection', qty: 25, note: '木地板保护 · 示例' },
+              { itemId: 'interior_door_renovation', qty: 1, note: '室内门 · 示例' },
+              { itemId: 'skirting', qty: 20, note: '踢脚线 · 示例' },
+              { itemId: 'switch_socket_replace', qty: 6, note: '开关插座 · 示例' },
+              { itemId: 'light_replace', qty: 2, note: '客厅灯具 · 示例' }
+            ]
+          },
+          parts: [
+            { id: 'wall_paint', label: '只刷墙面', qty: 30 },
+            { id: 'ceiling_paint', label: '只换顶面', qty: 20 },
+            { id: 'floor_protection', label: '只做木地板保护', qty: 25 },
+            { id: 'switch_socket_replace', label: '只换开关插座', qty: 6 },
+            { id: 'light_replace', label: '只换灯具', qty: 2 },
+            { id: 'skirting', label: '只换踢脚线', qty: 20 },
+            { id: 'tile_repair', label: '只补瓷砖', qty: 2 },
+            { id: 'grout', label: '只做美缝', qty: 12 }
+          ]
+        }
+      ]
+    }
+  };
+
+  // 演示参考区间：文字只读、不进 calc、不进 totals。
+  var REF_RANGES = [
+    { id: 'whole_half', label: '半包（人工 + 辅材，主材自购）', value: '约 600–800 元/㎡', note: '按实际施工面积' },
+    { id: 'whole_full', label: '全包（人工 + 辅材 + 主材）', value: '约 1000–1500 元/㎡', note: '看主材档次' },
+    { id: 'whole_total', label: '90㎡ 两室一厅整屋翻新', value: '约 8 万–12 万', note: '不砸格局、用成品石膏线可压到 8 万出头' },
+    { id: 'kitchen_bath_redo', label: '厨卫整体局改（4–6㎡）', value: '约 1.2 万–2 万元/间', note: '含拆旧、防水、贴砖、洁具安装' },
+    { id: 'kitchen_6', label: '6㎡ 厨房整体翻新', value: '约 2 万元起', note: '低于这个价要当心漏项' },
+    { id: 'wall_whole', label: '墙面整体翻新（铲墙 + 腻子 + 漆）', value: '约 40–80 元/㎡', note: '常规做法' },
+    { id: 'wall_patch', label: '墙面局部修补', value: '按处计价', note: '一周内完工' },
+    { id: 'mep_redo', label: '水电全改（老房）', value: '约 8,000–15,000 元', note: '看户型和点位数量' }
+  ];
+  var REF_RANGE_SOURCE = '演示参考 · 源自公开同赛道工程 wangshifu-repair（西安市场参考区间）· 非旧改云南报价 · 不参与合计 · 以现场核查为准';
+  var PRICING_LABELS = { area: '按施工面积（㎡）', room: '按间（元/间）', item: '按项 / 按㎡ / 按处' };
 
   function byId(list) {
     var map = {};
@@ -174,6 +320,13 @@
     LIBRARY: LIBRARY,
     ITEM_BY_ID: byId(LIBRARY),
     TEMPLATES: TEMPLATES,
-    TEMPLATE_BY_ID: byId(TEMPLATES)
+    TEMPLATE_BY_ID: byId(TEMPLATES),
+    STYLES: STYLES,
+    STYLE_BY_ID: byId(STYLES),
+    SCOPES: SCOPES,
+    REF_RANGES: REF_RANGES,
+    REF_RANGE_BY_ID: byId(REF_RANGES),
+    REF_RANGE_SOURCE: REF_RANGE_SOURCE,
+    PRICING_LABELS: PRICING_LABELS
   };
 })();

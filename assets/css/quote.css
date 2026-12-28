@@ -277,7 +277,7 @@
   .quote-page { display: block; }
   /* app.js 的全局模式提示条（含按钮）不属于打印件内容 */
   #mode-banner { display: none !important; }
-  .quote-page-head, .quote-scheme-strip, .quote-scheme-warn, .quote-actions,
+  .quote-page-head, .quote-scope-strip, .quote-scheme-strip, .quote-scheme-warn, .quote-actions,
   .quote-disclaimer, .quote-inline-error, .quote-scroll-hint, .quote-check-card,
   .quote-toolbar, .quote-version-card, .quote-remove, .quote-edit-note,
   .quote-reset-row, .no-print { display: none !important; }
@@ -338,4 +338,29 @@
   .quote-check-list li { break-inside: avoid; border-color: #c9c9c9; }
   .quote-check-list .b18-badge { border: 1px solid #777; background: #fff; color: #111; }
   .quote-check-card .b18-hint { color: #444; }
+}
+
+/* ---------- v1.3 按改造范围生成：范围摘要条 + 演示参考区间（不进合计） ---------- */
+.quote-scope-strip {
+  display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap;
+  padding: 11px 16px; border: 1px solid #cfdfd5; border-radius: var(--radius-sm);
+  background: var(--brand-soft); font-size: 13px;
+}
+.quote-scope-cell { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.quote-scope-cell span { color: var(--muted); font-size: 11px; line-height: 1.4; }
+.quote-scope-cell strong { color: var(--ink); font-size: 13.5px; line-height: 1.45; }
+.quote-scope-strip .b18-textlink { margin-left: auto; white-space: nowrap; }
+
+.quote-ref-card { border-radius: 18px; padding: 16px 20px 18px; }
+.quote-ref-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.quote-ref-head .eyebrow { margin: 0; }
+.quote-ref-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.quote-ref-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: baseline; font-size: 13px; color: var(--ink-2); }
+.quote-ref-list strong { color: var(--ink); white-space: nowrap; }
+.quote-ref-list small { grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; }
+
+@media (max-width: 560px) {
+  .quote-scope-strip { padding: 10px 12px; }
+  .quote-scope-strip .b18-textlink { margin-left: 0; }
+  .quote-ref-card { padding: 14px 16px 16px; }
 }

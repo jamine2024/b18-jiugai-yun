@@ -83,6 +83,62 @@
     return out.slice(0, 16);
   }
 
+  // ---------- v1.3：风格与改造范围（白名单） ----------
+  function cleanStyleId(id) {
+    var byId = B18.catalog && B18.catalog.STYLE_BY_ID;
+    return typeof id === 'string' && byId && has(byId, id) ? id : null;
+  }
+
+  function scopeRefs(list) {
+    var byId = B18.catalog && B18.catalog.REF_RANGE_BY_ID;
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (id) {
+      if (typeof id === 'string' && byId && has(byId, id) && out.indexOf(id) < 0) out.push(id);
+    });
+    return out;
+  }
+
+  // 只认 catalog.SCOPES 里存在的枚举；label 由当前选择重新拼，不信任外部字符串。
+  function cleanScope(sc) {
+    if (!sc || typeof sc !== 'object' || !B18.catalog || !B18.catalog.SCOPES) return null;
+    var cat = B18.catalog.SCOPES;
+    var at = Number(sc.at) || 0;
+    if (sc.kind === 'whole') {
+      var lv = null, pk = null;
+      cat.whole.levels.forEach(function (l) { if (l.id === sc.level) lv = l; });
+      cat.whole.packs.forEach(function (p) { if (p.id === sc.pack) pk = p; });
+      if (!lv || !pk) return null;
+      return { kind: 'whole', level: lv.id, pack: pk.id, label: '整屋全改 · ' + lv.name + ' · ' + pk.name, pricing: 'area', refs: scopeRefs(lv.refs), at: at };
+    }
+    if (sc.kind === 'partial') {
+      var room = null;
+      cat.partial.rooms.forEach(function (r) { if (r.id === sc.room) room = r; });
+      if (!room) return null;
+      if (sc.extent === 'redo') {
+        var pricing = (room.id === 'kitchen' || room.id === 'bath') ? 'room' : 'item';
+        return { kind: 'partial', room: room.id, extent: 'redo', parts: [], label: '局部改 · ' + room.name + ' · 整间重做', pricing: pricing, refs: scopeRefs(room.redo.refs), at: at };
+      }
+      if (sc.extent === 'part') {
+        var picked = [];
+        (Array.isArray(sc.parts) ? sc.parts : []).forEach(function (id) {
+          if (picked.length >= 12 || picked.indexOf(id) >= 0) return;
+          var hit = false;
+          room.parts.forEach(function (p) { if (p.id === id) hit = true; });
+          if (hit) picked.push(id);
+        });
+        if (!picked.length) return null;
+        var labels = [];
+        picked.forEach(function (id) {
+          room.parts.forEach(function (p) { if (p.id === id) labels.push(p.label); });
+        });
+        var short = labels.slice(0, 2).join('、') + (labels.length > 2 ? ' 等 ' + labels.length + ' 项' : '');
+        return { kind: 'partial', room: room.id, extent: 'part', parts: picked, label: '局部改 · ' + room.name + ' · 只改一部分（' + short + '）', pricing: 'item', refs: [], at: at };
+      }
+      return null;
+    }
+    return null;
+  }
+
   function cleanApptPrep(list) {
     if (!Array.isArray(list)) return [];
     var out = [];
@@ -228,6 +284,7 @@
     out.appointment = cleanAppointment(state.appointment);
     out.apptPrep = cleanApptPrep(state.apptPrep);
     out.favorites = cleanFavorites(state.favorites);
+    out.styleId = cleanStyleId(state.styleId);
     out.consult = cleanConsult(state.consult);
     out.learned = cleanLearned(state.learned);
     out.onsiteConfirmed = state.onsiteConfirmed === true;
@@ -240,6 +297,9 @@
     out.customItems = cleanCustomItems(state.customItems);
     out.officialEdits = cleanOfficialEdits(state.officialEdits);
     out.history = cleanHistory(state.history);
+    // scope 只和隐藏模板 'scope' 成对存在；对不上就退回官方样例。
+    out.scope = templateId === 'scope' ? cleanScope(state.scope) : null;
+    if (templateId === 'scope' && !out.scope) out.templateId = 'official';
     out.updatedAt = Number(state.updatedAt) || 0;
     return out;
   }

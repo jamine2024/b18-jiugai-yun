@@ -84,6 +84,133 @@
     return { ok: true, favorited: i < 0 };
   }
 
+  /* ---------- v1.3：风格 → 配色 / 改造范围 ---------- */
+
+  // 选风格只是筛选与推荐：设置 styleId、把对比条换成该风格前 3 色；不改工程量与价格。
+  function selectStyle(styleId) {
+    var byId = B18.catalog.STYLE_BY_ID;
+    var style = byId[styleId];
+    if (!style) return { ok: false, error: '没有这个风格。' };
+    var s = B18.store.get();
+    if (styleId === 'official' && !B18.quote.isOfficialTemplate(s)) {
+      return { ok: false, error: '官方样例配色只在官方样例模板下可选。' };
+    }
+    if (s.styleId === styleId) return { ok: true };
+    commit(
+      { styleId: styleId, compareColors: style.colors.slice(0, 3), step: maxStep(s.step, 'design') },
+      makeEvent('style_selected', '风格：' + style.name + '（推荐 ' + style.colors.length + ' 色）')
+    );
+    return { ok: true };
+  }
+
+  function scopeItemFromDef(def) {
+    if (def.code) {
+      return {
+        itemId: def.code, name: def.name, categoryId: def.categoryId || 'mep',
+        qty: def.qty, unit: def.unit || '项', note: def.note || '改造范围 · 示例数量',
+        tags: (def.tags || []).slice(0, 6), materialName: def.materialName || (def.name + '材料'), origin: 'scope'
+      };
+    }
+    var lib = B18.catalog.ITEM_BY_ID[def.itemId];
+    if (!lib) return null;
+    return {
+      itemId: lib.id, name: lib.name, categoryId: lib.categoryId,
+      qty: def.qty, unit: lib.defaultUnit, note: def.note || '改造范围 · 示例数量',
+      tags: lib.tags.slice(0, 4), materialName: lib.materialName, origin: 'scope'
+    };
+  }
+
+  function makeScopeItems(defs) {
+    var stamp = Date.now().toString(36);
+    var items = [];
+    defs.forEach(function (def, i) {
+      var it = scopeItemFromDef(def);
+      if (!it) return;
+      it.id = 'sc-' + stamp + '-' + (i + 1);
+      it.price = null;
+      it.createdAt = Date.now();
+      items.push(it);
+    });
+    return items;
+  }
+
+  // 按「改造范围」生成清单（数量示例、单价留空=待核价）。切范围等同换方案：清空流程与官方改写。
+  // sel: {kind:'official'} | {kind:'whole', level, pack} | {kind:'partial', room, extent:'redo'|'part', parts:[ids]}
+  function applyScope(sel) {
+    var p = sel || {};
+    var s = B18.store.get();
+    if (p.kind === 'official') return switchTemplate('official');
+    var cat = B18.catalog.SCOPES;
+    var scope = null;
+    var defs = [];
+    if (p.kind === 'whole') {
+      var lv = null, pk = null;
+      cat.whole.levels.forEach(function (x) { if (x.id === p.level) lv = x; });
+      cat.whole.packs.forEach(function (x) { if (x.id === p.pack) pk = x; });
+      if (!lv) return { ok: false, error: '请选择翻新程度（轻改 / 标准 / 深度）。' };
+      if (!pk) return { ok: false, error: '请选择承包方式（半包 / 全包）。' };
+      defs = lv.items;
+      scope = { kind: 'whole', level: lv.id, pack: pk.id, parts: [], label: '整屋全改 · ' + lv.name + ' · ' + pk.name, pricing: 'area', refs: lv.refs, at: Date.now() };
+    } else if (p.kind === 'partial') {
+      var room = null;
+      cat.partial.rooms.forEach(function (r) { if (r.id === p.room) room = r; });
+      if (!room) return { ok: false, error: '请选择要改的空间（厨房 / 卫生间 / 卧室 / 客厅）。' };
+      if (p.extent !== 'redo' && p.extent !== 'part') return { ok: false, error: '请选择整间重做，还是只改一部分。' };
+      if (p.extent === 'redo') {
+        defs = room.redo.items;
+        scope = {
+          kind: 'partial', room: room.id, extent: 'redo', parts: [], label: '局部改 · ' + room.name + ' · 整间重做',
+          pricing: (room.id === 'kitchen' || room.id === 'bath') ? 'room' : 'item', refs: room.redo.refs, at: Date.now()
+        };
+      } else {
+        var picked = [];
+        (Array.isArray(p.parts) ? p.parts : []).forEach(function (id) {
+          if (picked.indexOf(id) < 0) picked.push(id);
+        });
+        var valid = [];
+        var labels = [];
+        picked.forEach(function (id) {
+          room.parts.forEach(function (x) { if (x.id === id) { valid.push(id); labels.push(x.label); } });
+        });
+        if (!valid.length) return { ok: false, error: '「只改一部分」至少要勾 1 个项目。' };
+        valid.forEach(function (id) {
+          var part = null;
+          room.parts.forEach(function (x) { if (x.id === id) part = x; });
+          defs.push({ itemId: part.id, qty: part.qty, note: part.label + ' · 示例数量' });
+        });
+        var short = labels.slice(0, 2).join('、') + (labels.length > 2 ? ' 等 ' + labels.length + ' 项' : '');
+        scope = {
+          kind: 'partial', room: room.id, extent: 'part', parts: valid,
+          label: '局部改 · ' + room.name + ' · 只改一部分（' + short + '）', pricing: 'item', refs: [], at: Date.now()
+        };
+      }
+    } else {
+      return { ok: false, error: '请选择改造范围：整屋全改或局部改。' };
+    }
+
+    var items = makeScopeItems(defs);
+    if (!items.length) return { ok: false, error: '这个范围没有可生成的清单项。' };
+    var hist = appendEvent(s, makeEvent('scope_applied', '改造范围：' + scope.label + '（演示 · 清单 ' + items.length + ' 项，单价待核价）', { templateId: 'scope' }));
+    B18.store.replace({
+      templateId: 'scope',
+      step: 'scope',
+      scope: scope,
+      // 官方样例风格只属于官方模板；其它风格偏好保留。
+      styleId: s.styleId === 'official' ? null : s.styleId,
+      appointment: null,
+      apptPrep: [],
+      onsiteConfirmed: false,
+      onsiteNote: '',
+      progress: [],
+      procurement: {},
+      journal: [],
+      customItems: items,
+      officialEdits: {},
+      history: hist
+    });
+    return { ok: true, label: scope.label };
+  }
+
   /* ---------- 咨询：需求采集与已读进度 ---------- */
 
   var CONSULT_OPTIONS = {
@@ -328,6 +455,8 @@
     B18.store.replace({
       templateId: templateId,
       step: s.scheme ? 'design' : 'inquiry',
+      scope: null,
+      styleId: null,
       appointment: null,
       apptPrep: [],
       onsiteConfirmed: false,
@@ -484,6 +613,8 @@
     setPrimaryColor: selectScheme,
     toggleCompareColor: toggleCompareColor,
     toggleFavorite: toggleFavorite,
+    selectStyle: selectStyle,
+    applyScope: applyScope,
     saveConsult: saveConsult,
     markLearned: markLearned,
     generateEstimate: generateEstimate,

@@ -3,27 +3,45 @@
 
   var B18 = window.B18 = window.B18 || {};
 
-  B18.version = '1.2.0';
+  B18.version = '1.3.0';
   B18.STORAGE_KEY = 'b18' + '.demo' + '.v1';
 
-  // 六个屏与进度阶段的固定顺序。屏 id 同时是路由 #/<id>。
+  // 七个屏与进度阶段的固定顺序。屏 id 同时是路由 #/<id>。
   B18.SCREEN_LIST = [
     { id: 'knowledge',   step: 'inquiry',     label: '咨询',     title: '旧改知识问答' },
-    { id: 'design',      step: 'design',      label: '配色',     title: '配色工作室' },
+    { id: 'scope',       step: 'scope',       label: '范围',     title: '改造范围' },
+    { id: 'design',      step: 'design',      label: '风格配色', title: '风格与配色' },
     { id: 'quote',       step: 'estimate',    label: '暂估',     title: '暂估单' },
     { id: 'appointment', step: 'appointment', label: '预约',     title: '预约现场核查' },
     { id: 'onsite',      step: 'onsite',      label: '现场核查', title: '现场记录' },
     { id: 'progress',    step: 'updated',     label: '更新',     title: '采购与进度' }
   ];
 
-  B18.STEP_ORDER = ['inquiry', 'design', 'estimate', 'appointment', 'onsite', 'updated'];
+  B18.STEP_ORDER = ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'updated'];
   B18.STEP_LABELS = {
     inquiry: '咨询中',
+    scope: '已定范围',
     design: '已出配色',
     estimate: '已出暂估单',
     appointment: '已预约',
     onsite: '已现场核查',
     updated: '已更新报价'
+  };
+
+  // 当前方案名：优先「改造范围」标签（v1.3），没有则回退到模板名。
+  B18.scopeLabel = function (state) {
+    if (state && state.scope && state.scope.label) return state.scope.label;
+    var tpl = B18.catalog && B18.catalog.TEMPLATE_BY_ID ? B18.catalog.TEMPLATE_BY_ID[state && state.templateId ? state.templateId : 'official'] : null;
+    return tpl ? tpl.name : '官方样例';
+  };
+
+  // 当前风格名：state.styleId 优先；官方模板未选风格时按「官方样例」风格显示。
+  B18.styleLabel = function (state) {
+    var byId = B18.catalog && B18.catalog.STYLE_BY_ID;
+    if (!byId) return '';
+    if (state && state.styleId && byId[state.styleId]) return byId[state.styleId].name;
+    if (state && (state.templateId === 'official' || !state.templateId)) return byId.official ? byId.official.name : '官方样例';
+    return '';
   };
 
   // 16 色来自 catalog.js（官方 2 色 + 演示 14 色），这里保留旧的 B18.SCHEMES 接口。
@@ -40,6 +58,8 @@
     scheme: null,
     compareColors: ['cream', 'grey'],
     favorites: [],
+    styleId: null,
+    scope: null,
     consult: { answers: {}, at: 0 },
     learned: [],
     appointment: null,

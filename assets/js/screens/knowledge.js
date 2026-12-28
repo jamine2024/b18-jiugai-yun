@@ -204,7 +204,7 @@
           '<p class="consult-base"><strong>官方样例起点：</strong>净墙面 32 平方米 × 30 元 = 960 元；窗边起皮、木地板保护、可施工日期 3 项待核查，不写 0 元。</p>' +
           '<p class="consult-next">建议先看：' + suggestionBtns + '</p>' +
           '<div class="b18-actions consult-actions">' +
-            '<a class="b18-btn b18-btn-primary b18-btn-sm" href="#/design">用这份摘要去配色 →</a>' +
+            '<a class="b18-btn b18-btn-primary b18-btn-sm" href="#/scope">用这份摘要去定范围 →</a>' +
             '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-consult-reset>清空回答</button>' +
           '</div>' +
         '</div>';
@@ -221,7 +221,7 @@
             '<h1 class="know-title" id="know-title">先看效果，<br><em>再谈价格。</em></h1>' +
             '<p class="know-lede">从一间保留木地板的客厅开始：选一版配色，拿到暂估单与待检查项；上门核查后，再让现场记录更新价格、采购与进度。</p>' +
             '<div class="b18-actions know-cta">' +
-              '<a class="b18-btn b18-btn-primary" href="#/design">开始选配色 <span aria-hidden="true">→</span></a>' +
+              '<a class="b18-btn b18-btn-primary" href="#/scope">先选改造范围 <span aria-hidden="true">→</span></a>' +
               '<button class="b18-btn b18-btn-ghost" type="button" data-go="quote">直接看暂估单</button>' +
               '<button class="b18-btn b18-btn-ghost" type="button" data-open-templates>看看方案模板</button>' +
             '</div>' +
@@ -312,10 +312,11 @@
             '<h2 class="b18-section-title" id="flow-title">一条 5 分钟能走完的链路</h2>' +
           '</div>' +
           '<ol class="flow-list">' +
-            '<li><span class="flow-num">01</span><div><strong>配色工作室</strong><small>16 色色卡 · 可同时对比 3 色</small></div></li>' +
-            '<li><span class="flow-num">02</span><div><strong>暂估与待查</strong><small>32㎡ × 30 元 = ¥960</small></div></li>' +
-            '<li><span class="flow-num">03</span><div><strong>预约现场核查</strong><small>待检查项不写 0 元</small></div></li>' +
-            '<li><span class="flow-num">04</span><div><strong>现场记录更新</strong><small>新增 3㎡ × 40 元 → ¥1,080</small></div></li>' +
+            '<li><span class="flow-num">01</span><div><strong>改造范围</strong><small>整屋全改 / 局部改 · 整间重做 / 只改一部分</small></div></li>' +
+            '<li><span class="flow-num">02</span><div><strong>风格与配色</strong><small>先选风格，再看 3–5 色 · 可展开 16 色</small></div></li>' +
+            '<li><span class="flow-num">03</span><div><strong>暂估与待查</strong><small>32㎡ × 30 元 = ¥960</small></div></li>' +
+            '<li><span class="flow-num">04</span><div><strong>预约现场核查</strong><small>待检查项不写 0 元</small></div></li>' +
+            '<li><span class="flow-num">05</span><div><strong>现场记录更新</strong><small>新增 3㎡ × 40 元 → ¥1,080</small></div></li>' +
           '</ol>' +
         '</section>' +
 

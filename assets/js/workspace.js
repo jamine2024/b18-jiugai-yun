@@ -56,6 +56,11 @@
         close();
         B18.go('knowledge');
         B18.ui.toast('已恢复官方样例');
+        return;
+      }
+      if (e.target.closest('[data-ws-scope]')) {
+        close();
+        B18.go('scope');
       }
     });
     document.addEventListener('keydown', function (e) {
@@ -68,7 +73,8 @@
 
   function templateHtml(state) {
     var currentId = state.templateId || 'official';
-    var cards = B18.catalog.TEMPLATES.map(function (t) {
+    // 隐藏模板（如按改造范围生成的 'scope'）不列成卡片，走下面的「按改造范围选择」入口。
+    var cards = B18.catalog.TEMPLATES.filter(function (t) { return !t.hidden; }).map(function (t) {
       var current = t.id === currentId;
       var countText = t.isOfficial ? '7 条官方模拟记录' : (t.scope.length ? t.scope.length + ' 个项目 · 示例数量' : '从项目库自由添加');
       return '<button type="button" class="tpl-card' + (current ? ' is-current' : '') + (t.isOfficial ? ' tpl-card--official' : '') + '" data-template="' + esc(t.id) + '" aria-pressed="' + (current ? 'true' : 'false') + '">' +
@@ -78,6 +84,10 @@
         '</button>';
     }).join('');
     return '<p class="sheet-note">官方样例保持 7 条组委会模拟数据；切到扩展模板只带入“项目范围 + 示例数量”，单价为空并标记「待核价」，由填写者以演示方式补全。</p>' +
+      '<div class="ws-scope-cta">' +
+        '<div class="ws-scope-cta-copy"><strong>按改造范围生成清单</strong><span>整屋全改（轻改 / 标准 / 深度 × 半包 / 全包）或局部改（整间重做 / 只改一部分），数量为示例、单价待核价。</span></div>' +
+        '<button type="button" class="b18-btn b18-btn-sm b18-btn-ghost" data-ws-scope>按改造范围选择 →</button>' +
+      '</div>' +
       '<div class="tpl-list">' + cards + '</div>' +
       '<div class="ws-restore"><button type="button" class="b18-btn b18-btn-ghost b18-btn-sm" data-restore-official-drawer>恢复官方样例（清空扩展项）</button></div>';
   }

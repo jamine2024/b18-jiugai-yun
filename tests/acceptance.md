@@ -137,3 +137,40 @@
 - 推送：`feat/v12-sections` 与 `main` 均指向 `c9fb70f`（main 为 fast-forward，无强推）。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **183 checks, 0 failed**（2026-12-28，GitHub Pages 已切到新版本后实测；无站外请求、控制台零错误）。
 - 合并后本地复跑：`node tests/calc.test.js` → 34 组 / 464 条断言；`node tests/e2e.mjs` → 183 条检查，0 失败（含暂估单官方行编辑 17 条 + 五屏增强 80 条）。
+
+
+---
+
+# v1.3 改造范围 + 风格 → 配色验收记录（feat/v13-scope-style）
+
+验收日期：2026-12-28  
+验收对象：wt-b18-v13-scope-style（基线 4b7b9e4，分支 feat/v13-scope-style）
+
+## 本轮改动文件
+
+- assets/js/catalog.js：UNITS 增「间」（11）；新增 6 个风格 STYLES（官方样例 + 奶油原木 / 现代简约 / 自然北欧 / 复古中古 / 静奢灰调，覆盖 14 个演示色）；SCOPES（整屋全改 轻改 / 标准 / 深度 × 半包 / 全包；局部改 厨房 / 卫生间 / 卧室 / 客厅 × 整间重做 / 只改一部分）；8 条演示参考区间 REF_RANGES 与来源 REF_RANGE_SOURCE；PRICING_LABELS；TEMPLATES 追加隐藏模板 `scope`
+- assets/js/contract.js：版本 1.3.0；SCREEN_LIST 插入第 2 屏 scope（七屏）；STEP_ORDER / STEP_LABELS 加 scope；DEFAULT_STATE 加 styleId / scope；新增 B18.scopeLabel / B18.styleLabel
+- assets/js/store.js：cleanStyleId / cleanScope / scopeRefs 白名单清洗（label 由枚举重拼，refs 由当前枚举重算）；scope 只与 templateId=scope 成对，不成对退回官方
+- assets/js/actions.js：selectStyle（校验、官方风格只限官方模板、compareColors 取该风格前 3 色、step→design，不改价格）；applyScope（整屋 / 局部整间重做 / 局部只改一部分 / official；生成 origin=scope、price=null 的清单项；清空预约 / 现场 / 进度 / 官方改写；step→scope）；switchTemplate 清 scope / styleId
+- assets/js/screens/scope.js + assets/css/scope.css（新增）：范围向导（官方样例入口、整屋面板、局部面板、只改一部分多选、右侧摘要与参考区间）+ 结果页（范围 / 计价方式 / 清单预览 / 重新选择范围 / 下一步）；无范围时回默认向导
+- assets/js/screens/design.js + assets/css/design.css：改为「第一步选风格 → 第二步只看该风格 3–5 色」；未选风格只给提示；「查看全部 16 色」展开原色库（色系 / 明度 / 搜索 / 收藏 / 对比 / 参数 / 相近色 / 复制配色卡全部保留）
+- assets/js/screens/quote.js + assets/css/quote.css：顶部范围摘要条（改造范围 / 计价方式 / 风格 / 主色 / 改范围换风格）；演示参考区间只读卡片（不进表、不进合计、no-print）；案例名与单号用范围标签；扩展行来源标「改造范围 · 演示」
+- assets/js/screens/onsite.js、progress.js、app.js、workspace.js、knowledge.js：范围标签显示；方案抽屉过滤隐藏模板并加「按改造范围选择 →」入口；首页 CTA 与 5 步链路；七屏眉标编号
+- index.html：引入 scope.css / scope.js
+- tests/calc.test.js：新增 11 组断言（45 组 / 692 条）
+- tests/e2e.mjs：按新流程改写并新增 v1.3 验收（278 条）
+- README.md / docs/one-page.html / docs/CREDITS.md：v1.3 说明与参考区间出处
+
+## 口径复核
+
+- [x] 官方口径不变：960 → 确认默认 3㎡ × 40 = 120 → 1,080；3 项待核查不计入、不写 ¥0；进现场确认与采购 2 行不变
+- [x] 参考区间只渲染成文字：不在 calc.js / totals / 报价行中出现；固定标注 wangshifu-repair（西安市场参考）、非旧改云南报价、不参与合计、以现场核查为准
+- [x] 按范围生成的清单：数量为示例、单价 null = 待核价；未填价前 total=0、hasPriced=false，页面主 KPI 显示「待核价」；填演示单价后才进演示小计
+- [x] 配色：先选风格再选色；官方样例风格只在官方模板可选；未选风格不铺色卡；「查看全部 16 色」= 官方 2 + 演示 14；选风格 / 选色不改工程量与价格
+- [x] 局部改：厨卫整间重做按「间」计价（unit=间），卧室 / 客厅整间重做为示例清单；只改一部分至少 1 项且只认该空间的合法项（去重）
+- [x] 未复制参考工程代码；只参考公开 README 的计价口径与参考区间
+
+## 自动化结果（2026-12-28 本地 file://）
+
+- node tests/calc.test.js → 45 test groups passed, 692 assertions.
+- node tests/e2e.mjs → 278 checks, 0 failed（无外部网络请求；控制台零错误；375px 无横向溢出）

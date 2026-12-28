@@ -104,3 +104,17 @@ body.has-sheet { overflow: hidden; }
   .picker-item { align-items: flex-start; }
   .picker-item .b18-btn { min-height: 34px; padding: 5px 12px; }
 }
+
+/* v1.3：方案抽屉里的「按改造范围选择」入口 */
+.ws-scope-cta {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 0 0 12px; padding: 12px 14px; border: 1px solid #cfdfd5; border-radius: 14px;
+  background: var(--brand-soft);
+}
+.ws-scope-cta-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 220px; }
+.ws-scope-cta-copy strong { font-size: 14px; color: var(--ink); line-height: 1.5; }
+.ws-scope-cta-copy span { color: var(--ink-2); font-size: 12px; line-height: 1.55; }
+.ws-scope-cta .b18-btn { flex: none; }
+@media (max-width: 720px) {
+  .ws-scope-cta .b18-btn { width: 100%; }
+}
