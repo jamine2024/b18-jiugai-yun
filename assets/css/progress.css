@@ -1,2 +1,158 @@
-/* 采购与进度 · 由对应开发线补充 */
+/* 采购与进度屏（#/progress） */
+.progress-page { gap: 24px; }
+.progress-head { align-items: flex-start; }
+.progress-head h1 { text-wrap: balance; }
+.progress-head-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 32px; }
 
+/* 未确认空态 */
+.progress-empty {
+  display: grid; grid-template-columns: 60px minmax(0, 1fr); gap: 20px;
+  align-items: start; padding: 30px;
+}
+.progress-empty-icon {
+  width: 60px; height: 60px; border-radius: 18px; display: grid; place-items: center;
+  background: var(--brand-soft); color: var(--brand-600);
+}
+.progress-empty h2 {
+  margin: 0 0 6px; font-family: var(--font-serif); line-height: 1.4;
+  font-size: clamp(21px, 2.4vw, 26px);
+}
+.progress-empty-actions { margin-top: 16px; }
+.progress-preview { padding: 22px 24px; }
+.progress-card-head {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 10px 12px; flex-wrap: wrap; margin-bottom: 14px;
+}
+.progress-card-head .b18-section-title { margin: 0; }
+.progress-preview-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.preview-node {
+  display: flex; flex-direction: column; gap: 3px; min-width: 0;
+  padding: 14px 14px 13px; border: 1px dashed var(--line-strong);
+  border-radius: 14px; background: rgba(255, 253, 249, .55);
+}
+.preview-node-num { color: var(--clay); font-family: var(--font-serif); font-size: 12px; letter-spacing: .06em; }
+.preview-node-name { color: var(--ink-2); font-size: 15px; font-weight: 600; }
+.preview-node-state { color: var(--muted); font-size: 12px; }
+.progress-preview-foot { margin-top: 12px; }
+
+/* 已确认布局 */
+.progress-layout {
+  display: grid; grid-template-columns: minmax(0, 1.32fr) minmax(270px, .68fr);
+  gap: 20px; align-items: start;
+}
+.progress-main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.progress-side { min-width: 0; }
+.proc-card, .timeline-card { padding: 24px; }
+
+/* 采购清单 */
+.proc-list { list-style: none; margin: 0; padding: 0; }
+.proc-row {
+  display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .95fr) minmax(0, .8fr) auto;
+  gap: 12px 16px; align-items: start; padding: 14px 0; border-bottom: 1px solid #efe7da;
+}
+.proc-row:last-child { border-bottom: 0; }
+.proc-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.proc-label { display: block; color: var(--muted); font-size: 11px; letter-spacing: .05em; }
+.proc-material { color: var(--ink); font-size: 15.5px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.proc-note { display: block; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.proc-value { color: var(--ink-2); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.proc-field--status { align-items: flex-start; }
+.proc-foot { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+
+/* 进度时间线 */
+.timeline { list-style: none; margin: 2px 0 0; padding: 0; }
+.tl-item {
+  position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr);
+  gap: 12px; padding: 0 0 20px;
+}
+.tl-item:last-child { padding-bottom: 0; }
+.tl-item::before {
+  content: ""; position: absolute; left: 13px; top: 26px; bottom: 2px;
+  width: 2px; border-radius: 2px; background: var(--line);
+}
+.tl-item:last-child::before { display: none; }
+.tl-dot {
+  position: relative; z-index: 1; width: 28px; height: 28px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--paper);
+  border: 1.5px solid var(--line-strong); color: var(--muted);
+  font-size: 12px; font-weight: 700;
+}
+.tl-item.is-done .tl-dot { background: var(--brand); border-color: var(--brand); color: #fff; }
+.tl-item.is-current .tl-dot { background: var(--paper); border-color: var(--clay); color: var(--clay); box-shadow: 0 0 0 4px var(--clay-soft); }
+.tl-body { min-width: 0; padding-top: 2px; }
+.tl-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap; }
+.tl-title { color: var(--ink); font-size: 15.5px; font-weight: 600; line-height: 1.5; }
+.tl-item.is-pending .tl-title { color: var(--muted); font-weight: 500; }
+.tl-status { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.tl-item.is-done .tl-status { color: var(--brand); }
+.tl-item.is-current .tl-status { color: var(--clay); font-weight: 600; }
+.tl-time { margin-top: 2px; color: var(--muted); font-size: 12.5px; }
+.tl-note { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.progress-cta {
+  display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap;
+  margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line);
+}
+.progress-cta-hint { flex: 1 1 220px; }
+.progress-done-pill {
+  display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 999px;
+  background: var(--ok-bg); color: var(--ok); font-size: 13.5px; font-weight: 600; white-space: nowrap;
+}
+.progress-done-pill svg { flex: none; }
+
+/* 右侧小结 */
+.progress-summary { padding: 26px 24px 22px; }
+.progress-summary-label { margin: 0; color: rgba(248, 245, 238, .7); font-size: 12px; letter-spacing: .12em; }
+.progress-summary-amount {
+  margin: 8px 0 2px; color: #fffdf9; font-family: var(--font-serif); font-weight: 700;
+  font-size: clamp(42px, 5vw, 56px); line-height: 1.05; font-variant-numeric: tabular-nums;
+}
+.progress-summary-sub { margin: 0; color: rgba(248, 245, 238, .72); font-size: 13px; }
+.progress-summary-lines { display: flex; flex-direction: column; margin: 16px 0 0; }
+.progress-summary-lines div {
+  display: flex; justify-content: space-between; gap: 12px; padding: 8px 0;
+  border-top: 1px dashed rgba(255, 255, 255, .18);
+  color: rgba(248, 245, 238, .85); font-size: 13.5px;
+}
+.progress-summary-lines span:last-child { font-variant-numeric: tabular-nums; }
+.progress-summary-pending {
+  margin: 12px 0 0; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .18);
+  color: rgba(248, 245, 238, .68); font-size: 12.5px; line-height: 1.7;
+}
+.progress-summary-actions { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin-top: 16px; }
+.progress-summary-btn { border-color: rgba(255, 255, 255, .36); color: #f8f5ee; background: rgba(255, 255, 255, .06); }
+.progress-summary-btn:hover { border-color: #fff; color: #fff; background: rgba(255, 255, 255, .12); }
+.progress-summary-link {
+  align-self: flex-start; padding: 2px 0; border: 0; background: none;
+  color: rgba(248, 245, 238, .78); font-size: 13px; text-decoration: underline; text-underline-offset: 3px;
+}
+.progress-summary-link:hover { color: #fff; }
+
+@media (max-width: 900px) {
+  .progress-layout { grid-template-columns: 1fr; }
+  .progress-head-badges { margin-top: 0; }
+}
+
+@media (max-width: 760px) {
+  .progress-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .proc-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+  .proc-field--material { grid-column: 1 / -1; }
+}
+
+@media (max-width: 560px) {
+  .progress-page { gap: 18px; }
+  .progress-empty { grid-template-columns: 1fr; gap: 14px; padding: 22px 18px; }
+  .progress-empty-icon { width: 52px; height: 52px; border-radius: 16px; }
+  .progress-preview { padding: 20px 18px; }
+  .proc-card, .timeline-card { padding: 20px 18px; }
+  .progress-summary { padding: 22px 18px 20px; }
+  .progress-cta { align-items: flex-start; }
+  .progress-done-pill { white-space: normal; }
+}
+
+@media print {
+  .progress-head-badges, .progress-cta button, .progress-done-pill, .progress-summary-actions, .progress-empty-actions { display: none !important; }
+  .progress-layout { display: block; }
+  .progress-summary { background: #fff !important; color: #000 !important; border: 1px solid #999; margin-top: 12px; box-shadow: none; }
+  .progress-summary * { color: #000 !important; }
+  .progress-card-head .b18-badge { border: 1px solid #999; background: #fff !important; }
+}
