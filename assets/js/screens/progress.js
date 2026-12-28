@@ -44,8 +44,7 @@
     }
   }
 
-  function renderEmpty(root, api) {
-    var ui = api.ui;
+  function previewHtml(ui) {
     var stages = ['待核查', '已核查', '待采购', '施工中'];
     var preview = '';
     stages.forEach(function (name, i) {
@@ -56,23 +55,40 @@
           '<span class="preview-node-state">未开始</span>' +
         '</div>';
     });
+    return preview;
+  }
+
+  function renderEmpty(root, api) {
+    var ui = api.ui;
+    var state = api.state;
+    var official = api.quote.isOfficialTemplate(state);
+    var tpl = (api.catalog.TEMPLATE_BY_ID[state.templateId] || { name: '扩展模板' });
+    var badge = official ? '尚未确认现场记录' : '扩展模板 · 尚未确认';
+    var title = official
+      ? '现场核查确认后，这里会生成采购清单与施工进度'
+      : '确认现场记录后，这里会按已定价项目推导采购清单与进度';
+    var hint = official
+      ? '当前没有采购项，施工也尚未开始。先回到现场记录，确认本次核查结果；报价、采购与进度会一起更新。'
+      : '当前没有采购项。扩展模板不自动注入官方 3㎡ × 40 元；只有填写了数量和演示单价的项目才会进入采购清单与演示合计，待核价项目不计入。';
 
     root.innerHTML =
       '<div class="b18-page progress-page">' +
         '<header class="b18-page-head progress-head">' +
           '<div>' +
-            '<p class="eyebrow">环节 6 · 更新</p>' +
+            '<p class="eyebrow">环节 6 · 更新' + (official ? '' : ' · 扩展模板') + '</p>' +
             '<h1>采购与施工进度</h1>' +
-            '<p class="lede">现场核查确认后，采购清单与施工进度会在这里一起生成。</p>' +
+            '<p class="lede">' + (official
+              ? '现场核查确认后，采购清单与施工进度会在这里一起生成。'
+              : '扩展模板：确认现场记录后，按已定价的扩展项目推导采购清单与进度。') + '</p>' +
           '</div>' +
-          '<span class="b18-badge b18-badge-info progress-empty-badge">尚未确认现场记录</span>' +
+          '<span class="b18-badge b18-badge-info progress-empty-badge">' + ui.esc(badge) + (official ? '' : ' · ' + ui.esc(tpl.name)) + '</span>' +
         '</header>' +
 
         '<section class="b18-card progress-empty" aria-labelledby="progress-empty-title">' +
           '<span class="progress-empty-icon" aria-hidden="true">' + ICON_CLIPBOARD + '</span>' +
           '<div class="progress-empty-body">' +
-            '<h2 id="progress-empty-title">现场核查确认后，这里会生成采购清单与施工进度</h2>' +
-            '<p class="b18-hint">当前没有采购项，施工也尚未开始。先回到现场记录，确认本次核查结果；报价、采购与进度会一起更新。</p>' +
+            '<h2 id="progress-empty-title">' + ui.esc(title) + '</h2>' +
+            '<p class="b18-hint">' + ui.esc(hint) + '</p>' +
             '<div class="b18-actions progress-empty-actions">' +
               '<button class="b18-btn b18-btn-primary" type="button" data-action="go-onsite">去现场记录 ' + ARROW + '</button>' +
             '</div>' +
@@ -84,7 +100,7 @@
             '<h2 class="b18-section-title" id="progress-preview-title">进度阶段预览</h2>' +
             '<span class="b18-badge b18-badge-info">全部未开始</span>' +
           '</div>' +
-          '<div class="progress-preview-grid">' + preview + '</div>' +
+          '<div class="progress-preview-grid">' + previewHtml(ui) + '</div>' +
           '<p class="b18-hint progress-preview-foot">当前仅是流程预览，未确认现场核查前不会产生已完成节点。</p>' +
         '</section>' +
       '</div>';
@@ -92,17 +108,51 @@
     bind(root, api);
   }
 
+  function timelineHtml(state, ui, official, listLength) {
+    var verified = findEntry(state, '已核查');
+    var construction = findEntry(state, '施工中');
+    var started = !!construction;
+    var purchaseNote = started
+      ? ''
+      : (official
+        ? '采购清单已生成，当前状态「未采购」。'
+        : (listLength ? '采购清单已按已定价项目生成，当前状态「未采购」。' : '当前没有已定价项目，采购清单为空。'));
+    var stages = [
+      { name: '待核查', cls: 'is-done', status: '已完成', time: '', note: '' },
+      { name: '已核查', cls: 'is-done', status: '已完成', time: verified && verified.at ? ui.when(verified.at) : '', note: verified && verified.note ? verified.note : '' },
+      { name: '待采购', cls: started ? 'is-done' : 'is-current', status: started ? '已完成' : '当前阶段', time: '', note: purchaseNote },
+      { name: '施工中', cls: started ? 'is-current' : 'is-pending', status: started ? '当前阶段' : '待开始', time: construction && construction.at ? ui.when(construction.at) : '', note: construction && construction.note ? construction.note : '' }
+    ];
+    var timeline = '';
+    stages.forEach(function (stage, i) {
+      timeline +=
+        '<li class="tl-item ' + stage.cls + '">' +
+          '<span class="tl-dot" aria-hidden="true">' + (stage.cls === 'is-done' ? ICON_CHECK : (i + 1)) + '</span>' +
+          '<div class="tl-body">' +
+            '<div class="tl-head">' +
+              '<span class="tl-title">' + ui.esc(stage.name) + '</span>' +
+              '<span class="tl-status">' + ui.esc(stage.status) + '</span>' +
+            '</div>' +
+            (stage.time ? '<div class="tl-time">' + ui.esc(stage.time) + '</div>' : '') +
+            (stage.note ? '<p class="tl-note">' + ui.esc(stage.note) + '</p>' : '') +
+          '</div>' +
+        '</li>';
+    });
+    return { html: timeline, started: started };
+  }
+
   function renderConfirmed(root, api) {
     var ui = api.ui;
     var state = api.state;
+    var official = api.quote.isOfficialTemplate(state);
+    var tpl = (api.catalog.TEMPLATE_BY_ID[state.templateId] || { name: '扩展模板' });
     var totals = api.quote.totals(state);
     var rows = api.quote.rows(state);
     var paint = findRow(rows, 'paint');
     var repair = findRow(rows, 'repair');
     var list = api.quote.procurement(state);
-    var verified = findEntry(state, '已核查');
-    var construction = findEntry(state, '施工中');
-    var started = !!construction;
+    var tl = timelineHtml(state, ui, official, list.length);
+    var started = tl.started;
 
     var procHtml = '';
     list.forEach(function (item) {
@@ -128,69 +178,94 @@
         '</li>';
     });
     if (!procHtml) {
-      procHtml = '<li class="proc-row"><span class="b18-hint">采购清单待生成，请先确认现场核查记录。</span></li>';
+      procHtml = '<li class="proc-row proc-row--empty"><span class="b18-hint">' +
+        (official ? '采购清单待生成，请先确认现场核查记录。' : '暂无可推导的采购项：当前项目全部待核价。') +
+        '</span></li>';
     }
 
-    // 时间线完全由 state 推导：不编造节点时间，只在 progress 里真有记录时显示时间。
-    var stages = [
-      {
-        name: '待核查',
-        cls: 'is-done',
-        status: '已完成',
-        time: '',
-        note: ''
-      },
-      {
-        name: '已核查',
-        cls: 'is-done',
-        status: '已完成',
-        time: verified && verified.at ? ui.when(verified.at) : '',
-        note: verified && verified.note ? verified.note : ''
-      },
-      {
-        name: '待采购',
-        cls: started ? 'is-done' : 'is-current',
-        status: started ? '已完成' : '当前阶段',
-        time: '',
-        note: started ? '' : '采购清单已生成，当前状态「未采购」。'
-      },
-      {
-        name: '施工中',
-        cls: started ? 'is-current' : 'is-pending',
-        status: started ? '当前阶段' : '待开始',
-        time: construction && construction.at ? ui.when(construction.at) : '',
-        note: construction && construction.note ? construction.note : ''
-      }
-    ];
+    var headBadges;
+    if (official) {
+      headBadges =
+        '<span class="b18-badge b18-badge-pending">已完成现场检查 · 未采购</span>' +
+        (started ? '<span class="b18-badge b18-badge-clay">施工中 · 演示</span>' : '');
+    } else {
+      headBadges =
+        '<span class="b18-badge b18-badge-pending">扩展模板 · 演示推导</span>' +
+        (list.length
+          ? '<span class="b18-badge b18-badge-info">已完成现场检查 · 未采购</span>'
+          : '<span class="b18-badge b18-badge-info">待核价 · 暂无采购项</span>') +
+        (started ? '<span class="b18-badge b18-badge-clay">施工中 · 演示</span>' : '');
+    }
 
-    var timeline = '';
-    stages.forEach(function (stage, i) {
-      timeline +=
-        '<li class="tl-item ' + stage.cls + '">' +
-          '<span class="tl-dot" aria-hidden="true">' + (stage.cls === 'is-done' ? ICON_CHECK : (i + 1)) + '</span>' +
-          '<div class="tl-body">' +
-            '<div class="tl-head">' +
-              '<span class="tl-title">' + ui.esc(stage.name) + '</span>' +
-              '<span class="tl-status">' + ui.esc(stage.status) + '</span>' +
-            '</div>' +
-            (stage.time ? '<div class="tl-time">' + ui.esc(stage.time) + '</div>' : '') +
-            (stage.note ? '<p class="tl-note">' + ui.esc(stage.note) + '</p>' : '') +
+    var procBadge = list.length
+      ? ui.esc(list.length) + ' 项 · 未采购'
+      : (official ? '0 项' : '待核价 · 暂无采购项');
+    var procFoot = official
+      ? '清单由已确认报价项推导；不含规格、品牌和单价，规格与用量以现场核算为准。'
+      : '清单由已定价的扩展项目推导；待核价项目不生成采购项；不含规格、品牌和单价，规格与用量以现场核算为准。';
+    var ctaHint = official
+      ? '进度为演示登记，非工地实时监控；可施工日期仍待确认。'
+      : '进度为演示登记，非工地实时监控；扩展模板的施工日期以实际确认为准。';
+
+    var sideHtml = '';
+    if (official) {
+      var customPricedLines = rows.filter(function (r) { return r.source !== 'official' && r.status !== 'pending'; }).map(function (r) {
+        return '<div class="progress-summary-line"><span>' + ui.esc(r.name) + ' <small>演示填写</small></span><span>' + ui.esc(ui.money(r.amount)) + '</span></div>';
+      }).join('');
+      var extraPending = Math.max(0, totals.pendingCount - totals.officialPending);
+      sideHtml =
+        '<section class="b18-card b18-card--brand progress-summary" aria-labelledby="progress-summary-title">' +
+          '<p class="progress-summary-label" id="progress-summary-title">更新后两项合计 · 暂估</p>' +
+          '<p class="progress-summary-amount">' + ui.esc(ui.money(totals.officialTotal)) + '</p>' +
+          '<p class="progress-summary-sub">含 ' + ui.esc(totals.officialPending) + ' 项待核查未计入' + (extraPending ? ' · 另有 ' + ui.esc(extraPending) + ' 项扩展待核价' : '') + '</p>' +
+          '<div class="progress-summary-lines">' +
+            '<div><span>墙面涂刷</span><span>' + ui.esc(ui.money(paint ? paint.amount : 960)) + '</span></div>' +
+            '<div><span>基层局部修补</span><span>' + ui.esc(ui.money(repair ? repair.amount : 120)) + '</span></div>' +
+            (customPricedLines
+              ? '<div class="progress-summary-extra-title">扩展项（演示填写）</div>' + customPricedLines +
+                '<div class="progress-summary-line progress-summary-line--extra"><span>扩展项小计</span><span>' + ui.esc(ui.money(totals.customTotal)) + '</span></div>'
+              : '') +
           '</div>' +
-        '</li>';
-    });
+          '<p class="progress-summary-pending">仍待确认：窗边起皮整体处理范围、木地板保护费、可施工日期（周五前未确认）。</p>' +
+          '<div class="progress-summary-actions">' +
+            '<button class="b18-btn b18-btn-ghost b18-btn-block progress-summary-btn" type="button" data-action="go-quote">查看更新后的暂估单</button>' +
+            '<button class="progress-summary-link" type="button" data-action="go-onsite">回到现场记录</button>' +
+          '</div>' +
+        '</section>';
+    } else {
+      var pricedRows = rows.filter(function (r) { return r.status !== 'pending'; });
+      var pricedLines = pricedRows.slice(0, 5).map(function (r) {
+        return '<div><span>' + ui.esc(r.name) + '</span><span>' + ui.esc(ui.money(r.amount)) + '</span></div>';
+      }).join('');
+      if (pricedRows.length > 5) pricedLines += '<div><span>另有 ' + ui.esc(pricedRows.length - 5) + ' 项</span><span>见暂估单</span></div>';
+      if (!pricedLines) pricedLines = '<div><span>暂无已定价项目</span><span>待核价</span></div>';
+      sideHtml =
+        '<section class="b18-card b18-card--brand progress-summary progress-summary--ext" aria-labelledby="progress-summary-title">' +
+          '<p class="progress-summary-label" id="progress-summary-title">' + ui.esc(tpl.name) + ' · 演示合计</p>' +
+          '<p class="progress-summary-amount">' + (totals.hasPriced ? ui.esc(ui.money(totals.total)) : '待核价') + '</p>' +
+          '<p class="progress-summary-sub">价格由填写者确定，非企业报价；含 ' + ui.esc(totals.pendingCount) + ' 项待核价未计入</p>' +
+          '<div class="progress-summary-lines">' + pricedLines + '</div>' +
+          '<p class="progress-summary-pending">' + (totals.pendingCount
+            ? '待核价 ' + ui.esc(totals.pendingCount) + ' 项：回暂估单填写数量与演示单价后才计入。'
+            : '所有项目均已填写演示单价；仍不代表企业真实报价。') + '</p>' +
+          '<div class="progress-summary-actions">' +
+            '<button class="b18-btn b18-btn-ghost b18-btn-block progress-summary-btn" type="button" data-action="go-quote">查看更新后的暂估单</button>' +
+            '<button class="progress-summary-link" type="button" data-action="go-onsite">回到现场记录</button>' +
+          '</div>' +
+        '</section>';
+    }
 
     root.innerHTML =
-      '<div class="b18-page progress-page">' +
+      '<div class="b18-page progress-page' + (official ? '' : ' progress-page--ext') + '">' +
         '<header class="b18-page-head progress-head">' +
           '<div>' +
-            '<p class="eyebrow">环节 6 · 更新</p>' +
+            '<p class="eyebrow">环节 6 · 更新' + (official ? '' : ' · 扩展模板') + '</p>' +
             '<h1>采购与施工进度</h1>' +
-            '<p class="lede">采购清单由已确认报价项推导；进度为演示登记，可随时回到现场记录核对。</p>' +
+            '<p class="lede">' + (official
+              ? '采购清单由已确认报价项推导；进度为演示登记，可随时回到现场记录核对。'
+              : '采购清单按已定价的扩展项目推导；待核价项目不计入；进度为演示登记，不是真实采购或监控。') + '</p>' +
           '</div>' +
-          '<div class="progress-head-badges">' +
-            '<span class="b18-badge b18-badge-pending">已完成现场检查 · 未采购</span>' +
-            (started ? '<span class="b18-badge b18-badge-clay">施工中 · 演示</span>' : '') +
-          '</div>' +
+          '<div class="progress-head-badges">' + headBadges + '</div>' +
         '</header>' +
 
         '<div class="progress-layout">' +
@@ -198,10 +273,10 @@
             '<section class="b18-card proc-card" aria-labelledby="proc-title">' +
               '<div class="progress-card-head">' +
                 '<h2 class="b18-section-title" id="proc-title">采购清单</h2>' +
-                '<span class="b18-badge b18-badge-pending">' + ui.esc(list.length) + ' 项 · 未采购</span>' +
+                '<span class="b18-badge b18-badge-pending">' + procBadge + '</span>' +
               '</div>' +
               '<ul class="proc-list">' + procHtml + '</ul>' +
-              '<p class="b18-hint proc-foot">清单由已确认报价项推导；不含规格、品牌和单价，规格与用量以现场核算为准。</p>' +
+              '<p class="b18-hint proc-foot">' + ui.esc(procFoot) + '</p>' +
             '</section>' +
 
             '<section class="b18-card timeline-card" aria-labelledby="timeline-title">' +
@@ -209,32 +284,17 @@
                 '<h2 class="b18-section-title" id="timeline-title">施工进度</h2>' +
                 '<span class="b18-badge b18-badge-info">演示登记</span>' +
               '</div>' +
-              '<ol class="timeline">' + timeline + '</ol>' +
+              '<ol class="timeline">' + tl.html + '</ol>' +
               '<div class="progress-cta">' +
                 (started
                   ? '<span class="progress-done-pill">' + ICON_CHECK + ' 已登记施工中（演示）</span>'
                   : '<button class="b18-btn b18-btn-primary" type="button" data-action="start-construction">登记开始施工（演示）</button>') +
-                '<p class="b18-hint progress-cta-hint">进度为演示登记，非工地实时监控；可施工日期仍待确认。</p>' +
+                '<p class="b18-hint progress-cta-hint">' + ui.esc(ctaHint) + '</p>' +
               '</div>' +
             '</section>' +
           '</div>' +
 
-          '<aside class="progress-side">' +
-            '<section class="b18-card b18-card--brand progress-summary" aria-labelledby="progress-summary-title">' +
-              '<p class="progress-summary-label" id="progress-summary-title">更新后两项合计 · 暂估</p>' +
-              '<p class="progress-summary-amount">' + ui.esc(ui.money(totals.total)) + '</p>' +
-              '<p class="progress-summary-sub">含 ' + ui.esc(totals.pendingCount) + ' 项待核查未计入</p>' +
-              '<div class="progress-summary-lines">' +
-                '<div><span>墙面涂刷</span><span>' + ui.esc(ui.money(paint ? paint.amount : 960)) + '</span></div>' +
-                '<div><span>基层局部修补</span><span>' + ui.esc(ui.money(repair ? repair.amount : 120)) + '</span></div>' +
-              '</div>' +
-              '<p class="progress-summary-pending">仍待确认：窗边起皮整体处理范围、木地板保护费、可施工日期（周五前未确认）。</p>' +
-              '<div class="progress-summary-actions">' +
-                '<button class="b18-btn b18-btn-ghost b18-btn-block progress-summary-btn" type="button" data-action="go-quote">查看更新后的暂估单</button>' +
-                '<button class="progress-summary-link" type="button" data-action="go-onsite">回到现场记录</button>' +
-              '</div>' +
-            '</section>' +
-          '</aside>' +
+          '<aside class="progress-side">' + sideHtml + '</aside>' +
         '</div>' +
       '</div>';
 
