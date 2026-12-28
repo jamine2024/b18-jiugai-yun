@@ -9,7 +9,7 @@
   var TYPE_LABEL = {
     template_switched: '方案', color_primary: '配色', item_added: '加项', item_updated: '改价',
     item_removed: '移除', estimate_created: '暂估', appointment_booked: '预约',
-    onsite_confirmed: '核查', construction_started: '施工'
+    onsite_confirmed: '核查', construction_started: '施工', official_reset: '还原'
   };
 
   function esc(s) { return B18.ui.esc(s); }

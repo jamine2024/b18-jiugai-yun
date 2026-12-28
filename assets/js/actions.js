@@ -173,6 +173,7 @@
       onsiteConfirmed: false,
       progress: [],
       customItems: customItems,
+      officialEdits: {},
       history: hist
     });
     return { ok: true };
@@ -219,39 +220,82 @@
     return { ok: true, id: id };
   }
 
-  function updateCustomItem(id, patch) {
-    var s = B18.store.get();
-    var idx = -1;
-    s.customItems.forEach(function (x, i) { if (x.id === id) idx = i; });
-    if (idx < 0) return { ok: false, error: '没有找到这个可编辑项目。' };
-    var cur = s.customItems[idx];
-    var next = Object.assign({}, cur);
-    var p = patch || {};
+  var OFFICIAL_NAMES = { paint: '墙面涂刷', edge: '窗边起皮', floor: '木地板保护', date: '可施工日期', repair: '基层局部修补' };
 
+  // 解析可编辑字段：空 → null；非数字/≤0 拒绝；单位与记录按上限截断。
+  function parseEditPatch(patch) {
+    var p = patch || {};
+    var fields = {};
     if (Object.prototype.hasOwnProperty.call(p, 'qty')) {
-      if (p.qty === '' || p.qty === null) next.qty = null;
+      if (p.qty === '' || p.qty === null) fields.qty = null;
       else {
         var q = Number(p.qty);
         if (!isFinite(q) || q <= 0) return { ok: false, error: '数量需要是大于 0 的数字。' };
-        next.qty = Math.round(q * 100) / 100;
+        fields.qty = Math.round(q * 100) / 100;
       }
     }
     if (Object.prototype.hasOwnProperty.call(p, 'price')) {
-      if (p.price === '' || p.price === null) next.price = null;
+      if (p.price === '' || p.price === null) fields.price = null;
       else {
         var pr = Number(p.price);
         if (!isFinite(pr) || pr <= 0) return { ok: false, error: '单价需要是大于 0 的数字。' };
-        next.price = Math.round(pr * 100) / 100;
+        fields.price = Math.round(pr * 100) / 100;
       }
     }
-    if (Object.prototype.hasOwnProperty.call(p, 'unit')) next.unit = String(p.unit == null ? '' : p.unit).trim().slice(0, 12);
-    if (Object.prototype.hasOwnProperty.call(p, 'note')) next.note = String(p.note == null ? '' : p.note).trim().slice(0, 80);
+    if (Object.prototype.hasOwnProperty.call(p, 'unit')) fields.unit = String(p.unit == null ? '' : p.unit).trim().slice(0, 12);
+    if (Object.prototype.hasOwnProperty.call(p, 'note')) fields.note = String(p.note == null ? '' : p.note).trim().slice(0, 80);
+    return { ok: true, fields: fields };
+  }
 
-    var list = s.customItems.slice();
-    list[idx] = next;
-    var complete = next.qty !== null && next.price !== null && next.qty > 0 && next.price > 0;
-    var text = '调整项目：' + next.name + '（' + (next.qty === null ? '数量待填' : next.qty + ' ' + (next.unit || '项')) + '，' + (next.price === null ? '单价待填' : '单价 ¥' + next.price) + '）' + (complete ? ' · 演示小计' : ' · 待核价');
-    commit({ customItems: list }, makeEvent('item_updated', text, { itemId: id }), true);
+  function updateEditableItem(id, patch) {
+    var s = B18.store.get();
+    var idx = -1;
+    s.customItems.forEach(function (x, i) { if (x.id === id) idx = i; });
+    var p = patch || {};
+
+    if (idx >= 0) {
+      var parsed = parseEditPatch(p);
+      if (!parsed.ok) return parsed;
+      var next = Object.assign({}, s.customItems[idx], parsed.fields);
+      var list = s.customItems.slice();
+      list[idx] = next;
+      var complete = next.qty != null && next.price != null && next.qty > 0 && next.price > 0;
+      var text = '调整项目：' + next.name + '（' + (next.qty == null ? '数量待填' : next.qty + ' ' + (next.unit || '项')) + '，' + (next.price == null ? '单价待填' : '单价 ¥' + next.price) + '）' + (complete ? ' · 演示小计' : ' · 待核价');
+      commit({ customItems: list }, makeEvent('item_updated', text, { itemId: id }), true);
+      return { ok: true };
+    }
+
+    if (Object.prototype.hasOwnProperty.call(OFFICIAL_NAMES, id)) {
+      if (!B18.quote.isOfficialTemplate(s)) return { ok: false, error: '官方样例行只在官方样例模板里可编辑。' };
+      if (id === 'repair' && !s.onsiteConfirmed) return { ok: false, error: '现场核查确认后才可编辑基层局部修补。' };
+      if (id === 'date') {
+        if (Object.prototype.hasOwnProperty.call(p, 'qty') || Object.prototype.hasOwnProperty.call(p, 'price') || Object.prototype.hasOwnProperty.call(p, 'unit')) {
+          return { ok: false, error: '可施工日期只修改记录，不参与计价。' };
+        }
+      }
+      var parsed2 = parseEditPatch(p);
+      if (!parsed2.ok) return parsed2;
+      if (!Object.keys(parsed2.fields).length) return { ok: true };
+      var edits = Object.assign({}, s.officialEdits || {});
+      edits[id] = Object.assign({}, edits[id] || {}, parsed2.fields);
+      var probe = Object.assign({}, s, { officialEdits: edits });
+      var row = B18.quote.rows(probe).filter(function (r) { return r.id === id; })[0];
+      var desc = id === 'date'
+        ? '记录：' + (row && row.note ? row.note : '待填')
+        : (row && row.qty != null ? row.qty + ' ' + (row.unit || '项') : '数量待填') + '，' + (row && row.price != null ? '单价 ¥' + row.price : '单价待填');
+      commit({ officialEdits: edits }, makeEvent('item_updated', '调整官方样例：' + OFFICIAL_NAMES[id] + '（' + desc + '）', { itemId: id }), true);
+      return { ok: true };
+    }
+    return { ok: false, error: '没有找到这个可编辑项目。' };
+  }
+
+  function resetOfficialItem(id) {
+    if (!Object.prototype.hasOwnProperty.call(OFFICIAL_NAMES, id)) return { ok: false, error: '没有找到这个官方样例行。' };
+    var s = B18.store.get();
+    if (!s.officialEdits || !s.officialEdits[id]) return { ok: true };
+    var edits = Object.assign({}, s.officialEdits);
+    delete edits[id];
+    commit({ officialEdits: edits }, makeEvent('official_reset', '还原官方样例：' + OFFICIAL_NAMES[id], { itemId: id }));
     return { ok: true };
   }
 
@@ -283,7 +327,9 @@
     switchTemplate: switchTemplate,
     restoreOfficialSample: restoreOfficialSample,
     addLibraryItem: addLibraryItem,
-    updateCustomItem: updateCustomItem,
+    updateItem: updateEditableItem,
+    updateCustomItem: updateEditableItem,
+    resetOfficialItem: resetOfficialItem,
     removeCustomItem: removeCustomItem,
     resetDemo: resetDemo
   };

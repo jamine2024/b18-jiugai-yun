@@ -261,6 +261,64 @@ test('未知字段不进入状态；version=2；subscribe 可取消', () => {
   eq(calls, 1);
 });
 
+test('官方待核查行可编辑：填数量+单价进入官方合计，可清空、可还原', () => {
+  const res = B18.actions.updateItem('edge', { qty: 2, price: 50 });
+  eq(res.ok, true);
+  let s = B18.store.get();
+  ok(s.officialEdits.edge && s.officialEdits.edge.qty === 2 && s.officialEdits.edge.price === 50);
+  let row = byId(B18.quote.rows(s), 'edge');
+  eq(row.status, 'estimated'); eq(row.amount, 100); eq(row.edited, true); eq(row.qty, 2); eq(row.price, 50);
+  let t = B18.quote.totals(s);
+  eq(t.officialTotal, 1060); eq(t.officialPending, 2); eq(t.pendingCount, 2); eq(t.hasOfficialEdits, true);
+  ok(s.history.some((e) => e.type === 'item_updated' && /官方样例/.test(e.text) && /窗边起皮/.test(e.text)));
+
+  eq(B18.actions.updateItem('edge', { price: '' }).ok, true);
+  s = B18.store.get();
+  row = byId(B18.quote.rows(s), 'edge');
+  eq(row.status, 'pending'); eq(row.amount, null);
+  t = B18.quote.totals(s);
+  eq(t.officialTotal, 960); eq(t.officialPending, 3);
+
+  eq(B18.actions.updateItem('edge', { price: 50 }).ok, true);
+  eq(B18.quote.totals(B18.store.get()).officialTotal, 1060);
+  eq(B18.actions.resetOfficialItem('edge').ok, true);
+  s = B18.store.get();
+  eq(s.officialEdits.edge, undefined);
+  t = B18.quote.totals(s);
+  eq(t.officialTotal, 960); eq(t.officialPending, 3); eq(t.hasOfficialEdits, false);
+  ok(s.history.some((e) => e.type === 'official_reset' && /窗边起皮/.test(e.text)));
+});
+
+test('官方已计价行/现场行/日期行可编辑规则；采购按改后数量推导', () => {
+  eq(B18.actions.updateItem('paint', { qty: 40 }).ok, true);
+  let s = B18.store.get();
+  eq(byId(B18.quote.rows(s), 'paint').amount, 1200);
+  eq(B18.quote.totals(s).officialTotal, 1200);
+  eq(B18.actions.updateItem('edge', { qty: -2 }).ok, false);
+  eq(B18.actions.updateItem('edge', { price: 'abc' }).ok, false);
+  eq(B18.actions.updateItem('date', { price: 10 }).ok, false);
+  eq(B18.actions.updateItem('date', { note: '周六上午再确认' }).ok, true);
+  s = B18.store.get();
+  eq(byId(B18.quote.rows(s), 'date').note, '周六上午再确认');
+  eq(B18.quote.totals(s).officialTotal, 1200);
+  eq(B18.actions.updateItem('repair', { price: 50 }).ok, false, '未确认现场不可编辑基层修补');
+  officialReady();
+  B18.actions.updateItem('paint', { qty: 40 });
+  B18.actions.confirmOnsite();
+  s = B18.store.get();
+  eq(B18.quote.totals(s).officialTotal, 1320);
+  let list = B18.quote.procurement(s);
+  eq(list.length, 2);
+  eq(list[0].qty, '按 40 平方米备料');
+  eq(list[1].qty, '按 3 平方米备料');
+  eq(B18.actions.updateItem('repair', { price: 50 }).ok, true);
+  s = B18.store.get();
+  eq(byId(B18.quote.rows(s), 'repair').amount, 150);
+  eq(B18.quote.totals(s).officialTotal, 1350);
+  eq(B18.actions.resetOfficialItem('paint').ok, true);
+  eq(B18.quote.totals(B18.store.get()).officialTotal, 1110);
+});
+
 test('官方样例加项：默认待核价，不改官方小计', () => {
   officialReady();
   B18.actions.confirmOnsite();

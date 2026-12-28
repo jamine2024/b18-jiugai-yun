@@ -49,10 +49,17 @@
       return;
     }
     var extra = state.customItems ? state.customItems.length : 0;
-    if (extra > 0) {
+    var edited = state.officialEdits ? Object.keys(state.officialEdits).length : 0;
+    if (extra > 0 || edited > 0) {
+      var bits = [];
+      if (edited > 0) bits.push('官方样例已手动修改 ' + edited + ' 行');
+      if (extra > 0) bits.push('已添加 ' + extra + ' 个扩展演示项');
+      var tail = edited > 0
+        ? '　当前数字含演示修改，不是组委会原始数据；扩展项单独标「演示填写」'
+        : '　官方样例小计不变，扩展项单独标「演示填写」，非组委会数据';
       banner.hidden = false;
       banner.innerHTML = '<div class="mode-banner-inner"><span class="mode-dot"></span>' +
-        '<span><b>已添加 ' + extra + ' 个扩展演示项</b>　官方样例小计不变，扩展项单独标「演示填写」，非组委会数据</span>' +
+        '<span><b>' + bits.join(' · ') + '</b>' + tail + '</span>' +
         '<button class="mode-banner-btn" type="button" data-restore-official>恢复官方样例</button></div>';
       return;
     }

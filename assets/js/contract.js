@@ -43,6 +43,7 @@
     onsiteConfirmed: false,
     progress: [],
     customItems: [],
+    officialEdits: {},
     history: [],
     updatedAt: 0
   };
