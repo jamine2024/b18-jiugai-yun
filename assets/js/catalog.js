@@ -91,6 +91,33 @@
     item('bathroom_hardware', '卫浴五金更换', 'mep', '套', ['花洒', '毛巾架', '水龙头', '地漏'], '卫浴五金')
   ];
 
+  // 施工节点：每个项目归属的工序节点（节点顺序固定，见 BUILD_NODE_ORDER / BUILD_NODES）。
+  // 采购项由已定价的清单行派生，节点由采购项的 node 归组：只显示有采购项的节点 + 成品保护 + 竣工验收。
+  var ITEM_NODE = {
+    floor_protection: 'protect',
+    tile_repair: 'masonry', tile_laying: 'masonry', grout: 'masonry', skirting: 'masonry', threshold_stone: 'masonry',
+    wall_paint: 'paint', ceiling_paint: 'paint', wall_base_repair: 'paint', edge_peeling: 'paint', plaster_cornice: 'paint', wall_moisture: 'paint', local_repair: 'paint',
+    interior_door_renovation: 'install', door_replacement: 'install', door_frame: 'install', door_lock_hardware: 'install', window_trim_repair: 'install',
+    cabinet_door_renovation: 'install', countertop_replace: 'install', cabinet_repair: 'install', cabinet_hardware: 'install',
+    switch_socket_replace: 'install', light_replace: 'install', bathroom_hardware: 'install'
+  };
+  var PACKAGE_NODE = { kitchen_redo: 'redo', bath_redo: 'redo', mep_full_redo: 'mep' };
+  LIBRARY.forEach(function (it) { it.node = ITEM_NODE[it.id] || ''; });
+
+  function nodeOfItem(itemId) {
+    return ITEM_NODE[itemId] || PACKAGE_NODE[itemId] || '';
+  }
+
+  var BUILD_NODE_ORDER = ['protect', 'mep', 'redo', 'masonry', 'paint', 'install', 'final'];
+  var BUILD_NODES = {
+    protect: { id: 'protect', name: '成品保护' },
+    mep: { id: 'mep', name: '水电改造' },
+    redo: { id: 'redo', name: '整间重做' },
+    masonry: { id: 'masonry', name: '泥瓦铺贴' },
+    paint: { id: 'paint', name: '墙面施工' },
+    install: { id: 'install', name: '主材安装' },
+    final: { id: 'final', name: '竣工验收' }
+  };
   // 模板只给出“演示范围 + 示例数量”；非官方模板的单价一律留空，由使用者以演示填写。
   var TEMPLATES = [
     {
@@ -327,6 +354,9 @@
     REF_RANGES: REF_RANGES,
     REF_RANGE_BY_ID: byId(REF_RANGES),
     REF_RANGE_SOURCE: REF_RANGE_SOURCE,
-    PRICING_LABELS: PRICING_LABELS
+    PRICING_LABELS: PRICING_LABELS,
+    BUILD_NODE_ORDER: BUILD_NODE_ORDER,
+    BUILD_NODES: BUILD_NODES,
+    nodeOfItem: nodeOfItem
   };
 })();

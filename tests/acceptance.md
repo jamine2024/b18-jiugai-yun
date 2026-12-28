@@ -181,3 +181,41 @@
 - 推送：`feat/v13-scope-style` 与 `main` 均指向 `866ea41`（main 为 fast-forward，无强推）。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **278 checks, 0 failed**（2026-12-28，GitHub Pages 已切到新版本后实测；无站外请求、控制台零错误）。
 - 合并后本地复跑：`node tests/calc.test.js` → 45 组 / 692 条断言；`node tests/e2e.mjs` → 278 条检查，0 失败。
+
+---
+
+# v1.4 客户下单 → 现场确认施工单 → 采购进场 → 节点 → 进度 → 完工 验收记录
+
+验收日期：2026-12-28  
+验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（`main`）
+
+## 本轮改动文件
+
+- assets/js/contract.js：版本 1.4.0；SCREEN_LIST 第 7 屏 progress → build（施工）；STEP_LABELS.updated = 已进施工；DEFAULT_STATE version 3，移除 progress / procurement，新增 order / build
+- assets/js/catalog.js：施工节点 BUILD_NODE_ORDER / BUILD_NODES / ITEM_NODE / PACKAGE_NODE / nodeOfItem（25 项全部有归属节点）
+- assets/js/calc.js：官方行补 itemId；procurement 输出数值数量 { id, rowId, material, qty, unit, nodeId, source }；新增 B18.quote.build = { newCode, nodesFor, makeBuild, view }
+- assets/js/store.js：cleanOrder / cleanBuild 白名单；normalize v3（v1 / v2 → v3：已现场确认的旧状态重建 order / build，旧 progress / procurement 丢弃）；replace version 3
+- assets/js/actions.js：新增 placeOrder / orderPurchase / receivePurchase（含短少补登记到货）/ acceptPurchase / startNode / finishNode / addJournal；confirmOnsite 生成订单与施工单；移除 startConstruction / finishConstruction / toggleProcurement / markAllProcurement
+- assets/js/screens/build.js + assets/css/build.css（新增）：施工屏三页签（采购 · 进场 / 施工节点 / 进度），引导态、采购项四态、节点门禁与原因、时间线 / 阻塞项 / 施工日志、响应式与打印
+- assets/js/screens/quote.js + assets/css/quote.css：主按钮改为 确认下单 → / 预约现场核查 → / 进入施工 →；点击先 generateEstimate 再 placeOrder → appointment；已下单提示条（订单号 + 下单金额）
+- assets/js/screens/onsite.js、appointment.js：go-progress → go-build；确认态「下一步：进入施工」；确认时间取 build.at；appointment 待采购 / 进入施工文案
+- assets/js/router.js：旧链接 #/progress 兼容到 #/build（parse / go）
+- index.html：progress.css / progress.js → build.css / build.js；删除 assets/js/screens/progress.js、assets/css/progress.css
+- tests/calc.test.js：51 组 / 956 条断言
+- tests/e2e.mjs：325 条检查
+- README.md / docs/one-page.html：v1.4 说明
+
+## 口径复核
+
+- [x] 客户下单：placeOrder 冻结 DD-YYYYMMDD-NNNN 与下单金额（= 当时 totals.total），幂等；下单后改价不改订单金额
+- [x] 现场确认：confirmOnsite 生成 SG 单 + 3 节点（protect / paint / final）+ 2 采购项（mat-paint 32 平方米、mat-repair 3 平方米，属 paint）；无订单时自动补 DD 单；重复确认幂等
+- [x] 采购项状态机：todo → ordered → arrived → accepted，只能逐级推进；越级 / 回退 / 重复 / 非法数量（≤0、>采购量、非数字）返回 ok:false 且不改状态；到货短少标缺、验收被拒（到货数量不足（缺 x 单位）），可补登记到货，补足后才能验收
+- [x] 节点门禁：ready = todo 且前一节点 done 且本节点全部采购项 accepted；未满足时 startNode 拒绝并给出原因；finishNode 只能 doing → done；完成节点推进进度 0 → 33% → 67% → 100%，全部完成写 finishedAt
+- [x] 扩展范围：只由已定价行派生采购项，节点 = 成品保护 + 有采购项的工种节点（固定顺序）+ 竣工验收；待核价不生成采购项
+- [x] 存储：cleanOrder / cleanBuild 白名单；v2 → v3 迁移保留 consult / favorites / appointment / journal，已现场确认重建 order / build
+- [x] 旧链接：#/progress 渲染施工屏；B18.go('progress') → #/build
+
+## 自动化结果（2026-12-28 本地 file://）
+
+- node tests/calc.test.js → 51 test groups passed, 956 assertions.
+- node tests/e2e.mjs → 325 checks, 0 failed（无外部网络请求；控制台零错误；375px 无横向溢出）

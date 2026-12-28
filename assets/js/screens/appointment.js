@@ -416,10 +416,10 @@
           '<h2>现场核查已完成</h2>' +
           '<ul class="appointment-next-list">' +
             '<li><span class="appointment-next-tag">已更新</span><div><strong>暂估单 1,080 元</strong><p>960 元 + 基层局部修补 120 元。</p></div></li>' +
-            '<li><span class="appointment-next-tag">待采购</span><div><strong>采购清单 2 项</strong><p>墙面涂料、基层修补材料，均标「未采购」。</p></div></li>' +
+            '<li><span class="appointment-next-tag">待采购</span><div><strong>采购项 2 项</strong><p>墙面涂料、基层修补材料，均标「待采购」。</p></div></li>' +
             '<li><span class="appointment-next-tag">仍待确认</span><div><strong>3 项</strong><p>窗边起皮范围、木地板保护费、可施工日期。</p></div></li>' +
           '</ul>' +
-          '<p class="appointment-next-note">点击下方按钮查看采购清单与施工进度。</p>' +
+          '<p class="appointment-next-note">点击下方按钮进入施工，查看采购项与施工节点。</p>' +
         '</section>'
       : '' +
         '<section class="b18-card b18-card--brand appointment-next-card">' +
@@ -434,7 +434,7 @@
         '</section>';
 
     var primary = done
-      ? '<button class="b18-btn b18-btn-primary" type="button" data-go="progress">查看采购与进度 →</button>'
+      ? '<button class="b18-btn b18-btn-primary" type="button" data-go="build">进入施工 →</button>'
       : '<button class="b18-btn b18-btn-primary" type="button" id="appt-to-onsite">模拟工作人员录入现场记录 →</button>';
 
     return '' +

@@ -3,7 +3,7 @@
 
   var B18 = window.B18 = window.B18 || {};
 
-  B18.version = '1.3.0';
+  B18.version = '1.4.0';
   B18.STORAGE_KEY = 'b18' + '.demo' + '.v1';
 
   // 七个屏与进度阶段的固定顺序。屏 id 同时是路由 #/<id>。
@@ -14,7 +14,7 @@
     { id: 'quote',       step: 'estimate',    label: '暂估',     title: '暂估单' },
     { id: 'appointment', step: 'appointment', label: '预约',     title: '预约现场核查' },
     { id: 'onsite',      step: 'onsite',      label: '现场核查', title: '现场记录' },
-    { id: 'progress',    step: 'updated',     label: '更新',     title: '采购与进度' }
+    { id: 'build',       step: 'updated',     label: '施工',     title: '施工' }
   ];
 
   B18.STEP_ORDER = ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'updated'];
@@ -25,7 +25,7 @@
     estimate: '已出暂估单',
     appointment: '已预约',
     onsite: '已现场核查',
-    updated: '已更新报价'
+    updated: '已进施工'
   };
 
   // 当前方案名：优先「改造范围」标签（v1.3），没有则回退到模板名。
@@ -52,7 +52,7 @@
   B18.SCHEMES = schemes;
 
   B18.DEFAULT_STATE = {
-    version: 2,
+    version: 3,
     templateId: 'official',
     step: 'inquiry',
     scheme: null,
@@ -66,9 +66,9 @@
     apptPrep: [],
     onsiteConfirmed: false,
     onsiteNote: '',
-    progress: [],
-    procurement: {},
     journal: [],
+    order: null,
+    build: null,
     customItems: [],
     officialEdits: {},
     history: [],

@@ -6,10 +6,13 @@
 
   function parse() {
     var raw = String(location.hash || '').replace(/^#\/?/, '').split('?')[0];
+    // 旧链接 #/progress 兼容：v1.4 起「采购与进度」并入施工屏 #/build。
+    if (raw === 'progress') raw = 'build';
     return ids.indexOf(raw) >= 0 ? raw : null;
   }
 
   function go(id) {
+    if (id === 'progress') id = 'build';
     if (ids.indexOf(id) < 0) id = 'knowledge';
     var target = '#/' + id;
     if (location.hash === target) {

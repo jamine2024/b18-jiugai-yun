@@ -201,9 +201,9 @@
       apptPrep: [],
       onsiteConfirmed: false,
       onsiteNote: '',
-      progress: [],
-      procurement: {},
       journal: [],
+      order: null,
+      build: null,
       customItems: items,
       officialEdits: {},
       history: hist
@@ -329,7 +329,6 @@
     var opts = options && typeof options === 'object' ? options : {};
     var note = String(opts.note == null ? '' : opts.note).trim().slice(0, 200);
     var patch = { onsiteConfirmed: true, step: 'updated' };
-    var progress = s.progress.slice();
     var historyText;
     if (official) {
       var qty = Object.prototype.hasOwnProperty.call(opts, 'repairQty') && opts.repairQty !== '' && opts.repairQty != null ? Number(opts.repairQty) : 3;
@@ -344,14 +343,21 @@
         patch.officialEdits = edits;
       }
       var amount = Math.round(qty * price * 100) / 100;
-      progress.push({ phase: '已核查', at: Date.now(), note: '现场记录：基层局部修补 ' + qty + ' 平方米 × ' + price + ' 元 = ' + amount + ' 元' + (note ? '；' + note : '') });
       historyText = '现场核查确认：新增基层局部修补 ' + qty + '㎡ × ' + price + ' 元 = ' + amount + ' 元';
     } else {
       historyText = '现场核查确认（扩展模板 · 演示）';
-      progress.push({ phase: '已核查', at: Date.now(), note: historyText + (note ? '；' + note : '') });
     }
     if (note) patch.onsiteNote = note;
-    patch.progress = progress;
+
+    // 现场确认 → 施工单：订单缺省时自动补一张；采购项由已定价的清单行派生。
+    var probe = Object.assign({}, s, patch, { onsiteConfirmed: true });
+    var order = s.order;
+    if (!order) {
+      order = { code: B18.quote.build.newCode('DD'), at: Date.now(), total: Math.round(B18.quote.totals(probe).total * 100) / 100 };
+      patch.order = order;
+    }
+    patch.build = B18.quote.build.makeBuild(probe, { orderCode: order.code });
+
     commit(
       patch,
       makeEvent('onsite_confirmed', historyText)
@@ -359,55 +365,132 @@
     return { ok: true };
   }
 
-  function startConstruction() {
+  /* ---------- v1.4：下单 / 施工（采购项 → 进场 → 节点 → 进度） ---------- */
+
+  function cloneBuild(b) {
+    return JSON.parse(JSON.stringify(b));
+  }
+
+  // 客户下单：冻结当前暂估（单号 DD-YYYYMMDD-NNNN + 下单金额）；重复点击幂等。
+  function placeOrder() {
     var s = B18.store.get();
-    if (!s.onsiteConfirmed) return { ok: false, error: '需要先确认现场核查记录。' };
-    var has = s.progress.some(function (p) { return p.phase === '施工中'; });
-    if (has) return { ok: true };
-    var progress = s.progress.slice();
-    progress.push({ phase: '施工中', at: Date.now(), note: '登记开始施工（演示）' });
-    commit({ progress: progress }, makeEvent('construction_started', '登记开始施工（演示）'));
+    if (s.order) return { ok: true, code: s.order.code };
+    var t = B18.quote.totals(s);
+    var code = B18.quote.build.newCode('DD');
+    var order = { code: code, at: Date.now(), total: Math.round(t.total * 100) / 100 };
+    commit({ order: order }, makeEvent('order_placed', '确认下单：' + code + ' · 暂估 ' + order.total + ' 元'));
+    return { ok: true, code: code };
+  }
+
+  function findPurchase(b, id) {
+    var item = null;
+    b.purchase.forEach(function (p) { if (p.id === id) item = p; });
+    return item;
+  }
+
+  // 采购项状态机：todo 待采购 → ordered 已下单 → arrived 已到货 → accepted 已进场；只能逐级推进，不可回退。
+  function orderPurchase(id) {
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var item = findPurchase(b, id);
+    if (!item) return { ok: false, error: '没有找到这条采购项。' };
+    if (item.status !== 'todo') return { ok: false, error: '「' + item.material + '」已经下过单了。' };
+    item.status = 'ordered';
+    item.orderedAt = Date.now();
+    commit({ build: b }, makeEvent('purchase_ordered', '已下单：' + item.material));
     return { ok: true };
   }
 
-  function finishConstruction() {
+  // arrivedQty：已下单时是本次到货的累计数量（省略 = 采购量全额到货）；
+  // 已到货但短少时，再调一次表示「本次补到」，累加到 arrivedQty，补足后验收才放行。
+  function receivePurchase(id, arrivedQty) {
     var s = B18.store.get();
-    if (!s.onsiteConfirmed) return { ok: false, error: '需要先确认现场核查记录。' };
-    if (!s.progress.some(function (p) { return p.phase === '施工中'; })) return { ok: false, error: '先登记开始施工。' };
-    if (s.progress.some(function (p) { return p.phase === '已完工'; })) return { ok: true };
-    var progress = s.progress.slice();
-    progress.push({ phase: '已完工', at: Date.now(), note: '登记完工（演示）' });
-    commit({ progress: progress }, makeEvent('construction_finished', '登记完工（演示）'));
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var item = findPurchase(b, id);
+    if (!item) return { ok: false, error: '没有找到这条采购项。' };
+    if (item.status === 'todo') return { ok: false, error: '先下单，再登记到货。' };
+    if (item.status === 'accepted') return { ok: false, error: '这条采购项已经验收入场了。' };
+    var adding = item.status === 'arrived';
+    var raw = arrivedQty;
+    if (!adding && (raw === undefined || raw === null || raw === '')) raw = item.qty;
+    if (raw === undefined || raw === null || raw === '' || !isFinite(Number(raw))) {
+      return { ok: false, error: adding ? '填写本次补到的数量（' + item.unit + '）。' : '到货数量需要是大于 0 的数字。' };
+    }
+    var qty = Number(raw);
+    if (!isFinite(qty) || qty <= 0) {
+      return { ok: false, error: adding ? '本次补到的数量需要大于 0。' : '到货数量需要是大于 0 的数字。' };
+    }
+    qty = Math.round(qty * 100) / 100;
+    if (!adding) {
+      if (qty > item.qty) return { ok: false, error: '到货数量不能超过采购数量（' + item.qty + ' ' + item.unit + '）。' };
+      item.status = 'arrived';
+      item.arrivedAt = Date.now();
+      item.arrivedQty = qty;
+      commit({ build: b }, makeEvent('purchase_arrived', '已到货：' + item.material + ' ' + qty + ' ' + item.unit + (qty < item.qty ? '（缺 ' + (Math.round((item.qty - qty) * 100) / 100) + '）' : '')));
+      return { ok: true };
+    }
+    var have = Number(item.arrivedQty) || 0;
+    if (have >= item.qty) return { ok: false, error: '「' + item.material + '」已经到齐了，直接验收入场。' };
+    var room = Math.round((item.qty - have) * 100) / 100;
+    if (qty > room) return { ok: false, error: '本次补到不能超过还差的 ' + room + ' ' + item.unit + '。' };
+    item.arrivedQty = Math.round((have + qty) * 100) / 100;
+    item.arrivedAt = Date.now();
+    commit({ build: b }, makeEvent('purchase_arrived', '补登记到货：' + item.material + ' +' + qty + ' ' + item.unit + '，累计 ' + item.arrivedQty + ' / ' + item.qty));
     return { ok: true };
   }
 
-  // 采购清单由已确认 / 已定价的报价项推导，这里只改“是否已采购”，不改数量与金额。
-  function toggleProcurement(id) {
+  // 验收入场：只有已到货且实到 >= 采购量才通过；通过后所在节点才可能可开工。
+  function acceptPurchase(id) {
     var s = B18.store.get();
-    var hit = null;
-    B18.quote.procurement(s).forEach(function (it) { if (it.id === id) hit = it; });
-    if (!hit) return { ok: false, error: '没有找到这条采购项。' };
-    var map = Object.assign({}, s.procurement || {});
-    var on = !(map[id] && map[id].bought);
-    if (on) map[id] = { bought: true, at: Date.now() }; else delete map[id];
-    commit({ procurement: map }, makeEvent('procurement_updated', (on ? '已采购：' : '改回未采购：') + hit.material));
-    return { ok: true, bought: on };
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var item = findPurchase(b, id);
+    if (!item) return { ok: false, error: '没有找到这条采购项。' };
+    if (item.status === 'todo' || item.status === 'ordered') return { ok: false, error: '先登记到货，再验收入场。' };
+    if (item.status === 'accepted') return { ok: false, error: '这条采购项已经验收入场了。' };
+    if (item.arrivedQty == null || item.arrivedQty < item.qty) {
+      var short = Math.round((item.qty - (item.arrivedQty || 0)) * 100) / 100;
+      return { ok: false, error: '到货数量不足（缺 ' + short + ' ' + item.unit + '），不能验收入场。' };
+    }
+    item.status = 'accepted';
+    item.acceptedAt = Date.now();
+    commit({ build: b }, makeEvent('purchase_accepted', '已验收入场：' + item.material));
+    return { ok: true };
   }
 
-  function markAllProcurement() {
+  // 开始施工：前一节点已完成，且本节点全部采购项已进场（ready 由 calc.build.view 派生）。
+  function startNode(id) {
     var s = B18.store.get();
-    var list = B18.quote.procurement(s);
-    if (!list.length) return { ok: false, error: '当前没有可采购的清单项。' };
-    var map = Object.assign({}, s.procurement || {});
-    var changed = 0;
-    list.forEach(function (it) {
-      if (map[it.id] && map[it.id].bought) return;
-      map[it.id] = { bought: true, at: Date.now() };
-      changed += 1;
-    });
-    if (!changed) return { ok: true };
-    commit({ procurement: map }, makeEvent('procurement_updated', '采购清单全部标记已采购（演示）：' + list.length + ' 项'));
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var view = B18.quote.build.view(s);
+    var vnode = null;
+    view.nodes.forEach(function (n) { if (n.id === id) vnode = n; });
+    if (!vnode) return { ok: false, error: '没有找到这个施工节点。' };
+    if (vnode.status !== 'todo') return { ok: false, error: '「' + vnode.name + '」' + (vnode.status === 'doing' ? '已经在施工中。' : '已经完成了。') };
+    if (!vnode.ready) return { ok: false, error: '还不能开始「' + vnode.name + '」：' + vnode.reasons.join('；') };
+    var b = cloneBuild(s.build);
+    b.nodes.forEach(function (n) { if (n.id === id) { n.status = 'doing'; n.startedAt = Date.now(); } });
+    commit({ build: b }, makeEvent('node_started', '开始施工：' + vnode.name));
     return { ok: true };
+  }
+
+  // 完成节点：只能从 doing → done；最后一个节点完成即写 finishedAt（进度 100%）。
+  function finishNode(id) {
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var node = null;
+    b.nodes.forEach(function (n) { if (n.id === id) node = n; });
+    if (!node) return { ok: false, error: '没有找到这个施工节点。' };
+    if (node.status !== 'doing') return { ok: false, error: node.status === 'done' ? '「' + node.name + '」已经完成了。' : '先开始「' + node.name + '」，再完成它。' };
+    node.status = 'done';
+    node.doneAt = Date.now();
+    var allDone = b.nodes.every(function (n) { return n.status === 'done'; });
+    if (allDone) b.finishedAt = Date.now();
+    commit({ build: b }, makeEvent('node_done', '完成节点：' + node.name + (allDone ? ' · 已完工' : '')));
+    return { ok: true, finished: allDone };
   }
 
   function addJournal(text) {
@@ -461,9 +544,9 @@
       apptPrep: [],
       onsiteConfirmed: false,
       onsiteNote: '',
-      progress: [],
-      procurement: {},
       journal: [],
+      order: null,
+      build: null,
       customItems: customItems,
       officialEdits: {},
       history: hist
@@ -622,10 +705,12 @@
     cancelAppointment: cancelAppointment,
     toggleApptPrep: toggleApptPrep,
     confirmOnsite: confirmOnsite,
-    startConstruction: startConstruction,
-    finishConstruction: finishConstruction,
-    toggleProcurement: toggleProcurement,
-    markAllProcurement: markAllProcurement,
+    placeOrder: placeOrder,
+    orderPurchase: orderPurchase,
+    receivePurchase: receivePurchase,
+    acceptPurchase: acceptPurchase,
+    startNode: startNode,
+    finishNode: finishNode,
     addJournal: addJournal,
     switchTemplate: switchTemplate,
     restoreOfficialSample: restoreOfficialSample,

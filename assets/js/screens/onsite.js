@@ -6,12 +6,9 @@
   var ICON_CHECK = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M4.5 10.4l3.4 3.3 7.6-7.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var ICON_ARROW = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 10h11M11 5.5 15.5 10 11 14.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-  function findProgress(state, phase) {
-    if (!state || !Array.isArray(state.progress)) return null;
-    for (var i = 0; i < state.progress.length; i++) {
-      if (state.progress[i] && state.progress[i].phase === phase) return state.progress[i];
-    }
-    return null;
+  // v1.4：现场确认时间写在施工单 build.at 上（旧 progress 数组已废弃）。
+  function verifiedAtOf(state) {
+    return state && state.build && state.build.at ? state.build.at : 0;
   }
 
   function bind(root, api) {
@@ -44,9 +41,9 @@
         if (api.picker && typeof api.picker.open === 'function') api.picker.open({ from: 'onsite' });
       });
     }
-    var goProgress = root.querySelector('[data-action="go-progress"]');
-    if (goProgress) {
-      goProgress.addEventListener('click', function () { api.go('progress'); });
+    var goBuild = root.querySelector('[data-action="go-build"]');
+    if (goBuild) {
+      goBuild.addEventListener('click', function () { api.go('build'); });
     }
     var goQuote = root.querySelector('[data-action="go-quote"]');
     if (goQuote) {
@@ -291,8 +288,7 @@
       if (row.id === 'repair') repair = row;
     });
     var procurement = api.quote.procurement(state);
-    var verified = findProgress(state, '已核查');
-    var verifiedAt = verified && verified.at ? ui.when(verified.at) : '';
+    var verifiedAt = verifiedAtOf(state) ? ui.when(verifiedAtOf(state)) : '';
     var customRows = rows.filter(function (r) { return r.source !== 'official'; });
     var customPriced = customRows.filter(function (r) { return r.status !== 'pending'; }).length;
     var extraBlock = '';
@@ -359,12 +355,12 @@
               '<div class="onsite-detail-tile">' +
                 '<span class="onsite-detail-tile-label">采购清单</span>' +
                 '<strong>已生成 ' + ui.esc(procurement.length) + ' 项</strong>' +
-                '<span>状态：未采购</span>' +
+                '<span>状态：待采购</span>' +
               '</div>' +
               '<div class="onsite-detail-tile">' +
                 '<span class="onsite-detail-tile-label">施工进度</span>' +
                 '<strong>已核查 → 待采购</strong>' +
-                '<span>下一步：登记开始施工（演示）</span>' +
+                '<span>下一步：进入施工，采购项进场后按节点开工</span>' +
               '</div>' +
             '</div>' +
             (verifiedAt ? '<p class="onsite-verified-time">确认时间：' + ui.esc(verifiedAt) + '</p>' : '') +
@@ -375,11 +371,11 @@
 
         '<div class="b18-card b18-card--soft onsite-next">' +
           '<div>' +
-            '<h2 class="b18-section-title">下一步：看采购清单与施工进度</h2>' +
-            '<p class="b18-hint">采购清单由已确认的报价项推导；进度为演示登记，不是工地实时监控。</p>' +
+            '<h2 class="b18-section-title">下一步：进入施工</h2>' +
+            '<p class="b18-hint">采购项由已确认的报价行推导；进入施工后逐项下单、到货、验收入场，节点完成推进进度。</p>' +
           '</div>' +
           '<div class="b18-actions onsite-next-actions">' +
-            '<button class="b18-btn b18-btn-primary" type="button" data-action="go-progress">查看采购与进度 ' + ICON_ARROW + '</button>' +
+            '<button class="b18-btn b18-btn-primary" type="button" data-action="go-build">进入施工 ' + ICON_ARROW + '</button>' +
             '<button class="b18-btn b18-btn-ghost" type="button" data-action="go-quote">查看更新后的暂估单</button>' +
           '</div>' +
         '</div>' +
@@ -535,8 +531,7 @@
     var pendingCount = totals.pendingCount;
     var pricedCount = rows.filter(function (r) { return r.status !== 'pending'; }).length;
     var summary = totals.hasPriced ? ui.money(totals.total) : '待核价';
-    var verified = findProgress(state, '已核查');
-    var verifiedAt = verified && verified.at ? ui.when(verified.at) : '';
+    var verifiedAt = verifiedAtOf(state) ? ui.when(verifiedAtOf(state)) : '';
 
     root.innerHTML =
       '<div class="b18-page onsite-page onsite-page--ext onsite-page--confirmed">' +
@@ -584,12 +579,12 @@
               '<div class="onsite-detail-tile">' +
                 '<span class="onsite-detail-tile-label">采购清单</span>' +
                 '<strong>' + (procurement.length ? '可推导 ' + ui.esc(procurement.length) + ' 项' : '暂无可推导采购项') + '</strong>' +
-                '<span>' + (procurement.length ? '状态：未采购' : '全部待核价或未定价') + '</span>' +
+                '<span>' + (procurement.length ? '状态：待采购' : '全部待核价或未定价') + '</span>' +
               '</div>' +
               '<div class="onsite-detail-tile">' +
                 '<span class="onsite-detail-tile-label">施工进度</span>' +
                 '<strong>已核查 → 待采购</strong>' +
-                '<span>下一步：登记开始施工（演示）</span>' +
+                '<span>下一步：进入施工，采购项进场后按节点开工</span>' +
               '</div>' +
             '</div>' +
             (verifiedAt ? '<p class="onsite-verified-time">确认时间：' + ui.esc(verifiedAt) + '</p>' : '') +
@@ -607,11 +602,11 @@
 
         '<div class="b18-card b18-card--soft onsite-next">' +
           '<div>' +
-            '<h2 class="b18-section-title">下一步：看采购清单与施工进度</h2>' +
-            '<p class="b18-hint">扩展模板的采购清单只来自已定价项目；未填写数量或演示单价的项目不会生成采购项。</p>' +
+            '<h2 class="b18-section-title">下一步：进入施工</h2>' +
+            '<p class="b18-hint">扩展模板的采购项只来自已定价项目；未填写数量或单价的项目不会生成采购项。</p>' +
           '</div>' +
           '<div class="b18-actions onsite-next-actions">' +
-            '<button class="b18-btn b18-btn-primary" type="button" data-action="go-progress">查看采购与进度 ' + ICON_ARROW + '</button>' +
+            '<button class="b18-btn b18-btn-primary" type="button" data-action="go-build">进入施工 ' + ICON_ARROW + '</button>' +
             '<button class="b18-btn b18-btn-ghost" type="button" data-action="go-quote">查看更新后的暂估单</button>' +
           '</div>' +
         '</div>' +

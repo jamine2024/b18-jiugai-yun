@@ -237,9 +237,20 @@
           '</div>'
         : '';
 
-      var primaryAction = (officialMode && done)
-        ? '<button class="b18-btn b18-btn-primary b18-btn-block" type="button" data-go="progress">查看采购与进度 →</button>'
-        : '<button class="b18-btn b18-btn-primary b18-btn-block" type="button" id="quote-go-appointment">' + (officialMode ? '预约现场核查 →' : '去预约现场核查 →') + '</button>';
+      // v1.4：先下单（冻结订单号与金额）→ 预约/现场确认 → 进入施工。已现场确认则直接进施工屏。
+      var order = state.order || null;
+      var buildReady = done && state.build;
+      var primaryAction;
+      if (buildReady) {
+        primaryAction = '<button class="b18-btn b18-btn-primary b18-btn-block" type="button" data-go="build">进入施工 →</button>';
+      } else if (order) {
+        primaryAction = '<button class="b18-btn b18-btn-primary b18-btn-block" type="button" id="quote-go-appointment">预约现场核查 →</button>';
+      } else {
+        primaryAction = '<button class="b18-btn b18-btn-primary b18-btn-block" type="button" id="quote-go-appointment">' + (officialMode ? '确认下单 →' : '确认下单并预约 →') + '</button>';
+      }
+      var orderNote = order
+        ? '<p class="b18-note quote-order-note" data-quote-order><span>订单 <strong>' + esc(order.code) + '</strong></span><span>下单金额 <strong class="b18-num">' + esc(ui.money(order.total)) + '</strong></span></p>'
+        : '';
 
       // 官方样例被全部清空时也不能显示 ¥0：未核价项目按「待核查」口径展示。
       var officialBlank = officialMode && !(totals.officialTotal > 0);
@@ -361,6 +372,7 @@
                 '<p class="quote-total-note">' + esc(totalNote) + '</p>' +
                 '<div class="quote-breakdown">' + breakdownHtml(rows, totals, ui, officialMode) + '</div>' +
                 '<p class="quote-inline-error" id="quote-error" role="alert" hidden></p>' +
+                orderNote +
                 '<div class="quote-actions no-print">' +
                   primaryAction +
                   '<div class="quote-actions-row">' +
@@ -462,6 +474,15 @@
             showInlineError(result.error);
             api.ui.toast(result.error || '请先选择配色。', 'error');
             return;
+          }
+          // 下单幂等：已下过单（order 存在）时 placeOrder 直接返回原单号，不重复生成。
+          if (!B18.store.get().order) {
+            var placed = api.actions.placeOrder();
+            if (placed && placed.ok === false) {
+              showInlineError(placed.error || '下单失败，请重试。');
+              api.ui.toast(placed.error || '下单失败，请重试。', 'error');
+              return;
+            }
           }
           api.go('appointment');
         });

@@ -59,7 +59,9 @@ const B18 = boot(storage);
 const key = B18.STORAGE_KEY;
 const ids = (rows) => rows.map((r) => r.id);
 const byId = (rows, id) => rows.find((r) => r.id === id);
-const progressCount = (state, phase) => state.progress.filter((p) => p.phase === phase).length;
+const buildView = (state) => B18.quote.build.view(state);
+const purchaseById = (view, id) => view.purchase.find((p) => p.id === id);
+const nodeById = (view, id) => view.nodes.find((n) => n.id === id);
 const rowCount = (state) => B18.quote.rows(state).length;
 
 function officialReady() {
@@ -101,13 +103,16 @@ test('模拟数据保留组委会 7 条原始记录', () => {
 
 test('初始状态与官方初始暂估：960 元，3 项待核查，无扩展', () => {
   const s = B18.store.get();
-  eq(s.version, 2);
+  eq(s.version, 3);
   eq(s.templateId, 'official');
   eq(s.step, 'inquiry');
   eq(s.scheme, null);
   eq(s.appointment, null);
   eq(s.onsiteConfirmed, false);
-  eq(s.progress.length, 0);
+  eq(s.progress, undefined);
+  eq(s.procurement, undefined);
+  eq(s.order, null);
+  eq(s.build, null);
   eq(s.customItems.length, 0);
   deep(ids(B18.quote.rows(s)), ['paint', 'edge', 'floor', 'date']);
   const t = B18.quote.totals(s);
@@ -195,11 +200,16 @@ test('预约表单校验与保存', () => {
   ok(B18.store.get().history.some((e) => e.type === 'appointment_booked'));
 });
 
-test('未核查不能登记施工', () => {
-  const res = B18.actions.startConstruction();
-  eq(res.ok, false);
+test('无施工单时：采购 / 节点 / 日志动作全部被拒绝', () => {
+  eq(B18.actions.orderPurchase('mat-paint').ok, false);
+  eq(B18.actions.receivePurchase('mat-paint', 32).ok, false);
+  eq(B18.actions.acceptPurchase('mat-paint').ok, false);
+  eq(B18.actions.startNode('protect').ok, false);
+  eq(B18.actions.finishNode('protect').ok, false);
+  eq(B18.actions.addJournal('还没确认现场').ok, false);
   eq(B18.store.get().onsiteConfirmed, false);
-  eq(B18.store.get().progress.length, 0);
+  eq(B18.store.get().build, null);
+  eq(B18.store.get().order, null);
 });
 
 test('官方现场确认：1,080 元、3 项待核查、2 行采购、1 条历史', () => {
@@ -215,28 +225,38 @@ test('官方现场确认：1,080 元、3 项待核查、2 行采购、1 条历�
   eq(repair.qty, 3); eq(repair.price, 40); eq(repair.amount, 120); eq(repair.status, 'confirmed');
   const list = B18.quote.procurement(s);
   eq(list.length, 2);
-  eq(list[0].material, '墙面涂料'); eq(list[0].qty, '按 32 平方米备料'); eq(list[0].source, '墙面涂刷');
-  eq(list[1].material, '基层修补材料'); eq(list[1].qty, '按 3 平方米备料'); eq(list[1].source, '基层局部修补');
-  ok(list.every((p) => !('price' in p) && !('brand' in p) && /现场核算/.test(p.note)));
-  eq(progressCount(s, '已核查'), 1);
-  ok(s.progress[0].at > 0 && /基层局部修补/.test(s.progress[0].note));
+  eq(list[0].id, 'mat-paint'); eq(list[0].material, '墙面涂料'); eq(list[0].qty, 32); eq(list[0].unit, '平方米'); eq(list[0].nodeId, 'paint'); eq(list[0].source, '墙面涂刷');
+  eq(list[1].id, 'mat-repair'); eq(list[1].material, '基层修补材料'); eq(list[1].qty, 3); eq(list[1].unit, '平方米'); eq(list[1].nodeId, 'paint'); eq(list[1].source, '基层局部修补');
+  ok(list.every((p) => !('price' in p) && !('brand' in p) && !('status' in p)), '采购项只描述物料、数量与所属节点');
+  // 现场确认同时生成订单（缺省自动补 DD 单）与施工单（3 节点 + 2 采购项待采购）
+  ok(/^DD-\d{8}-\d{4}$/.test(s.order.code), '订单号 DD-YYYYMMDD-NNNN');
+  eq(s.order.total, 1080);
+  ok(/^SG-\d{8}-\d{4}$/.test(s.build.code), '施工单号 SG-YYYYMMDD-NNNN');
+  eq(s.build.orderCode, s.order.code);
+  ok(s.build.at >= s.order.at && s.order.at > 0, '施工单时间晚于等于下单时间');
+  deep(s.build.nodes.map((n) => n.id), ['protect', 'paint', 'final']);
+  deep(s.build.nodes.map((n) => n.name), ['成品保护', '墙面施工', '竣工验收']);
+  deep(s.build.purchase.map((p) => p.id), ['mat-paint', 'mat-repair']);
+  ok(s.build.purchase.every((p) => p.status === 'todo' && p.qty > 0 && p.orderedAt === 0 && p.acceptedAt === 0));
+  const v = buildView(s);
+  eq(v.done, 0); eq(v.total, 3); eq(v.pct, 0); eq(v.accepted, 0); eq(v.purchaseTotal, 2);
+  eq(nodeById(v, 'protect').ready, true, '成品保护没有采购项，可以直接开工');
+  eq(nodeById(v, 'paint').ready, false);
+  deep(nodeById(v, 'paint').reasons, ['等「成品保护」完成', '等 墙面涂料、基层修补材料 进场']);
+  deep(nodeById(v, 'final').reasons, ['等「墙面施工」完成']);
   ok(s.history.some((e) => e.type === 'onsite_confirmed' && /120/.test(e.text)));
 });
 
-test('重复确认不重复加 120 元；登记施工幂等', () => {
+test('重复确认幂等：金额、订单、施工单只生成一次', () => {
   officialReady();
   B18.actions.confirmOnsite();
+  const first = JSON.stringify({ build: B18.store.get().build, order: B18.store.get().order });
   B18.actions.confirmOnsite();
   B18.actions.confirmOnsite();
-  let s = B18.store.get();
+  const s = B18.store.get();
   eq(B18.quote.totals(s).officialTotal, 1080);
-  eq(progressCount(s, '已核查'), 1);
-  eq(s.progress.length, 1);
-  eq(B18.actions.startConstruction().ok, true);
-  eq(B18.actions.startConstruction().ok, true);
-  s = B18.store.get();
-  eq(progressCount(s, '施工中'), 1);
-  eq(s.progress.length, 2);
+  eq(JSON.stringify({ build: s.build, order: s.order }), first, '重复确认不改单号、节点或采购状态');
+  eq(s.history.filter((e) => e.type === 'onsite_confirmed').length, 1);
   eq(s.step, 'updated');
 });
 
@@ -258,7 +278,7 @@ test('未知字段不进入状态；version=2；subscribe 可取消', () => {
   B18.store.patch({ evil: 'x', extra: 1 });
   eq(calls, 1);
   ok(!('evil' in B18.store.get()) && !('extra' in B18.store.get()));
-  eq(B18.store.get().version, 2);
+  eq(B18.store.get().version, 3);
   off();
   B18.store.patch({ scheme: 'grey' });
   eq(calls, 1);
@@ -312,8 +332,9 @@ test('官方已计价行/现场行/日期行可编辑规则；采购按改后数
   eq(B18.quote.totals(s).officialTotal, 1320);
   let list = B18.quote.procurement(s);
   eq(list.length, 2);
-  eq(list[0].qty, '按 40 平方米备料');
-  eq(list[1].qty, '按 3 平方米备料');
+  eq(list[0].qty, 40); eq(list[0].unit, '平方米');
+  eq(list[1].qty, 3); eq(list[1].unit, '平方米');
+  eq(s.build.purchase[0].qty, 40, '施工单里的采购量按确认时的报价行冻结');
   eq(B18.actions.updateItem('repair', { price: 50 }).ok, true);
   s = B18.store.get();
   eq(byId(B18.quote.rows(s), 'repair').amount, 150);
@@ -376,7 +397,8 @@ test('切换扩展模板：清空流程、模板项全部待核、官方小计�
   eq(s.templateId, 'kitchen');
   eq(s.step, 'design');
   eq(s.onsiteConfirmed, false);
-  eq(s.progress.length, 0);
+  eq(s.build, null);
+  eq(s.order, null);
   eq(s.appointment, null);
   eq(s.customItems.length, 8);
   const rows = B18.quote.rows(s);
@@ -407,12 +429,19 @@ test('扩展模板：填价进入演示小计；确认不自动注入官方 3㎡
   const list = B18.quote.procurement(s);
   eq(list.length, 1);
   eq(list[0].material, '墙面涂料');
-  eq(list[0].qty, '按 18 平方米备料');
+  eq(list[0].qty, 18); eq(list[0].unit, '平方米'); eq(list[0].nodeId, 'paint');
   eq(list[0].source, '墙面涂刷');
-  eq(list[0].state, '未采购');
   ok(s.history.some((e) => e.type === 'onsite_confirmed'));
-  eq(B18.actions.startConstruction().ok, true);
-  eq(progressCount(B18.store.get(), '施工中'), 1);
+  // 扩展模板：只生成有采购项的工种节点 + 成品保护 + 竣工验收；待核价项不进采购、不生成对应节点
+  deep(s.build.nodes.map((n) => n.id), ['protect', 'paint', 'final']);
+  eq(s.build.purchase.length, 1);
+  eq(s.build.purchase[0].qty, 18);
+  eq(s.build.purchase[0].status, 'todo');
+  eq(s.order.total, 900);
+  const v = buildView(s);
+  eq(v.pct, 0); eq(v.total, 3);
+  eq(v.accepted, 0); eq(v.purchaseTotal, 1);
+  deep(v.nodes.map((n) => n.name), ['成品保护', '墙面施工', '竣工验收']);
 });
 
 test('切换回官方 / 恢复官方样例', () => {
@@ -442,10 +471,17 @@ test('v1 旧状态迁移到 v2 官方样例，不丢已选配色与现场状态'
   };
   const B = boot(makeStorage({ [key]: JSON.stringify(seed) }));
   const s = B.store.get();
-  eq(s.version, 2); eq(s.templateId, 'official'); eq(s.scheme, 'grey');
+  eq(s.version, 3); eq(s.templateId, 'official'); eq(s.scheme, 'grey');
   eq(s.onsiteConfirmed, true); eq(s.customItems.length, 0); eq(s.history.length, 0);
   eq(B.quote.totals(s).officialTotal, 1080);
   deep(s.compareColors, ['cream', 'grey']);
+  // 旧 progress / procurement 丢弃；已现场确认的旧状态按新规则重建订单与施工单
+  eq(s.progress, undefined); eq(s.procurement, undefined);
+  ok(/^DD-\d{8}-\d{4}$/.test(s.order.code)); eq(s.order.total, 1080);
+  eq(s.build.orderCode, s.order.code);
+  deep(s.build.nodes.map((n) => n.id), ['protect', 'paint', 'final']);
+  deep(s.build.purchase.map((p) => p.material), ['墙面涂料', '基层修补材料']);
+  ok(s.build.purchase.every((p) => p.status === 'todo'));
 });
 
 test('损坏的 localStorage 不阻塞启动', () => {
@@ -469,7 +505,7 @@ test('刷新后从 localStorage 恢复扩展状态；重置回到初始', () => 
   eq(B.actions.resetDemo().ok, true);
   s = B.store.get();
   eq(s.step, 'inquiry'); eq(s.scheme, null); eq(s.appointment, null);
-  eq(s.onsiteConfirmed, false); eq(s.progress.length, 0); eq(s.customItems.length, 0); eq(s.history.length, 0);
+  eq(s.onsiteConfirmed, false); eq(s.build, null); eq(s.order, null); eq(s.customItems.length, 0); eq(s.history.length, 0);
   eq(storage.getItem(key), null);
   eq(B.quote.totals(s).total, 960);
 });
@@ -574,8 +610,11 @@ test('现场核查：实测面积 4㎡ × 50 元 → 1,160 元，写入官方改
   eq(s.officialEdits.repair.qty, 4);
   eq(s.officialEdits.repair.price, 50);
   eq(s.onsiteNote, '窗边受潮，先铲除再修补');
-  ok(s.progress[0].note.includes('4 平方米 × 50 元 = 200 元'), '进度记录按实测口径');
-  ok(s.progress[0].note.includes('窗边受潮'), '进度记录带补充说明');
+  ok(s.history.some((e) => e.type === 'onsite_confirmed' && e.text.includes('4㎡ × 50 元 = 200 元')), '确认记录按实测口径');
+  eq(s.onsiteNote, '窗边受潮，先铲除再修补');
+  eq(s.build.purchase[1].material, '基层修补材料');
+  eq(s.build.purchase[1].qty, 4, '施工单采购量跟随现场实测面积');
+  eq(s.order.total, 1160);
   // 幂等：再次确认不改数字
   eq(B18.actions.confirmOnsite({ repairQty: '9', repairPrice: '9' }).ok, true);
   eq(B18.quote.totals(B18.store.get()).officialTotal, 1160);
@@ -597,38 +636,132 @@ test('现场核查：实测输入非法时拒绝且不写状态', () => {
   eq(B18.quote.totals(s).officialTotal, 960);
 });
 
-test('更新：采购项勾选 / 全部已采购 / 改回未采购', () => {
+test('v1.4 采购项：待采购 → 已下单 → 已到货 → 已进场，越级与非法数量被拒绝', () => {
+  officialReady();
   B18.actions.confirmOnsite();
-  let list = B18.quote.procurement(B18.store.get());
-  eq(list.length, 2);
-  eq(B18.actions.toggleProcurement('no-such').ok, false);
-  eq(B18.actions.toggleProcurement(list[0].id).ok, true);
-  ok(!!B18.store.get().procurement[list[0].id].bought, '勾选后写入 procurement');
-  eq(B18.actions.markAllProcurement().ok, true);
-  ok(list.every((it) => B18.store.get().procurement[it.id].bought), '全部标记已采购');
-  eq(B18.store.get().procurement[list[0].id].at > 0, true);
-  eq(B18.actions.toggleProcurement(list[0].id).ok, true);
-  ok(!B18.store.get().procurement[list[0].id], '改回未采购会删除映射');
-  // 采购状态不改变报价与采购数量
+  const id = 'mat-paint';
+  let v = buildView(B18.store.get());
+  eq(purchaseById(v, id).status, 'todo');
+  eq(B18.actions.acceptPurchase(id).ok, false, '待采购不能直接验收');
+  eq(B18.actions.receivePurchase(id).ok, false, '待采购不能直接登记到货');
+  eq(B18.actions.orderPurchase('no-such').ok, false);
+  eq(B18.actions.orderPurchase(id).ok, true);
+  let p = purchaseById(buildView(B18.store.get()), id);
+  eq(p.status, 'ordered'); ok(p.orderedAt > 0); eq(p.arrivedAt, 0); eq(p.arrivedQty, null);
+  eq(B18.actions.orderPurchase(id).ok, false, '重复下单被拒绝');
+  eq(purchaseById(buildView(B18.store.get()), id).status, 'ordered', '被拒动作不改状态');
+  eq(B18.actions.acceptPurchase(id).ok, false, '未到货不能验收');
+  for (const bad of [0, -3, 'abc', 33]) eq(B18.actions.receivePurchase(id, bad).ok, false, '非法到货数量被拒绝: ' + bad);
+  eq(purchaseById(buildView(B18.store.get()), id).status, 'ordered', '非法数量不改状态');
+  eq(B18.actions.receivePurchase(id, 32).ok, true);
+  p = purchaseById(buildView(B18.store.get()), id);
+  eq(p.status, 'arrived'); eq(p.arrivedQty, 32); eq(p.shortfall, 0); ok(p.arrivedAt > 0);
+  eq(B18.actions.receivePurchase(id).ok, false, '到齐后不能再补登记');
+  eq(B18.actions.acceptPurchase(id).ok, true);
+  p = purchaseById(buildView(B18.store.get()), id);
+  eq(p.status, 'accepted'); ok(p.acceptedAt > 0);
+  eq(B18.actions.acceptPurchase(id).ok, false, '重复验收被拒绝');
+  eq(B18.actions.orderPurchase(id).ok, false, '已进场不能回退到下单');
+  eq(purchaseById(buildView(B18.store.get()), 'mat-repair').status, 'todo', '另一条采购项不受影响');
   eq(B18.quote.totals(B18.store.get()).officialTotal, 1080);
   eq(B18.quote.procurement(B18.store.get()).length, 2);
+  eq(B18.store.get().history.filter((e) => e.type === 'purchase_ordered').length, 1);
+  eq(B18.store.get().history.filter((e) => e.type === 'purchase_arrived').length, 1);
+  eq(B18.store.get().history.filter((e) => e.type === 'purchase_accepted').length, 1);
 });
 
-test('更新：施工日志、登记完工的前置条件与幂等', () => {
+test('v1.4 到货短少：标缺料并拒绝验收，补登记到货补足后才能进场', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  const id = 'mat-repair';
+  eq(B18.actions.orderPurchase(id).ok, true);
+  eq(B18.actions.receivePurchase(id, 2).ok, true);
+  let p = purchaseById(buildView(B18.store.get()), id);
+  eq(p.status, 'arrived'); eq(p.qty, 3); eq(p.arrivedQty, 2); eq(p.shortfall, 1);
+  const rej = B18.actions.acceptPurchase(id);
+  eq(rej.ok, false);
+  ok(/到货数量不足（缺 1 平方米）/.test(rej.error), '验收提示缺料数量与单位');
+  eq(purchaseById(buildView(B18.store.get()), id).status, 'arrived', '被拒后仍为已到货');
+  eq(B18.actions.receivePurchase(id).ok, false, '补登记必须填数量');
+  eq(B18.actions.receivePurchase(id, 0).ok, false);
+  eq(B18.actions.receivePurchase(id, 2).ok, false, '补到数量不能超过还差的 1 平方米');
+  eq(purchaseById(buildView(B18.store.get()), id).arrivedQty, 2, '被拒不改到货数量');
+  eq(B18.actions.receivePurchase(id, 1).ok, true, '补到 1 平方米');
+  p = purchaseById(buildView(B18.store.get()), id);
+  eq(p.status, 'arrived'); eq(p.arrivedQty, 3); eq(p.shortfall, 0);
+  eq(B18.actions.receivePurchase(id, 1).ok, false, '到齐后不再接受补登记');
+  eq(B18.actions.acceptPurchase(id).ok, true);
+  eq(purchaseById(buildView(B18.store.get()), id).status, 'accepted');
+});
+
+test('v1.4 节点门禁：前序完成 + 本节点采购项全部进场才可开工；完成节点推进进度直到 100% 完工', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  let v = buildView(B18.store.get());
+  eq(v.done, 0); eq(v.total, 3); eq(v.pct, 0);
+  eq(B18.actions.finishNode('protect').ok, false, '未开始不能完成');
+  eq(B18.actions.startNode('paint').ok, false, '前序未完成且采购未进场');
+  ok(/还不能开始「墙面施工」/.test(B18.actions.startNode('paint').error));
+  eq(B18.actions.startNode('final').ok, false, '竣工验收也受前序约束');
+  eq(B18.actions.startNode('no-such').ok, false);
+  ok(nodeById(v, 'protect').ready, '成品保护没有采购项，可以直接开工');
+  eq(B18.actions.startNode('protect').ok, true);
+  eq(B18.actions.startNode('protect').ok, false, '施工中不能重复开工');
+  v = buildView(B18.store.get());
+  eq(nodeById(v, 'protect').status, 'doing'); eq(v.pct, 0, '开工不推进进度，完成节点才推进');
+  eq(B18.actions.finishNode('protect').ok, true);
+  eq(B18.actions.finishNode('protect').ok, false, '已完成不能重复完成');
+  v = buildView(B18.store.get());
+  eq(v.done, 1); eq(v.pct, 33);
+  deep(nodeById(v, 'paint').reasons, ['等 墙面涂料、基层修补材料 进场']);
+  eq(nodeById(v, 'paint').ready, false);
+  eq(B18.actions.startNode('paint').ok, false, '采购未进场不能开工');
+  // 只进场一项仍不能开工
+  B18.actions.orderPurchase('mat-paint');
+  B18.actions.receivePurchase('mat-paint');
+  B18.actions.acceptPurchase('mat-paint');
+  v = buildView(B18.store.get());
+  eq(nodeById(v, 'paint').ready, false);
+  deep(nodeById(v, 'paint').reasons, ['等 基层修补材料 进场']);
+  eq(B18.actions.startNode('paint').ok, false);
+  B18.actions.orderPurchase('mat-repair');
+  B18.actions.receivePurchase('mat-repair');
+  B18.actions.acceptPurchase('mat-repair');
+  v = buildView(B18.store.get());
+  eq(v.accepted, 2); eq(v.purchaseTotal, 2);
+  eq(nodeById(v, 'paint').ready, true);
+  eq(nodeById(v, 'paint').reasons.length, 0);
+  eq(nodeById(v, 'final').ready, false, '前一节点未完成，竣工验收不可开工');
+  eq(B18.actions.startNode('paint').ok, true);
+  eq(B18.actions.finishNode('paint').ok, true);
+  v = buildView(B18.store.get());
+  eq(v.pct, 67); eq(v.finishedAt, 0);
+  eq(nodeById(v, 'final').ready, true);
+  eq(B18.actions.startNode('final').ok, true);
+  eq(B18.actions.finishNode('final').ok, true);
+  v = buildView(B18.store.get());
+  eq(v.done, 3); eq(v.pct, 100); ok(v.finishedAt > 0);
+  ok(B18.store.get().build.finishedAt > 0, '完工时间写入施工单');
+  eq(B18.actions.startNode('final').ok, false);
+  eq(B18.actions.finishNode('protect').ok, false);
+  eq(B18.quote.totals(B18.store.get()).officialTotal, 1080, '施工推进不改报价');
+});
+
+test('v1.4 施工日志：必须现场确认，去掉首尾空白、≤200 字、最多 20 条', () => {
   eq(B18.actions.addJournal('还没确认现场').ok, false);
-  eq(B18.actions.finishConstruction().ok, false);
+  officialReady();
   B18.actions.confirmOnsite();
   eq(B18.actions.addJournal('   ').ok, false);
   eq(B18.actions.addJournal('墙面基层清理完成').ok, true);
   eq(B18.actions.addJournal('明天开始涂刷').ok, true);
   eq(B18.store.get().journal.length, 2);
   eq(B18.store.get().journal[0].text, '墙面基层清理完成');
-  eq(B18.actions.finishConstruction().ok, false, '未开始施工不能登记完工');
-  eq(B18.actions.startConstruction().ok, true);
-  eq(B18.actions.finishConstruction().ok, true);
-  eq(B18.actions.finishConstruction().ok, true);
-  eq(progressCount(B18.store.get(), '已完工'), 1, '完工登记幂等');
-  eq(progressCount(B18.store.get(), '施工中'), 1);
+  ok(B18.store.get().journal[0].at > 0);
+  eq(B18.actions.addJournal('字'.repeat(260)).ok, true);
+  eq(B18.store.get().journal[2].text.length, 200);
+  for (let i = 0; i < 25; i++) B18.actions.addJournal('日志 ' + i);
+  eq(B18.store.get().journal.length, 20, '最多保留 20 条');
+  eq(B18.store.get().journal[19].text, '日志 24');
 });
 
 test('新增字段的存储清洗：脏数据不污染状态', () => {
@@ -638,7 +771,8 @@ test('新增字段的存储清洗：脏数据不污染状态', () => {
     learned: [1, 1, 2, 99, 'a', 3.5],
     favorites: ['cream', 'nope', 'cream', 5],
     apptPrep: ['floor', 'floor', 'nope'],
-    procurement: { 'paint-material': { bought: true, at: 5 }, bad: { bought: false }, x: 'y' },
+    order: { code: 'BAD', total: 5, at: 1 },
+    build: { code: 'SG-1', nodes: [{ id: 'nope' }, null], purchase: [{ id: 'x', qty: -1 }] },
     journal: [{ at: 1, text: 'ok' }, { at: 2, text: '' }, null],
     onsiteNote: ' n '.repeat(300),
     appointment: { date: '2026-12-29', slot: '上午 9:00–12:00', address: '地址', contact: '王女士', phone: '138 0013 8000'.replace(/[\s-]/g, ''), area: 60, keepFloor: true, code: 'YY-20261229-1234', evil: 1 }
@@ -650,7 +784,10 @@ test('新增字段的存储清洗：脏数据不污染状态', () => {
   deep(s.learned, [1, 2]);
   deep(s.favorites, ['cream']);
   deep(s.apptPrep, ['floor']);
-  deep(s.procurement, { 'paint-material': { bought: true, at: 5 } });
+  eq(s.version, 3);
+  eq(s.order, null, '非法订单号被丢弃');
+  eq(s.build, null, '没有合法节点的施工单被丢弃');
+  eq(s.procurement, undefined);
   eq(s.journal.length, 1);
   eq(s.journal[0].text, 'ok');
   eq(s.onsiteNote.length, 200);
@@ -669,8 +806,8 @@ test('新增字段随重置清空；切换扩展模板保留咨询 / 收藏 / �
   B18.actions.toggleApptPrep('floor');
   B18.actions.confirmOnsite();
   B18.actions.addJournal('日志');
-  B18.actions.startConstruction();
-  B18.actions.toggleProcurement('paint-material');
+  B18.actions.orderPurchase('mat-paint');
+  B18.actions.startNode('protect');
   B18.actions.switchTemplate('kitchen');
   let s = B18.store.get();
   eq(s.consult.answers.residents, 'yes');
@@ -678,16 +815,17 @@ test('新增字段随重置清空；切换扩展模板保留咨询 / 收藏 / �
   deep(s.favorites, ['sage']);
   eq(s.appointment, null);
   deep(s.apptPrep, []);
-  eq(s.progress.length, 0);
+  eq(s.build, null);
+  eq(s.order, null);
   eq(s.journal.length, 0);
-  deep(s.procurement, {});
   eq(s.onsiteNote, '');
   B18.actions.resetDemo();
   s = B18.store.get();
   deep(s.consult.answers, {});
   deep(s.learned, []);
   deep(s.favorites, []);
-  deep(s.procurement, {});
+  eq(s.build, null);
+  eq(s.order, null);
   eq(s.journal.length, 0);
   eq(s.onsiteNote, '');
 });
@@ -719,16 +857,22 @@ test('v1.3 目录：6 风格覆盖 14 演示色，官方 2 色只在官方风格
   });
 });
 
-test('v1.3 七屏顺序：咨询 → 范围 → 风格配色 → 暂估 → 预约 → 现场核查 → 更新', () => {
+test('v1.4 七屏顺序：咨询 → 范围 → 风格配色 → 暂估 → 预约 → 现场核查 → 施工', () => {
   eq(B18.SCREEN_LIST.length, 7);
-  deep(B18.SCREEN_LIST.map((x) => x.id), ['knowledge', 'scope', 'design', 'quote', 'appointment', 'onsite', 'progress']);
+  deep(B18.SCREEN_LIST.map((x) => x.id), ['knowledge', 'scope', 'design', 'quote', 'appointment', 'onsite', 'build']);
   deep(B18.SCREEN_LIST.map((x) => x.step), ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'updated']);
   eq(B18.SCREEN_LIST[1].label, '范围');
   eq(B18.SCREEN_LIST[2].label, '风格配色');
   eq(B18.SCREEN_LIST[2].title, '风格与配色');
   deep(B18.STEP_ORDER, ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'updated']);
   eq(B18.STEP_LABELS.scope, '已定范围');
-  eq(B18.version, '1.3.0');
+  eq(B18.version, '1.4.0');
+  eq(B18.SCREEN_LIST[6].label, '施工');
+  eq(B18.STEP_LABELS.updated, '已进施工');
+  eq(B18.DEFAULT_STATE.version, 3);
+  eq(B18.DEFAULT_STATE.order, null);
+  eq(B18.DEFAULT_STATE.build, null);
+  ok(!('progress' in B18.DEFAULT_STATE) && !('procurement' in B18.DEFAULT_STATE), '旧 progress / procurement 字段已移除');
   eq(B18.DEFAULT_STATE.styleId, null);
   eq(B18.DEFAULT_STATE.scope, null);
 });
@@ -904,9 +1048,9 @@ test('v1.3 改造范围：切范围清空流程与官方改写；官方入口回
   eq(s.appointment, null);
   deep(s.apptPrep, []);
   eq(s.onsiteConfirmed, false);
-  eq(s.progress.length, 0);
+  eq(s.build, null);
+  eq(s.order, null);
   deep(s.journal, []);
-  deep(s.procurement, {});
   deep(s.officialEdits, {});
   eq(s.styleId, null, '官方风格不带到范围清单');
   eq(s.step, 'scope');
@@ -1018,6 +1162,187 @@ test('v1.3 存储清洗：scope / styleId 白名单；scope 与模板不成对�
   eq(s.scope.label, '局部改 · 厨房 · 只改一部分（只做美缝、只刷墙面）');
   eq(s.scope.pricing, 'item');
   deep(s.scope.refs, []);
+});
+
+/* ================= v1.4：客户下单 → 现场确认施工单 → 采购项进场 → 节点 → 进度 → 完工 ================= */
+
+test('v1.4 下单：冻结单号与金额，幂等；下单本身不生成施工单', () => {
+  eq(B18.actions.placeOrder().ok, true, '选配色前也能下单（金额按当前合计 960 冻结）');
+  const first = B18.store.get().order;
+  ok(/^DD-\d{8}-\d{4}$/.test(first.code));
+  eq(first.total, 960);
+  ok(first.at > 0);
+  eq(B18.store.get().build, null, '下单还不是施工单，现场确认才生成');
+  ok(B18.store.get().history.some((e) => e.type === 'order_placed'));
+  // 下单后改价：订单金额冻结，暂估合计更新
+  eq(B18.actions.updateItem('paint', { qty: 40 }).ok, true);
+  eq(B18.quote.totals(B18.store.get()).total, 1200);
+  eq(B18.store.get().order.total, 960, '已下单金额不随报价行后续编辑变动');
+  // 幂等
+  const again = B18.actions.placeOrder();
+  eq(again.ok, true);
+  eq(again.code, first.code);
+  eq(B18.store.get().order.code, first.code);
+  eq(B18.store.get().order.total, 960);
+  eq(B18.store.get().history.filter((e) => e.type === 'order_placed').length, 1);
+  // 现场确认：订单已在，不改单号；施工单按确认时的报价行生成（采购量 40 平方米）
+  eq(B18.actions.confirmOnsite().ok, true);
+  let s = B18.store.get();
+  eq(s.order.code, first.code);
+  eq(s.order.total, 960);
+  eq(s.build.orderCode, first.code);
+  eq(s.build.purchase[0].qty, 40);
+  eq(s.build.purchase[0].status, 'todo');
+  // 没有下单直接现场确认：自动补一张 DD 单，金额为确认后的合计
+  B18.actions.resetDemo();
+  officialReady();
+  eq(B18.actions.confirmOnsite().ok, true);
+  s = B18.store.get();
+  ok(/^DD-\d{8}-\d{4}$/.test(s.order.code));
+  eq(s.order.total, 1080);
+  eq(s.build.orderCode, s.order.code);
+});
+
+test('v1.4 节点生成：成品保护 + 有采购项的工种节点（固定顺序）+ 竣工验收', () => {
+  deep(B18.quote.build.nodesFor([]).map((n) => n.id), ['protect', 'final']);
+  deep(B18.quote.build.nodesFor([{ nodeId: 'install' }, { nodeId: 'paint' }, { nodeId: 'masonry' }]).map((n) => n.id), ['protect', 'masonry', 'paint', 'install', 'final']);
+  eq(B18.quote.build.view(B18.store.get()), null, '没有施工单时视图为空');
+  ok(/^SG-\d{8}-\d{4}$/.test(B18.quote.build.newCode('SG', new Date(2026, 11, 28).getTime()).replace(/\d{4}$/, '1234')));
+  const catalog = B18.catalog;
+  ok(catalog.BUILD_NODE_ORDER.every((id) => catalog.BUILD_NODES[id] && catalog.BUILD_NODES[id].name), '每个节点都有名称');
+  deep(catalog.BUILD_NODE_ORDER, ['protect', 'mep', 'redo', 'masonry', 'paint', 'install', 'final']);
+  ok(catalog.LIBRARY.every((it) => typeof it.node === 'string'), '项目库每项都挂了节点');
+  eq(catalog.nodeOfItem('wall_paint'), 'paint');
+  eq(catalog.nodeOfItem('kitchen_redo'), 'redo');
+  eq(catalog.nodeOfItem('mep_full_redo'), 'mep');
+  eq(catalog.nodeOfItem('grout'), 'masonry');
+  eq(catalog.nodeOfItem('nope'), '');
+});
+
+test('v1.4 扩展范围：只有已定价行生成采购项；节点按采购项归组', () => {
+  // 整屋全改 · 标准 · 半包：只给部分项定价 → 只出现对应的工种节点
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'standard', pack: 'half' }).ok);
+  let s = B18.store.get();
+  const wall = s.customItems.find((x) => x.itemId === 'wall_paint');
+  const floor = s.customItems.find((x) => x.itemId === 'floor_protection');
+  eq(B18.actions.updateCustomItem(wall.id, { price: 50 }).ok, true);
+  eq(B18.actions.updateCustomItem(floor.id, { price: 20 }).ok, true);
+  eq(B18.actions.confirmOnsite().ok, true);
+  s = B18.store.get();
+  deep(s.build.nodes.map((n) => n.id), ['protect', 'paint', 'final']);
+  deep(s.build.purchase.map((p) => p.nodeId), ['paint', 'protect']);
+  ok(s.build.purchase.every((p) => p.status === 'todo'));
+  eq(s.order.total, 65 * 50 + 50 * 20, '订单金额 = 已定价项合计');
+  // 全部定价：节点覆盖 成品保护 → 整间重做 → 泥瓦 → 墙面 → 主材安装 → 竣工验收
+  B18.actions.resetDemo();
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'standard', pack: 'half' }).ok);
+  s = B18.store.get();
+  for (const it of s.customItems) eq(B18.actions.updateCustomItem(it.id, { price: 10 }).ok, true);
+  eq(B18.actions.confirmOnsite().ok, true);
+  s = B18.store.get();
+  deep(s.build.nodes.map((n) => n.id), ['protect', 'redo', 'masonry', 'paint', 'install', 'final']);
+  eq(s.build.purchase.length, 10);
+  eq(B18.quote.build.view(s).total, 6);
+  // 深度：多出水改节点，排在最前（成品保护之后）
+  B18.actions.resetDemo();
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'deep', pack: 'half' }).ok);
+  s = B18.store.get();
+  for (const it of s.customItems) eq(B18.actions.updateCustomItem(it.id, { price: 10 }).ok, true);
+  eq(B18.actions.confirmOnsite().ok, true);
+  s = B18.store.get();
+  deep(s.build.nodes.map((n) => n.id), ['protect', 'mep', 'redo', 'masonry', 'paint', 'install', 'final']);
+  ok(s.build.purchase.some((p) => p.material && p.nodeId === 'mep' && p.qty === 1), '水电全改 1 项进水电改造节点');
+  // 只改一部分：厨房只刷墙面 + 美缝 → protect / masonry / paint / final
+  B18.actions.resetDemo();
+  ok(B18.actions.applyScope({ kind: 'partial', room: 'kitchen', extent: 'part', parts: ['wall_paint', 'grout'] }).ok);
+  s = B18.store.get();
+  for (const it of s.customItems) eq(B18.actions.updateCustomItem(it.id, { price: 10 }).ok, true);
+  eq(B18.actions.confirmOnsite().ok, true);
+  s = B18.store.get();
+  deep(s.build.nodes.map((n) => n.id), ['protect', 'masonry', 'paint', 'final']);
+  deep(s.build.purchase.map((p) => p.nodeId), ['paint', 'masonry']);
+  eq(s.build.purchase[0].qty, 18);
+  eq(s.build.purchase[1].qty, 12);
+  eq(B18.quote.build.view(s).pct, 0);
+});
+
+test('v1.4 存储清洗：订单与施工单按白名单重建，未知节点 / 状态 / 字段丢弃', () => {
+  const dirty = {
+    version: 3, templateId: 'official', step: 'updated', scheme: 'cream', onsiteConfirmed: true,
+    order: { code: 'DD-20261228-0001', at: 10, total: '1080.005', evil: 'x' },
+    build: {
+      code: 'SG-20261228-0002', at: 11, orderCode: 'DD-20261228-0001', finishedAt: 'x', evil: 1,
+      nodes: [
+        { id: 'protect', name: '<script>alert(1)</script>', status: 'done', startedAt: 1, doneAt: 2, evil: 1 },
+        { id: 'protect', name: '重复', status: 'todo' },
+        { id: 'nope', name: '未知节点', status: 'doing' },
+        { id: 'paint', name: '外墙', status: 'hacking', startedAt: 'x', doneAt: null },
+        null
+      ],
+      purchase: [
+        { id: 'mat-paint', rowId: 'paint', material: '墙面涂料', qty: '32', unit: '平方米', nodeId: 'paint', source: '墙面涂刷', status: 'accepted', orderedAt: 1, arrivedAt: 2, acceptedAt: 3, arrivedQty: '30', evil: 1 },
+        { id: 'mat-bad-qty', material: '负数', qty: -1, unit: '项', nodeId: 'paint', status: 'todo' },
+        { id: 'mat-bad-node', material: '未知节点', qty: 1, unit: '项', nodeId: 'nope', status: 'todo' },
+        { id: 'mat-paint', material: '重复 id', qty: 1, unit: '项', nodeId: 'paint', status: 'todo' },
+        { id: 'mat-bad-status', material: '未知状态', qty: 2, unit: '桶', nodeId: 'paint', status: 'shipped', arrivedQty: 'abc' }
+      ]
+    },
+    customItems: [], officialEdits: {}, history: []
+  };
+  const B = boot(makeStorage({ [key]: JSON.stringify(dirty) }));
+  const s = B.store.get();
+  eq(s.order.code, 'DD-20261228-0001');
+  eq(s.order.total, 1080.01, '金额保留两位小数');
+  ok(!('evil' in s.order), '订单未知字段丢弃');
+  eq(s.build.code, 'SG-20261228-0002');
+  eq(s.build.orderCode, 'DD-20261228-0001');
+  eq(s.build.finishedAt, 0);
+  ok(!('evil' in s.build));
+  deep(s.build.nodes.map((n) => n.id), ['protect', 'paint'], '未知节点与重复节点丢弃');
+  eq(s.build.nodes[0].name, '成品保护', '节点名称按目录重算，不信任外部字符串');
+  eq(s.build.nodes[0].status, 'done');
+  eq(s.build.nodes[1].name, '墙面施工');
+  eq(s.build.nodes[1].status, 'todo', '非法状态回落为 todo');
+  ok(!('evil' in s.build.nodes[0]));
+  deep(s.build.purchase.map((p) => p.id), ['mat-paint', 'mat-bad-status'], '无效数量 / 未知节点 / 重复 id 的采购项丢弃');
+  eq(s.build.purchase[0].qty, 32);
+  eq(s.build.purchase[0].status, 'accepted');
+  eq(s.build.purchase[0].arrivedQty, 30);
+  ok(!('evil' in s.build.purchase[0]), '采购项未知字段丢弃');
+  eq(s.build.purchase[1].status, 'todo');
+  eq(s.build.purchase[1].arrivedQty, null, '非法到货数量清零');
+  const v = B.quote.build.view(s);
+  eq(v.pct, 50, '1 / 2 节点完成 = 50%');
+  eq(v.accepted, 1);
+  eq(v.total, 2);
+  eq(v.purchaseTotal, 2);
+  // 非法订单 / 施工单整体回退为 null
+  const B2 = boot(makeStorage({ [key]: JSON.stringify({ version: 3, order: { code: 'DD-1', total: 1 }, build: { code: '', nodes: [] } }) }));
+  eq(B2.store.get().order, null);
+  eq(B2.store.get().build, null);
+
+  // v2 → v3：已有合法订单时沿用单号；旧 progress / procurement 丢弃并按新规则补施工单
+  const seed = {
+    version: 2, templateId: 'official', step: 'updated', scheme: 'cream', onsiteConfirmed: true,
+    order: { code: 'DD-20261227-0042', at: 5, total: 1080 },
+    progress: [{ phase: '已核查', at: 1, note: '旧记录' }],
+    procurement: { 'paint-material': { bought: true, at: 5 } },
+    history: [], updatedAt: 9
+  };
+  const B3 = boot(makeStorage({ [key]: JSON.stringify(seed) }));
+  const s3 = B3.store.get();
+  eq(s3.version, 3);
+  eq(s3.order.code, 'DD-20261227-0042');
+  eq(s3.order.total, 1080);
+  eq(s3.build.orderCode, 'DD-20261227-0042');
+  deep(s3.build.nodes.map((n) => n.id), ['protect', 'paint', 'final']);
+  eq(s3.build.purchase.length, 2);
+  eq(s3.progress, undefined);
+  eq(s3.procurement, undefined);
+  // v2 但未现场确认：不生成订单与施工单
+  const B4 = boot(makeStorage({ [key]: JSON.stringify({ version: 2, onsiteConfirmed: false, scheme: 'cream', progress: [] }) }));
+  eq(B4.store.get().order, null);
+  eq(B4.store.get().build, null);
 });
 
 console.log('\n' + passed + ' test groups passed, ' + assertions + ' assertions.');

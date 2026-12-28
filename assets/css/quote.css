@@ -364,3 +364,8 @@
   .quote-scope-strip .b18-textlink { margin-left: 0; }
   .quote-ref-card { padding: 14px 16px 16px; }
 }
+
+/* v1.4 · 已下单提示：单号 + 下单金额（下单时冻结，不随报价行后续编辑改动） */
+.quote-order-note { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; margin: 0 0 12px; }
+.quote-order-note strong { font-weight: 700; }
+.quote-order-note .b18-num { font-variant-numeric: tabular-nums; }

@@ -221,10 +221,14 @@ async function main() {
   ok((await evaluate('document.body.innerText')).includes('不含 3 项待核查'), '合计口径含待核查说明');
   await shot('03-quote');
 
-  // 预约
-  await click('#quote-go-appointment', '预约现场核查');
+  // 下单：暂估单主按钮先确认下单（冻结 DD 单号与金额），再进预约
+  ok((await evaluate('B18.store.get().order')) === null, '下单前没有订单');
+  ok((await evaluate('document.body.innerText')).includes('确认下单'), '暂估单主按钮为确认下单');
+  await click('#quote-go-appointment', '确认下单并预约');
   await waitFor("location.hash==='#/appointment'", 'route appointment');
   await waitFor("document.querySelector('#appointment-form')", 'appointment form');
+  ok(/^DD-\d{8}-\d{4}$/.test(await evaluate('B18.store.get().order.code')), '下单生成 DD-YYYYMMDD-NNNN 订单号');
+  ok((await evaluate('B18.store.get().order.total')) === 960, '下单金额 960 冻结');
   await shot('04-appointment');
   // 空提交必须被拦截
   await click('#appt-submit', '空提交');
@@ -255,40 +259,110 @@ async function main() {
   ok((await evaluate('B18.quote.totals(B18.store.get()).pendingCount')) === 3, '确认后仍 3 项待核查');
   ok((await evaluate('document.body.innerText')).includes('1,080'), '现场页显示 1,080');
   ok(await evaluate('!document.querySelector(\'[data-action="confirm-onsite"]\')'), '确认按钮已消失');
-  const p1 = await evaluate('B18.store.get().progress.length');
+  const firstBuild = await evaluate('JSON.stringify({order:B18.store.get().order,build:B18.store.get().build})');
   await evaluate('B18.actions.confirmOnsite(); B18.actions.confirmOnsite();');
-  const p2 = await evaluate('B18.store.get().progress.length');
-  ok(p1 === 1 && p2 === 1 && (await evaluate('B18.quote.totals(B18.store.get()).total')) === 1080, '重复确认幂等');
+  const againBuild = await evaluate('JSON.stringify({order:B18.store.get().order,build:B18.store.get().build})');
+  ok(firstBuild === againBuild && (await evaluate('B18.quote.totals(B18.store.get()).total')) === 1080, '重复确认幂等：订单与施工单只生成一次');
+  ok((await evaluate('B18.store.get().order.total')) === 960, '下单金额保持 960 冻结（确认后暂估 1,080 不回写订单）');
+  ok((await evaluate('B18.store.get().build.orderCode')) === (await evaluate('B18.store.get().order.code')), '施工单挂订单号');
+  ok(/^SG-\d{8}-\d{4}$/.test(await evaluate('B18.store.get().build.code')), '施工单号 SG-YYYYMMDD-NNNN');
+  ok((await evaluate('document.body.innerText')).includes('进入施工'), '现场确认页出现进入施工入口');
   await shot('07-onsite-done');
 
-  await click('[data-action="go-progress"]', '查看采购与进度');
-  await waitFor("location.hash==='#/progress'", 'route progress');
-  await waitFor("document.querySelectorAll('.proc-row, .proc-item, [data-proc-row]').length>=2 || document.body.innerText.indexOf('墙面涂料')>=0", 'progress rendered');
-  const progText = await evaluate('document.body.innerText');
-  ok(progText.includes('墙面涂料') && progText.includes('基层修补材料'), '采购清单 2 种材料');
-  ok(progText.includes('未采购'), '采购状态未采购');
-  ok(progText.includes('待采购'), '进度到待采购');
-  await shot('08-progress');
-  await click('[data-action="start-construction"]', '登记开始施工');
-  await waitFor("B18.store.get().progress.some(p=>p.phase==='施工中')", '施工中 saved');
-  ok((await evaluate('document.body.innerText')).includes('施工中'), '页面显示施工中');
-  ok(await evaluate('!document.querySelector(\'[data-action="start-construction"]\')'), '施工按钮消失');
-  await evaluate('B18.actions.startConstruction();');
-  ok((await evaluate('B18.store.get().progress.filter(p=>p.phase==="施工中").length')) === 1, '施工登记幂等');
-  await shot('09-progress-building');
+  await click('[data-action="go-build"]', '进入施工');
+  await waitFor("location.hash==='#/build'", 'route build');
+  await waitFor("document.querySelector('.build-page') && document.querySelectorAll('[data-buy-row]').length===2", 'build rendered');
+  ok((await evaluate('document.querySelector("[data-build-total]").innerText')).includes('1,080'), '施工屏显示已确认金额 1,080');
+  const buildText = await evaluate('document.body.innerText');
+  ok(buildText.includes('墙面涂料') && buildText.includes('基层修补材料'), '采购项 2 种材料');
+  ok(buildText.includes('32 平方米') && buildText.includes('3 平方米'), '采购数量为数值（32 平方米 / 3 平方米）');
+  ok(buildText.includes('待采购'), '采购项初始待采购');
+  ok((await evaluate('document.querySelector("[data-build-pct]").innerText')).includes('0%'), '初始进度 0%');
+  await shot('08-build-purchase');
 
-  // 刷新保持
+  // 采购项逐级：待采购 → 已下单 → 已到货 → 已进场（含短少拒验收与补登记）
+  await click('[data-buy-order="mat-paint"]', '采购：墙面涂料下单');
+  await waitFor("B18.store.get().build.purchase[0].status==='ordered'", 'paint ordered');
+  ok((await evaluate('document.body.innerText')).includes('已下单'), '页面显示已下单');
+  await setValue('[data-arrived-qty="mat-paint"]', '20');
+  await click('[data-buy-receive="mat-paint"]', '采购：涂料到货 20（短少）');
+  await waitFor("B18.store.get().build.purchase[0].status==='arrived'", 'paint arrived');
+  ok((await evaluate('B18.store.get().build.purchase[0].arrivedQty')) === 20, '登记到货 20 平方米');
+  ok(await evaluate('document.querySelector("[data-buy-accept=\\"mat-paint\\"]").disabled === true'), '短少时验收按钮禁用');
+  ok((await evaluate('document.body.innerText')).includes('缺 12 平方米'), '页面标出缺 12 平方米');
+  ok((await evaluate('document.querySelector("[data-arrived-qty=\\"mat-paint\\"]").value')) === '12', '补登记输入框预填缺口 12');
+  await click('[data-buy-receive="mat-paint"]', '采购：补登记到货 12');
+  await waitFor("B18.store.get().build.purchase[0].arrivedQty===32", 'paint arrived full');
+  ok(await evaluate('document.querySelector("[data-buy-accept=\\"mat-paint\\"]").disabled === false'), '补足后验收按钮可用');
+  await click('[data-buy-accept="mat-paint"]', '采购：涂料验收入场');
+  await waitFor("B18.store.get().build.purchase[0].status==='accepted'", 'paint accepted');
+  ok((await evaluate('document.body.innerText')).includes('已进场 1 / 2'), '采购进度 1 / 2');
+  await click('[data-buy-order="mat-repair"]', '采购：修补材料下单');
+  await waitFor("B18.store.get().build.purchase[1].status==='ordered'", 'repair ordered');
+  await click('[data-buy-receive="mat-repair"]', '采购：修补材料全额到货');
+  await waitFor("B18.store.get().build.purchase[1].status==='arrived'", 'repair arrived');
+  await click('[data-buy-accept="mat-repair"]', '采购：修补材料验收入场');
+  await waitFor("B18.store.get().build.purchase[1].status==='accepted'", 'repair accepted');
+  ok((await evaluate('document.body.innerText')).includes('已进场 2 / 2'), '采购进度 2 / 2');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 1080, '采购推进不改变报价');
+  await shot('09-build-purchased');
+
+  // 节点：前序完成 + 本节点采购全部进场才可开工；完成节点推进进度
+  await click('[data-build-tab="nodes"]', '切到施工节点页签');
+  await waitFor("document.querySelectorAll('[data-node]').length===3", 'nodes rendered');
+  ok(await evaluate('document.querySelector("[data-node-start=\\"paint\\"]").disabled === true'), '前序未完成时墙面施工不可开工');
+  ok(await evaluate('document.querySelector("[data-node-start=\\"protect\\"]").disabled === false'), '成品保护可直接开工');
+  await click('[data-node-start="protect"]', '节点：成品保护开工');
+  await waitFor("B18.store.get().build.nodes[0].status==='doing'", 'protect started');
+  ok(await evaluate('!!document.querySelector("[data-node-finish=\\"protect\\"]")'), '施工中出现完成节点按钮');
+  await click('[data-node-finish="protect"]', '节点：成品保护完成');
+  await waitFor("B18.store.get().build.nodes[0].status==='done'", 'protect done');
+  await waitFor("document.querySelector('[data-build-pct]').innerText.indexOf('33')>=0", 'pct 33');
+  ok((await evaluate('B18.store.get().build.finishedAt')) === 0, '未全部完成不写完工');
+  ok(await evaluate('document.querySelector("[data-node-start=\\"paint\\"]").disabled === false'), '前序完成 + 采购进场后墙面施工可开工');
+  await click('[data-node-start="paint"]', '节点：墙面施工开工');
+  await waitFor("B18.store.get().build.nodes[1].status==='doing'", 'paint started');
+  await click('[data-node-finish="paint"]', '节点：墙面施工完成');
+  await waitFor("document.querySelector('[data-build-pct]').innerText.indexOf('67')>=0", 'pct 67');
+  await click('[data-node-start="final"]', '节点：竣工验收开工');
+  await waitFor("B18.store.get().build.nodes[2].status==='doing'", 'final started');
+  await click('[data-node-finish="final"]', '节点：竣工验收完成');
+  await waitFor("B18.store.get().build.finishedAt>0", 'finished');
+  ok((await evaluate('document.querySelector("[data-build-pct]").innerText')).includes('100%'), '进度 100%');
+  ok((await evaluate('document.body.innerText')).includes('已完工'), '页面显示已完工');
+  await shot('09b-build-nodes-done');
+
+  await click('[data-build-tab="progress"]', '切到进度页签');
+  await waitFor("document.querySelectorAll('.timeline .tl-item').length===3", 'timeline rendered');
+  ok((await evaluate('document.querySelectorAll(".timeline .tl-item.is-done").length')) === 3, '时间线 3 个节点全部完成');
+  ok((await evaluate('document.body.innerText')).includes('当前没有阻塞项'), '完工后无阻塞项');
+  await setValue('#journal-input', '墙面基层清理完成，明天开始涂刷');
+  await click('[data-action="add-journal"]', '记录施工日志');
+  await waitFor("B18.store.get().journal.length===1", 'journal saved');
+  ok((await evaluate('document.querySelectorAll(".journal-list li").length')) === 1, '施工日志列表 1 条');
+  await shot('09c-build-progress');
   await send('Page.reload', { ignoreCache: true });
-  await waitFor("document.readyState==='complete' && document.querySelector('.progress-page, #screen-progress')", 'reload progress');
+  await waitFor("document.readyState==='complete' && document.querySelector('.build-page, #screen-build')", 'reload build');
   ok((await evaluate('B18.store.get().onsiteConfirmed')) === true, '刷新后现场确认仍在');
-  ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 1080, '刷新后仍是 1080');
-  ok((await evaluate('B18.store.get().progress.some(p=>p.phase==="施工中")')) === true, '刷新后施工中仍在');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 1080, '刷新后仍是 1,080');
+  ok((await evaluate('B18.store.get().build.finishedAt > 0')) === true, '刷新后已完工保留');
+  ok((await evaluate('B18.store.get().build.purchase.filter(p=>p.status==="accepted").length')) === 2, '刷新后采购进场状态保留');
+  ok((await evaluate('B18.store.get().journal.length')) === 1, '刷新后施工日志保留');
+  // 旧链接 #/progress 兼容：渲染施工屏；B18.go('progress') 归一到 #/build
+  await goto('#/progress');
+  await waitFor("!!document.querySelector('.build-page') && B18.router.current()==='build'", 'old progress alias renders build');
+  await evaluate("B18.go('progress')");
+  await waitFor("location.hash==='#/build'", 'go progress -> build hash');
 
   // 更新后的暂估单
   await goto('#/quote');
   await waitFor("document.querySelector('[data-quote-total]')", 'quote updated');
   ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('1,080'), '更新后暂估单 1,080');
   ok((await evaluate('document.querySelectorAll(".b18-table tr.is-pending").length')) === 3, '更新后仍 3 项待核查');
+  ok((await evaluate('!!document.querySelector("[data-quote-order]")')) === true, '暂估单显示已下单提示条');
+  ok((await evaluate('document.querySelector("[data-quote-order]").innerText')).includes('DD-'), '提示条含订单号');
+  ok((await evaluate('document.querySelector("[data-quote-order]").innerText')).includes('960'), '提示条含下单金额 960');
+  ok((await evaluate('document.body.innerText')).includes('进入施工'), '已现场确认后主按钮为进入施工');
   ok(!(await evaluate('document.querySelector(".b18-table").innerText')).match(/¥\s*0\b/), '更新后表格无 ¥0');
   await shot('10-quote-updated');
   const pdf = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });
@@ -344,12 +418,16 @@ async function main() {
   await waitFor("B18.store.get().onsiteConfirmed===true", 'kitchen onsiteConfirmed');
   ok((await evaluate('B18.store.get().customItems.length')) === 8, '扩展模板确认不自动加行');
   ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 900, '确认后演示合计仍 900');
-  await click('[data-action="go-progress"]', '进入采购进度');
-  await waitFor("location.hash==='#/progress'", 'kitchen progress');
+  ok((await evaluate('B18.store.get().order.total')) === 900, '扩展模板现场确认自动补单：下单金额 900');
+  await click('[data-action="go-build"]', '进入施工');
+  await waitFor("location.hash==='#/build'", 'kitchen build');
   await waitFor("document.body.innerText.indexOf('墙面涂料')>=0", 'kitchen procurement');
-  ok((await evaluate('document.body.innerText')).includes('按 18 平方米备料'), '采购按 18㎡ 推导');
-  ok((await evaluate('document.body.innerText')).includes('900'), '进度页显示演示合计 900');
-  await shot('10d-kitchen-progress');
+  ok((await evaluate('document.body.innerText')).includes('18 平方米'), '采购按 18㎡ 推导（数值数量 + 单位）');
+  ok(!(await evaluate('document.body.innerText')).includes('按 18 平方米备料'), '不再显示旧版备料文案');
+  ok((await evaluate('document.querySelector("[data-build-total]").innerText')).includes('900'), '施工屏显示已确认金额 900');
+  ok((await evaluate('B18.store.get().build.nodes.length')) === 3, '扩展模板 3 个节点（成品保护 / 墙面施工 / 竣工验收）');
+  ok((await evaluate('B18.store.get().build.purchase.length')) === 1, '待核价项不进采购：只有 1 条采购项');
+  await shot('10d-kitchen-build');
 
   await click('[data-open-workspace]', '打开方案抽屉历史');
   await waitFor("!document.getElementById('workspace-drawer').hidden", 'drawer reopen');
@@ -423,7 +501,7 @@ async function main() {
 
   // 375 视图：初始态各屏
   await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
-  for (const id of ['knowledge', 'scope', 'design', 'quote', 'appointment', 'onsite', 'progress']) {
+  for (const id of ['knowledge', 'scope', 'design', 'quote', 'appointment', 'onsite', 'build']) {
     await goto('#/' + id);
     await sleep(200);
     await checkNoOverflow('375 初始 ' + id);
@@ -433,7 +511,7 @@ async function main() {
   await checkNoOverflow('375 方案抽屉');
   await click('#workspace-drawer [data-ws-close]', '375 关闭方案抽屉');
   await evaluate("B18.actions.switchTemplate('kitchen')");
-  for (const id of ['scope', 'design', 'quote', 'onsite', 'progress']) {
+  for (const id of ['scope', 'design', 'quote', 'onsite', 'build']) {
     await goto('#/' + id);
     await sleep(200);
     await checkNoOverflow('375 扩展 ' + id);
@@ -453,14 +531,21 @@ async function main() {
     B18.actions.generateEstimate();
     B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''});
     B18.actions.confirmOnsite();
-    B18.actions.startConstruction();
+    ['mat-paint','mat-repair'].forEach(function(id){B18.actions.orderPurchase(id);B18.actions.receivePurchase(id);B18.actions.acceptPurchase(id);});
+    ['protect','paint','final'].forEach(function(id){B18.actions.startNode(id);B18.actions.finishNode(id);});
   })()`);
-  for (const id of ['scope', 'design', 'quote', 'appointment', 'onsite', 'progress']) {
+  for (const id of ['scope', 'design', 'quote', 'appointment', 'onsite', 'build']) {
     await goto('#/' + id);
     await sleep(200);
     await checkNoOverflow('375 完成态 ' + id);
   }
-  await shot('12-mobile-progress-done');
+  for (const tab of ['purchase', 'nodes', 'progress']) {
+    await goto('#/build');
+    await click('[data-build-tab="' + tab + '"]', '375 施工页签 ' + tab);
+    await sleep(180);
+    await checkNoOverflow('375 施工页签 ' + tab);
+  }
+  await shot('12-mobile-build-done');
   await goto('#/quote');
   await shot('13-mobile-quote-updated');
 
@@ -642,44 +727,79 @@ async function main() {
   ok((await evaluate('B18.quote.totals(B18.store.get()).officialPending')) === 3, '现场：还原后仍 3 项待核查');
   await evaluate('B18.actions.resetDemo()');
 
-  // 更新：采购勾选 / 全部已采购 / 登记完工 / 施工日志 / 更新记录
-  await evaluate("(function(){B18.actions.selectScheme('cream');B18.actions.generateEstimate();B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''});B18.actions.confirmOnsite();})()");
-  await goto('#/progress');
-  await waitFor("document.querySelectorAll('.proc-row .proc-toggle').length===2", 'progress v12 confirmed');
-  ok((await evaluate('document.body.innerText')).includes('已采购 0 / 2'), '更新：采购进度 0 / 2');
-  await click('[data-proc-toggle]', '更新：标记第一条已采购');
-  await waitFor("Object.keys(B18.store.get().procurement).length===1", 'procurement one bought');
-  ok((await evaluate('document.body.innerText')).includes('已采购 1 / 2'), '更新：采购进度 1 / 2');
-  ok((await evaluate('document.querySelectorAll(".proc-row--bought").length')) === 1, '更新：已采购行高亮');
-  await click('[data-proc-all]', '更新：全部标记已采购');
-  await waitFor("Object.keys(B18.store.get().procurement).length===2", 'procurement all bought');
-  ok((await evaluate('document.body.innerText')).includes('已采购 2 / 2'), '更新：采购进度 2 / 2');
-  ok(await evaluate('!document.querySelector(\'[data-proc-all]\')'), '更新：全部已采购后按钮消失');
-  await click('[data-proc-toggle]', '更新：改回第一条未采购');
-  await waitFor("Object.keys(B18.store.get().procurement).length===1", 'procurement toggle back');
-  ok(await evaluate('!!document.querySelector(\'[data-proc-all]\')'), '更新：改回未采购后按钮重新出现');
-  ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 1080, '更新：采购勾选不改变报价');
-  await shot('26-progress-procurement');
-  await click('[data-action="start-construction"]', '更新：开始施工');
-  await waitFor("B18.store.get().progress.some(p=>p.phase==='施工中')", 'started');
-  ok(await evaluate('!!document.querySelector(\'[data-action="finish-construction"]\')'), '更新：出现登记完工按钮');
-  await click('[data-action="finish-construction"]', '更新：登记完工');
-  await waitFor("B18.store.get().progress.some(p=>p.phase==='已完工')", 'finished');
-  ok((await evaluate('document.body.innerText')).includes('已完工'), '更新：页面显示已完工');
-  ok(await evaluate('!document.querySelector(\'[data-action="finish-construction"]\')'), '更新：完工后按钮消失');
-  ok((await evaluate('document.querySelectorAll(".tl-item").length')) === 5, '更新：时间线 5 个阶段');
+  // v1.4 施工：采购项逐级（待采购 → 已下单 → 已到货 → 已进场）→ 节点门禁 → 进度 → 完工 → 日志 → 刷新
+  await evaluate("(function(){B18.actions.resetDemo();B18.actions.selectScheme('cream');B18.actions.generateEstimate();B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''});B18.actions.confirmOnsite();})()");
+  await goto('#/build');
+  await waitFor("document.querySelectorAll('[data-buy-row]').length===2", 'build v14 purchase');
+  ok((await evaluate('document.body.innerText')).includes('已进场 0 / 2'), '施工：采购进度 0 / 2');
+  ok((await evaluate('B18.store.get().build.purchase.every(p=>p.status==="todo")')) === true, '施工：2 项采购初始待采购');
+  ok((await evaluate('B18.actions.acceptPurchase("mat-paint").ok')) === false, '施工：越级验收被拒绝');
+  await click('[data-buy-order="mat-paint"]', '施工：墙面涂料下单');
+  await waitFor("B18.store.get().build.purchase[0].status==='ordered'", 'paint ordered');
+  ok((await evaluate('document.body.innerText')).includes('已下单'), '施工：页面显示已下单');
+  await setValue('[data-arrived-qty="mat-paint"]', '20');
+  await click('[data-buy-receive="mat-paint"]', '施工：登记到货 20（短少）');
+  await waitFor("B18.store.get().build.purchase[0].status==='arrived'", 'paint arrived short');
+  ok((await evaluate('B18.store.get().build.purchase[0].arrivedQty')) === 20, '施工：登记到货 20 平方米');
+  ok(await evaluate('document.querySelector("[data-buy-accept=\\"mat-paint\\"]").disabled === true'), '施工：缺料时验收按钮禁用');
+  ok((await evaluate('document.body.innerText')).includes('缺 12 平方米'), '施工：标出缺 12 平方米');
+  ok((await evaluate('document.querySelector("[data-arrived-qty=\\"mat-paint\\"]").value')) === '12', '施工：补登记输入框预填缺口 12');
+  await click('[data-buy-receive="mat-paint"]', '施工：补登记到货 12');
+  await waitFor("B18.store.get().build.purchase[0].arrivedQty===32", 'paint arrived full');
+  ok(await evaluate('document.querySelector("[data-buy-accept=\\"mat-paint\\"]").disabled === false'), '施工：补足后验收按钮可用');
+  await click('[data-buy-accept="mat-paint"]', '施工：涂料验收入场');
+  await waitFor("B18.store.get().build.purchase[0].status==='accepted'", 'paint accepted');
+  ok((await evaluate('document.body.innerText')).includes('已进场 1 / 2'), '施工：采购进度 1 / 2');
+  await click('[data-buy-order="mat-repair"]', '施工：修补材料下单');
+  await waitFor("B18.store.get().build.purchase[1].status==='ordered'", 'repair ordered');
+  await click('[data-buy-receive="mat-repair"]', '施工：修补材料全额到货');
+  await waitFor("B18.store.get().build.purchase[1].status==='arrived'", 'repair arrived');
+  await click('[data-buy-accept="mat-repair"]', '施工：修补材料验收入场');
+  await waitFor("B18.store.get().build.purchase[1].status==='accepted'", 'repair accepted');
+  ok((await evaluate('document.body.innerText')).includes('已进场 2 / 2'), '施工：采购进度 2 / 2');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 1080, '施工：采购推进不改变报价');
+  await shot('26-build-procurement');
+
+  await click('[data-build-tab="nodes"]', '施工：切到节点页签');
+  await waitFor("document.querySelectorAll('[data-node]').length===3", 'nodes v14');
+  ok(await evaluate('document.querySelector("[data-node-start=\\"paint\\"]").disabled === true'), '施工：前序未完成时墙面施工不可开工');
+  ok(await evaluate('document.querySelector("[data-node-start=\\"protect\\"]").disabled === false'), '施工：成品保护可直接开工');
+  await click('[data-node-start="protect"]', '施工：成品保护开工');
+  await waitFor("B18.store.get().build.nodes[0].status==='doing'", 'protect started');
+  ok(await evaluate('!!document.querySelector("[data-node-finish=\\"protect\\"]")'), '施工：施工中出现完成节点按钮');
+  await click('[data-node-finish="protect"]', '施工：成品保护完成');
+  await waitFor("B18.store.get().build.nodes[0].status==='done'", 'protect done');
+  await waitFor("document.querySelector('[data-build-pct]').innerText.indexOf('33')>=0", 'pct 33');
+  ok((await evaluate('B18.store.get().build.finishedAt')) === 0, '施工：未全部完成不写完工');
+  ok(await evaluate('document.querySelector("[data-node-start=\\"paint\\"]").disabled === false'), '施工：前序完成 + 采购进场后墙面施工可开工');
+  await click('[data-node-start="paint"]', '施工：墙面施工开工');
+  await waitFor("B18.store.get().build.nodes[1].status==='doing'", 'paint started');
+  await click('[data-node-finish="paint"]', '施工：墙面施工完成');
+  await waitFor("document.querySelector('[data-build-pct]').innerText.indexOf('67')>=0", 'pct 67');
+  await click('[data-node-start="final"]', '施工：竣工验收开工');
+  await waitFor("B18.store.get().build.nodes[2].status==='doing'", 'final started');
+  await click('[data-node-finish="final"]', '施工：竣工验收完成');
+  await waitFor("B18.store.get().build.finishedAt>0", 'finished v14');
+  ok((await evaluate('document.querySelector("[data-build-pct]").innerText')).includes('100%'), '施工：进度 100%');
+  ok((await evaluate('document.body.innerText')).includes('已完工'), '施工：页面显示已完工');
+  await shot('27-build-nodes-done');
+
+  await click('[data-build-tab="progress"]', '施工：切到进度页签');
+  await waitFor("document.querySelectorAll('.timeline .tl-item').length===3", 'timeline v14');
+  ok((await evaluate('document.querySelectorAll(".timeline .tl-item.is-done").length')) === 3, '施工：时间线 3 个节点全部完成');
+  ok((await evaluate('document.body.innerText')).includes('当前没有阻塞项'), '施工：完工后无阻塞项');
   await setValue('#journal-input', '墙面基层清理完成，明天开始涂刷');
-  await click('[data-action="add-journal"]', '更新：记录施工日志');
-  await waitFor("B18.store.get().journal.length===1", 'journal saved');
-  ok((await evaluate('document.querySelectorAll(".journal-list li").length')) === 1, '更新：施工日志列表 1 条');
-  ok((await evaluate('document.querySelectorAll(".upd-item").length')) >= 3, '更新：更新记录列表');
-  ok((await evaluate('document.getElementById("updates-title") !== null')), '更新：更新记录卡片存在');
-  await shot('27-progress-journal');
+  await click('[data-action="add-journal"]', '施工：记录施工日志');
+  await waitFor("B18.store.get().journal.length===1", 'journal saved v14');
+  ok((await evaluate('document.querySelectorAll(".journal-list li").length')) === 1, '施工：施工日志列表 1 条');
+  await shot('28-build-progress-journal');
   await send('Page.reload', { ignoreCache: true });
-  await waitFor("document.readyState==='complete' && document.querySelectorAll('.journal-list li').length===1", 'reload progress v12');
-  ok((await evaluate('Object.keys(B18.store.get().procurement).length')) === 1, '更新：刷新后采购状态保留');
-  ok((await evaluate('B18.store.get().progress.some(p=>p.phase==="已完工")')) === true, '更新：刷新后已完工保留');
-  ok((await evaluate('B18.store.get().journal.length')) === 1, '更新：刷新后施工日志保留');
+  await waitFor("document.readyState==='complete' && !!document.querySelector('.build-page')", 'reload build v14');
+  await click('[data-build-tab="progress"]', '刷新后切到进度页签');
+  await waitFor("document.querySelectorAll('.journal-list li').length===1", 'journal after reload v14');
+  ok((await evaluate('B18.store.get().build.purchase.filter(p=>p.status==="accepted").length')) === 2, '施工：刷新后采购进场状态保留');
+  ok((await evaluate('B18.store.get().build.finishedAt > 0')) === true, '施工：刷新后已完工保留');
+  ok((await evaluate('B18.store.get().journal.length')) === 1, '施工：刷新后施工日志保留');
 
   // 375 视图：新组件无横向溢出（咨询摘要 / 配色参数）
   await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });

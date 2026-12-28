@@ -148,17 +148,78 @@
     return out;
   }
 
-  // 采购状态：键是采购项 id（由报价项推导），只存是否已采购与时间。
-  function cleanProcurement(obj) {
-    var out = {};
-    if (!obj || typeof obj !== 'object') return out;
-    Object.keys(obj).slice(0, 60).forEach(function (id) {
-      var key = text(id, 80);
-      var v = obj[id];
-      if (!key || !v || typeof v !== 'object' || v.bought !== true) return;
-      out[key] = { bought: true, at: Number(v.at) || 0 };
+  // v1.4 订单：下单时冻结报价版本（只留单号 / 时间 / 下单金额）。
+  function cleanOrder(o) {
+    if (!o || typeof o !== 'object') return null;
+    var code = text(o.code, 24);
+    if (!/^DD-\d{8}-\d{4}$/.test(code)) return null;
+    var total = Number(o.total);
+    if (!isFinite(total) || total < 0) total = 0;
+    return { code: code, at: Number(o.at) || 0, total: Math.round(total * 100) / 100 };
+  }
+
+  var BUILD_NODE_STATUS = ['todo', 'doing', 'done'];
+  var PURCHASE_STATUS = ['todo', 'ordered', 'arrived', 'accepted'];
+
+  // v1.4 施工单：nodes 只认 catalog.BUILD_NODES 里的节点 id（名称由目录重算），
+  // purchase 只认白名单字段与枚举状态；未知值丢弃，不信任 localStorage 里的外部字符串。
+  function cleanBuild(b) {
+    if (!b || typeof b !== 'object') return null;
+    var code = text(b.code, 24);
+    if (!code) return null;
+    var nodes = [];
+    var seenNode = {};
+    (Array.isArray(b.nodes) ? b.nodes : []).forEach(function (n) {
+      if (!n || typeof n !== 'object') return;
+      var id = text(n.id, 20);
+      var meta = B18.catalog && B18.catalog.BUILD_NODES ? B18.catalog.BUILD_NODES[id] : null;
+      if (!meta || seenNode[id]) return;
+      seenNode[id] = true;
+      nodes.push({
+        id: id,
+        name: meta.name,
+        status: BUILD_NODE_STATUS.indexOf(n.status) >= 0 ? n.status : 'todo',
+        startedAt: Number(n.startedAt) || 0,
+        doneAt: Number(n.doneAt) || 0
+      });
     });
-    return out;
+    if (!nodes.length) return null;
+    var purchase = [];
+    var seenP = {};
+    (Array.isArray(b.purchase) ? b.purchase : []).forEach(function (p) {
+      if (!p || typeof p !== 'object') return;
+      var id = text(p.id, 80);
+      if (!id || seenP[id]) return;
+      var qty = Number(p.qty);
+      if (!isFinite(qty) || qty <= 0) return;
+      var nodeId = text(p.nodeId, 20);
+      if (!B18.catalog.BUILD_NODES[nodeId]) return;
+      var arrivedQty = p.arrivedQty == null || p.arrivedQty === '' ? null : Number(p.arrivedQty);
+      if (arrivedQty !== null && (!isFinite(arrivedQty) || arrivedQty <= 0)) arrivedQty = null;
+      seenP[id] = true;
+      purchase.push({
+        id: id,
+        rowId: text(p.rowId, 60),
+        material: text(p.material, 60),
+        qty: Math.round(qty * 100) / 100,
+        unit: text(p.unit, 12),
+        nodeId: nodeId,
+        source: text(p.source, 60),
+        status: PURCHASE_STATUS.indexOf(p.status) >= 0 ? p.status : 'todo',
+        orderedAt: Number(p.orderedAt) || 0,
+        arrivedAt: Number(p.arrivedAt) || 0,
+        acceptedAt: Number(p.acceptedAt) || 0,
+        arrivedQty: arrivedQty === null ? null : Math.round(arrivedQty * 100) / 100
+      });
+    });
+    return {
+      code: code,
+      at: Number(b.at) || 0,
+      orderCode: text(b.orderCode, 24),
+      nodes: nodes,
+      purchase: purchase.slice(0, 60),
+      finishedAt: Number(b.finishedAt) || 0
+    };
   }
 
   function cleanJournal(list) {
@@ -171,18 +232,6 @@
       out.push({ at: Number(j.at) || 0, text: t });
     });
     return out.slice(-20);
-  }
-
-  function cleanProgress(list) {
-    if (!Array.isArray(list)) return [];
-    var out = [];
-    list.forEach(function (p) {
-      if (!p || typeof p !== 'object') return;
-      var phase = text(p.phase, 40);
-      if (!phase) return;
-      out.push({ phase: phase, at: Number(p.at) || 0, note: text(p.note, 200) });
-    });
-    return out;
   }
 
   function cleanNumber(v, allowZero) {
@@ -275,7 +324,8 @@
     var out = clone(B18.DEFAULT_STATE);
     if (!state || typeof state !== 'object') return out;
 
-    out.version = 2;
+    var fromVersion = Number(state.version) || 1;
+    out.version = 3;
     var templateId = typeof state.templateId === 'string' && has(B18.catalog.TEMPLATE_BY_ID, state.templateId) ? state.templateId : 'official';
     out.templateId = templateId;
     if (B18.STEP_ORDER.indexOf(state.step) >= 0) out.step = state.step;
@@ -289,17 +339,25 @@
     out.learned = cleanLearned(state.learned);
     out.onsiteConfirmed = state.onsiteConfirmed === true;
     out.onsiteNote = text(state.onsiteNote, 200);
-    // 非官方模板不继承旧版的现场确认状态（旧数据只有官方样例字段）。
-    if (templateId !== 'official' && state.version !== 2) out.onsiteConfirmed = false;
-    out.progress = cleanProgress(state.progress);
-    out.procurement = cleanProcurement(state.procurement);
+    // 非官方模板不继承 v1 旧版的现场确认状态（v1 只有官方样例字段）。
+    if (templateId !== 'official' && fromVersion < 2) out.onsiteConfirmed = false;
     out.journal = cleanJournal(state.journal);
+    out.order = cleanOrder(state.order);
+    out.build = cleanBuild(state.build);
     out.customItems = cleanCustomItems(state.customItems);
     out.officialEdits = cleanOfficialEdits(state.officialEdits);
     out.history = cleanHistory(state.history);
     // scope 只和隐藏模板 'scope' 成对存在；对不上就退回官方样例。
     out.scope = templateId === 'scope' ? cleanScope(state.scope) : null;
     if (templateId === 'scope' && !out.scope) out.templateId = 'official';
+    // v2 → v3：旧 progress / procurement 丢弃；已现场确认的旧状态按新规则重建订单与施工单。
+    if (fromVersion < 3 && out.onsiteConfirmed && !out.build) {
+      if (!out.order) {
+        out.order = { code: B18.quote.build.newCode('DD'), at: Number(state.updatedAt) || Date.now(), total: 0 };
+        out.order.total = Math.round((B18.quote.totals(out).total || 0) * 100) / 100;
+      }
+      out.build = B18.quote.build.makeBuild(out, { orderCode: out.order.code });
+    }
     out.updatedAt = Number(state.updatedAt) || 0;
     return out;
   }
@@ -356,7 +414,7 @@
   // 切换模板/恢复官方样例：允许重置流程状态（step 可回退），由 actions 负责组装完整 next。
   function replace(nextState) {
     if (!nextState || typeof nextState !== 'object') return current;
-    var next = Object.assign({}, current, nextState, { updatedAt: Date.now(), version: 2 });
+    var next = Object.assign({}, current, nextState, { updatedAt: Date.now(), version: 3 });
     current = normalize(next);
     save();
     notify();
