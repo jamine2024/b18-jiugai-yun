@@ -381,3 +381,51 @@
 - GitHub Pages 已上线：`assets/js/contract.js` 返回 1.7.0，`assets/js/api.js` 含 `/api/guest/state`，`admin.html` HTTP 200。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **471 checks, 0 failed**（静态托管无后端 → 本地演示模式；无站外请求、控制台零错误）。
 - 收尾提交：本验收记录紧随 `c4ceeb4`。
+
+
+# v1.8 后台预约详情 + 确定预约 + 安排 / 改派上门人员 验收记录
+
+验收人：总控（root）  
+验收日期：2026-12-28  
+验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（`main`，功能提交 `569a2e6`）
+
+## 本轮改动文件
+
+- assets/js/store.js：`cleanAppointment` 增加 `assignee / assigneeRole / assignedAt / assignedBy` 白名单清洗（非法角色清空、安排人截断 30 字、旧数据缺省为空）
+- assets/js/actions.js：`confirmAppointment(payload)` 扩展为「确认预约 + 安排 / 改派上门人员」——`payload = { name?, assignee?, assigneeRole? }`；无参调用仍只确认（`confirmedBy` 回落会话姓名或「装修业务员」）；`assignee` 非空 ≤30 字、`assigneeRole` 仅 `manager` / `sales`，非法入参 `ok:false` 不改状态；已确认后可改派，重复同一安排幂等；事件 `appointment_confirmed`（带「· 上门：张工」）与 `appointment_assigned`（「安排上门人员：张工（工程管家）」）
+- assets/js/roles.js：`confirmAppointment: ['sales', 'admin']`（其余动作白名单不变，管理员其余仍只读）
+- server/engine.js：`analyze` 的 `appointment` 摘要增加 `assignee / assigneeRole`
+- server/api.js：新增 `GET /api/staff`（员工登录后返回可派工人员 `role IN ('manager','sales')`，工程管家在前、装修业务员其次，不含管理员 / 访客 / 密码）；`/api/health` 1.8.0
+- assets/js/admin.js：`CAN.confirmAppointment` 允许 sales + admin；加载 `/api/staff` 存 `S.staff`；路由支持 `#/appointments/<订单id>`（parseRoute / applyRoute / loadDetail / refresh / viewHtml）；「预约确认」列表加上门人员列与详情入口链接；新增 `appointmentDetailHtml()`（预约信息 / 联系与地址 / 房屋情况 / 上门前准备 / 预约处理派工区）；`onAction` 的 confirmAppointment 读取 `#admin-appt-assignee`（value = `角色|姓名`）并传 `{ name: S.user.name, assignee, assigneeRole }`；工作台 KPI 提示与待办（待安排上门 → 去安排）、工地详情现场核查提示补上门人员；权限矩阵「确定预约」管理员 ✓ + 新增「安排 / 改派上门人员」行
+- assets/css/admin.css：预约详情新增 `.admin-backline` / `.admin-subhead` / `.admin-prep-list` / `.admin-appt-dispatch` 样式
+- assets/js/contract.js、package.json：版本 1.8.0
+- tests/calc.test.js：82 组 / 1778 条断言（新增 2 组 v1.8）
+- tests/api.test.js：11 组 / 416 条断言（`/api/staff`、管理员确认 + 安排、业务员改派、幂等、非法入参、403 文案、管理员只读探针调整、版本 1.8.0）
+- tests/admin.e2e.mjs：104 条检查（预约详情完整信息、默认张工、确定预约并安排、管理员改派李顾问、375px 预约详情无溢出、权限矩阵新行）
+- README.md、docs/backend.md、docs/one-page.html：v1.8 说明、`/api/staff`、`confirmAppointment(payload)`、版本标签 v1.8
+
+## 口径复核
+
+- [x] 后台能查看具体预约信息：列表有「上门人员」列与详情入口；`#/appointments/<id>` 详情页展示预约编号、状态（待确认 / 已确定预约 · 待现场核查 / 已上门核查）、上门时间、上门人员、提交时间、确定预约人 + 时间、安排上门人 + 时间、联系人、手机号、上门地址、备注、房屋类型、房屋面积、居住状态、木地板、期望完工、客户勾选的上门前准备；旧数据缺省显示「未填 / 未勾选」
+- [x] 后台能确定预约：业务员李顾问与管理员在详情页均可「确定预约并安排上门」（待确认时按钮文案），确认后 `status=confirmed`、`confirmedBy` 为当前登录人姓名、`confirmedAt` 写入；原 admin 账号「确定预约」按钮禁用的问题解除（列表入口 + 详情按钮均可用），管理员其余业务动作仍只读
+- [x] 安排人员上门：上门人员下拉来自 `GET /api/staff`（张工 · 工程管家在前且默认选中，李顾问 · 装修业务员可选）；确认时一并写 `assignee / assigneeRole / assignedAt / assignedBy`；已确认后按钮变「改派上门人员」，现场核查确认前可改派；已上门核查后预约处理区只读
+- [x] 角色：`confirmAppointment` 允许 `sales` / `admin`，工程管家调用 403 文案「需由「装修业务员 或 管理员」完成（当前角色：工程管家）」且不改状态；现场核查确认仍只允许工程管家，不受上门人员影响
+- [x] 兼容：无参 `confirmAppointment()`（本地演示预约屏 / 旧调用）仍可确认，`confirmedBy` 回落「装修业务员」，上门人员留空 = 待安排，后台可后补安排；客户改约回待确认并清空安排字段；重复同一安排幂等（引擎不追加事件、`/api/actions` 每次成功仍写一条动态）
+- [x] 校验：`assignee` 空串 / 空白 / 非法 `assigneeRole`（如 admin / 空）返回 `ok:false` 且不改库；姓名去空格、截断 30 字；`cleanAppointment` 非法角色清空、`assignedBy` 截断 30 字
+- [x] 列表 / 工作台 / 工地详情 / 权限矩阵文案同步；`/api/summary` appointment 摘要带 `assignee / assigneeRole`；`/api/health` 1.8.0；`state.version` 保持 5
+- [x] 375px 预约详情与派工表单无横向溢出；控制台零错误、无外部请求
+
+## 自动化结果（2026-12-28，最终提交 569a2e6 上重跑）
+
+- node tests/calc.test.js → 82 test groups passed, 1778 assertions.
+- node tests/api.test.js → 11 api test groups passed, 416 assertions.
+- node tests/e2e.mjs（本地 file://）→ 471 checks, 0 failed.
+- node tests/admin.e2e.mjs（真后端 + Chrome headless）→ 104 checks, 0 failed.
+
+## 发布与线上验收
+
+- 功能提交：`569a2e6`（v1.8：后台预约详情 + 确定预约 + 安排 / 改派上门人员（管理员可操作），15 files，+526 / −95）。
+- 推送：`origin/main` 由 `b9cbd06` fast-forward 到 `569a2e6`（`git ls-remote origin refs/heads/main` 与本地 HEAD 一致）。
+- GitHub Pages 已上线：`assets/js/contract.js` 返回 1.8.0，`assets/js/admin.js` 含 `appointmentDetailHtml`，`admin.html` HTTP 200。
+- 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **471 checks, 0 failed**（静态托管无后端 → 本地演示模式；无站外请求、控制台零错误）。
+- 收尾提交：本验收记录紧随 `569a2e6`。
