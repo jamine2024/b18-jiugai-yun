@@ -587,3 +587,12 @@
 - node tests/e2e.mjs（本地 file://）→ 517 checks, 0 failed.
 - node tests/admin.e2e.mjs（真后端 + Chrome headless）→ 134 checks, 0 failed.
 - 手册检查（Chrome headless + CDP）→ 14 项通过：标题 / 10 节 / 目录 10 条链接零坏链 / 正文 15.5px / 1440 与 375 无横向溢出 / 滚动到第 4 节目录高亮跟随 / 打印 PDF 899 KB / 打印时隐藏目录。
+
+## 发布与线上验收
+
+- 功能提交：`1c63c9a`（v1.10：引擎按 mtime 热重载 + 管理员代行 + 管理端现场核查录入 / 施工记录 / 回退 + 0 元订单门禁与 refreshOrder + 实施手册，18 files，+1561 / −102）。
+- 推送：`origin/main` 由 `db76454` fast-forward 到 `1c63c9a`（`git ls-remote origin refs/heads/main` 与本地 HEAD 一致）。
+- 本机 8787：结束 12-28 23:59:37 启动的 v1.8 旧进程（PID 55884）并重新 `node server/server.js` 后，`/api/health` → `{"ok":true,"name":"b18-jiugai-yun","version":"1.10.0","engineAt":1798478709721}`；`fs.utimesSync('assets/js/actions.js')` 后不重启再查，`version` 仍 1.10.0、`engineAt` 变为 1798478713538（热重载生效）。
+- GitHub Pages 已上线：`assets/js/contract.js` 返回 `B18.version = '1.10.0'`（前 5 次轮询仍是 1.9.1 缓存，约 60 秒后生效）；`assets/js/roles.js` 含 `staffAction` / `refreshOrder`；`assets/js/admin.js` 含 `onsiteEditorHtml` / `recordsHtml` / `data-admin-flow`；`docs/flow-manual.html` HTTP 200；`admin.html` HTTP 200。
+- 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **517 checks, 0 failed**（静态托管无后端 → 本地演示模式；含 v1.10 的 ¥0 下单拒绝 + refreshOrder 按钮断言；无站外请求、控制台零错误）。
+- 收尾提交：本验收记录紧随 `1c63c9a`。
