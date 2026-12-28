@@ -36,6 +36,30 @@
     stepper.innerHTML = html;
   }
 
+  function renderModeBanner(state) {
+    var banner = document.getElementById('mode-banner');
+    if (!banner) return;
+    var id = state.templateId || 'official';
+    var tpl = B18.catalog.TEMPLATE_BY_ID[id];
+    if (id !== 'official' && tpl) {
+      banner.hidden = false;
+      banner.innerHTML = '<div class="mode-banner-inner"><span class="mode-dot"></span>' +
+        '<span><b>扩展演示模板 · ' + ui.esc(tpl.name) + '</b>　数量为示例、单价待填；非组委会数据</span>' +
+        '<button class="mode-banner-btn" type="button" data-restore-official>回到官方样例</button></div>';
+      return;
+    }
+    var extra = state.customItems ? state.customItems.length : 0;
+    if (extra > 0) {
+      banner.hidden = false;
+      banner.innerHTML = '<div class="mode-banner-inner"><span class="mode-dot"></span>' +
+        '<span><b>已添加 ' + extra + ' 个扩展演示项</b>　官方样例小计不变，扩展项单独标「演示填写」，非组委会数据</span>' +
+        '<button class="mode-banner-btn" type="button" data-restore-official>恢复官方样例</button></div>';
+      return;
+    }
+    banner.hidden = true;
+    banner.innerHTML = '';
+  }
+
   function render() {
     var id = B18.router.current();
     var def = screenDef(id);
@@ -54,10 +78,13 @@
       actions: B18.actions,
       quote: B18.quote,
       ui: ui,
-      config: B18
+      config: B18,
+      catalog: B18.catalog,
+      picker: B18.itemPicker
     };
 
     renderStepper(id, state);
+    renderModeBanner(state);
     document.title = def.title + ' · 旧改云 | B18 演示原型';
 
     try {
@@ -79,6 +106,14 @@
 
   function bindGlobal() {
     document.addEventListener('click', function (e) {
+      var restore = e.target.closest ? e.target.closest('[data-restore-official]') : null;
+      if (restore) {
+        e.preventDefault();
+        B18.actions.restoreOfficialSample();
+        B18.go('knowledge');
+        ui.toast('已恢复官方样例');
+        return;
+      }
       var reset = e.target.closest ? e.target.closest('[data-reset-demo]') : null;
       if (!reset) return;
       e.preventDefault();
@@ -89,6 +124,7 @@
     window.addEventListener('hashchange', render);
     var btn = document.getElementById('reset-demo');
     if (btn) btn.setAttribute('type', 'button');
+    if (B18.workspace && typeof B18.workspace.init === 'function') B18.workspace.init();
   }
 
   B18.__render = render;

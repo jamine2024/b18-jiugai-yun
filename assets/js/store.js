@@ -18,14 +18,18 @@
     return i < 0 ? -1 : i;
   }
 
+  function text(v, max) {
+    return String(v == null ? '' : v).trim().slice(0, max);
+  }
+
   function cleanAppointment(a) {
     if (!a || typeof a !== 'object') return null;
     var out = {
-      date: String(a.date || '').trim(),
-      slot: String(a.slot || '').trim(),
-      address: String(a.address || '').trim(),
-      contact: String(a.contact || '').trim(),
-      note: String(a.note || '').trim(),
+      date: text(a.date, 20),
+      slot: text(a.slot, 40),
+      address: text(a.address, 160),
+      contact: text(a.contact, 60),
+      note: text(a.note, 300),
       createdAt: Number(a.createdAt) || 0
     };
     return out.date || out.slot || out.address || out.contact ? out : null;
@@ -36,26 +40,98 @@
     var out = [];
     list.forEach(function (p) {
       if (!p || typeof p !== 'object') return;
-      var phase = String(p.phase || '').trim();
+      var phase = text(p.phase, 40);
       if (!phase) return;
-      out.push({
-        phase: phase.slice(0, 40),
-        at: Number(p.at) || 0,
-        note: String(p.note || '').trim().slice(0, 200)
-      });
+      out.push({ phase: phase, at: Number(p.at) || 0, note: text(p.note, 200) });
     });
     return out;
+  }
+
+  function cleanNumber(v, allowZero) {
+    if (v === null || v === undefined || v === '') return null;
+    var n = Number(v);
+    if (!isFinite(n) || n < 0 || (!allowZero && n === 0)) return null;
+    return n;
+  }
+
+  function cleanCustomItems(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    var seen = {};
+    list.forEach(function (c) {
+      if (!c || typeof c !== 'object') return;
+      var id = text(c.id, 60);
+      var name = text(c.name, 60);
+      if (!id || !name || seen[id]) return;
+      seen[id] = true;
+      var qty = cleanNumber(c.qty, false);
+      var price = cleanNumber(c.price, false);
+      var tags = Array.isArray(c.tags) ? c.tags.map(function (t) { return text(t, 20); }).filter(Boolean).slice(0, 6) : [];
+      out.push({
+        id: id,
+        itemId: text(c.itemId, 60),
+        name: name,
+        categoryId: text(c.categoryId, 30),
+        qty: qty === null ? null : Math.round(qty * 100) / 100,
+        unit: text(c.unit, 12),
+        price: price === null ? null : Math.round(price * 100) / 100,
+        note: text(c.note, 80),
+        tags: tags,
+        materialName: text(c.materialName, 40),
+        origin: text(c.origin, 20) || 'library',
+        createdAt: Number(c.createdAt) || 0
+      });
+    });
+    return out.slice(0, 60);
+  }
+
+  function cleanCompare(list) {
+    if (!Array.isArray(list)) return ['cream', 'grey'];
+    var out = [];
+    list.forEach(function (id) {
+      if (typeof id === 'string' && has(B18.SCHEMES, id) && out.indexOf(id) < 0 && out.length < 3) out.push(id);
+    });
+    return out.length ? out : ['cream', 'grey'];
+  }
+
+  function cleanHistory(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    list.forEach(function (e) {
+      if (!e || typeof e !== 'object') return;
+      var t = text(e.type, 30);
+      var txt = text(e.text, 160);
+      if (!t || !txt) return;
+      var item = { type: t, at: Number(e.at) || 0, text: txt };
+      if (e.meta && typeof e.meta === 'object') {
+        var meta = {};
+        if (e.meta.itemId) meta.itemId = text(e.meta.itemId, 60);
+        if (e.meta.templateId) meta.templateId = text(e.meta.templateId, 30);
+        item.meta = meta;
+      }
+      out.push(item);
+    });
+    return out.slice(-40);
   }
 
   // 只认白名单字段，防止 localStorage 里残留的旧数据或未知字段污染状态。
   function normalize(state) {
     var out = clone(B18.DEFAULT_STATE);
     if (!state || typeof state !== 'object') return out;
+
+    out.version = 2;
+    var templateId = typeof state.templateId === 'string' && has(B18.catalog.TEMPLATE_BY_ID, state.templateId) ? state.templateId : 'official';
+    out.templateId = templateId;
     if (B18.STEP_ORDER.indexOf(state.step) >= 0) out.step = state.step;
     if (state.scheme && has(B18.SCHEMES, state.scheme)) out.scheme = state.scheme;
+    out.compareColors = has(state, 'compareColors') ? cleanCompare(state.compareColors) : out.compareColors;
     out.appointment = cleanAppointment(state.appointment);
     out.onsiteConfirmed = state.onsiteConfirmed === true;
+    // 非官方模板不继承旧版的现场确认状态（旧数据只有官方样例字段）。
+    if (templateId !== 'official' && state.version !== 2) out.onsiteConfirmed = false;
     out.progress = cleanProgress(state.progress);
+    out.customItems = cleanCustomItems(state.customItems);
+    out.history = cleanHistory(state.history);
     out.updatedAt = Number(state.updatedAt) || 0;
     return out;
   }
@@ -88,22 +164,31 @@
     return current;
   }
 
+  // 普通动作：step 只允许前进，现场确认后不允许回退。
   function patch(partial) {
     if (!partial || typeof partial !== 'object') return current;
     var next = Object.assign({}, current);
-    // step 只允许前进：任何屏或旧数据都不能把流程拨回上一步。
     Object.keys(partial).forEach(function (key) {
       if (key === 'step') {
         if (stepRank(partial.step) > stepRank(current.step)) next.step = partial.step;
-      } else if (key === 'updatedAt' || key === 'version') {
-        // 由 store 自己维护，不接受外部覆盖。
+      } else if (key === 'updatedAt' || key === 'version' || key === 'templateId') {
+        // 由 store 自己维护，切换模板必须走 replace()。
       } else {
         next[key] = partial[key];
       }
     });
-    // 现场核查一旦确认就不允许回退。
     if (current.onsiteConfirmed) next.onsiteConfirmed = true;
     next.updatedAt = Date.now();
+    current = normalize(next);
+    save();
+    notify();
+    return current;
+  }
+
+  // 切换模板/恢复官方样例：允许重置流程状态（step 可回退），由 actions 负责组装完整 next。
+  function replace(nextState) {
+    if (!nextState || typeof nextState !== 'object') return current;
+    var next = Object.assign({}, current, nextState, { updatedAt: Date.now(), version: 2 });
     current = normalize(next);
     save();
     notify();
@@ -126,5 +211,5 @@
     };
   }
 
-  B18.store = { get: get, patch: patch, reset: reset, subscribe: subscribe };
+  B18.store = { get: get, patch: patch, replace: replace, reset: reset, subscribe: subscribe };
 })();

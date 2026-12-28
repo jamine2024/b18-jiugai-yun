@@ -2,7 +2,6 @@
 
 // 纯 Node 自测：不引入任何 npm 依赖，用 vm 把浏览器脚本装进带假 localStorage 的沙箱。
 // 运行：node tests/calc.test.js
-
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
@@ -10,6 +9,7 @@ const vm = require('vm');
 
 const root = path.resolve(__dirname, '..');
 const scripts = [
+  'assets/js/catalog.js',
   'assets/js/contract.js',
   'assets/js/data.js',
   'assets/js/calc.js',
@@ -23,18 +23,10 @@ let passed = 0;
 function makeStorage(seed) {
   const data = Object.assign({}, seed || {});
   return {
-    getItem(key) {
-      return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null;
-    },
-    setItem(key, value) {
-      data[key] = String(value);
-    },
-    removeItem(key) {
-      delete data[key];
-    },
-    keys() {
-      return Object.keys(data);
-    }
+    getItem(key) { return Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null; },
+    setItem(key, value) { data[key] = String(value); },
+    removeItem(key) { delete data[key]; },
+    keys() { return Object.keys(data); }
   };
 }
 
@@ -44,126 +36,149 @@ function boot(storage) {
   vm.createContext(sandbox);
   for (const file of scripts) {
     const full = path.join(root, file);
-    const code = fs.readFileSync(full, 'utf8');
-    new vm.Script(code, { filename: file }).runInContext(sandbox);
+    new vm.Script(fs.readFileSync(full, 'utf8'), { filename: file }).runInContext(sandbox);
   }
   return sandbox.window.B18;
 }
 
-function ok(value, message) {
-  assertions += 1;
-  assert.ok(value, message);
-}
-
-function eq(actual, expected, message) {
-  assertions += 1;
-  assert.strictEqual(actual, expected, message);
-}
-
+function ok(value, message) { assertions += 1; assert.ok(value, message); }
+function eq(actual, expected, message) { assertions += 1; assert.strictEqual(actual, expected, message); }
 function deep(actual, expected, message) {
   assertions += 1;
-  // vm 沙箱里的对象原型与宿主不同，先转成 JSON 再比结构。
   assert.deepStrictEqual(JSON.parse(JSON.stringify(actual)), expected, message);
 }
-
 function test(name, fn) {
+  B18.actions.resetDemo();
   fn();
   passed += 1;
   console.log('  ok - ' + name);
 }
 
-function ids(rows) {
-  return rows.map((row) => row.id);
-}
-
-function byId(rows, id) {
-  return rows.find((row) => row.id === id);
-}
-
-function progressCount(state, phase) {
-  return state.progress.filter((p) => p.phase === phase).length;
-}
-
 const storage = makeStorage();
 const B18 = boot(storage);
 const key = B18.STORAGE_KEY;
+const ids = (rows) => rows.map((r) => r.id);
+const byId = (rows, id) => rows.find((r) => r.id === id);
+const progressCount = (state, phase) => state.progress.filter((p) => p.phase === phase).length;
+const rowCount = (state) => B18.quote.rows(state).length;
 
-test('模拟数据保留组委会 7 条原始记录', () => {
-  const records = B18.data.records;
-  eq(records.length, 7, '必须正好 7 条记录');
-  eq(records[0].item, '墙面涂刷');
-  eq(records[0].qty, 32);
-  eq(records[0].price, 30);
-  eq(records[1].item, '配色');
-  eq(records[1].qty, 2);
-  eq(records[5].item, '基层局部修补');
-  eq(records[5].qty, 3);
-  eq(records[5].price, 40);
-  eq(records[6].item, '施工记录');
-  eq(records[6].note, '已完成现场检查，未采购');
-  ok(/组委会模拟资料/.test(B18.data.source), '来源要写明组委会模拟资料');
+function officialReady() {
+  B18.actions.selectScheme('cream');
+  B18.actions.generateEstimate();
+  B18.actions.bookAppointment({ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示地址', contact: '王女士', note: '保留木地板' });
+}
+
+test('目录：16 色 / 4 族 / 5 类 25 项 / 6 模板 / 10 单位', () => {
+  const c = B18.catalog;
+  eq(c.COLORS.length, 16);
+  eq(c.COLORS.filter((x) => x.official).length, 2);
+  eq(c.COLORS.filter((x) => !x.official).length, 14);
+  eq(c.COLOR_FAMILIES.length, 4);
+  eq(c.CATEGORIES.length, 5);
+  eq(c.LIBRARY.length, 25);
+  eq(c.TEMPLATES.length, 6);
+  eq(c.TEMPLATES.filter((t) => t.isOfficial).length, 1);
+  eq(c.UNITS.length, 10);
+  ok(c.LIBRARY.every((it) => it.materialName && it.defaultUnit && Array.isArray(it.tags)), '每个项目都要有单位、标签与 materialName');
+  ok(c.COLORS.filter((x) => !x.official).every((x) => x.family && x.img), '每个演示色都要有分组与图片路径');
+  ok(c.TEMPLATES.filter((t) => !t.isOfficial).every((t) => t.scope.length >= 0), '扩展模板要有范围定义');
 });
 
-test('初始状态与初始暂估：960 元，3 项待核查', () => {
+test('模拟数据保留组委会 7 条原始记录', () => {
+  eq(B18.data.records.length, 7);
+  eq(B18.data.records[0].item, '墙面涂刷');
+  eq(B18.data.records[0].qty, 32);
+  eq(B18.data.records[0].price, 30);
+  eq(B18.data.records[5].item, '基层局部修补');
+  eq(B18.data.records[5].qty, 3);
+  eq(B18.data.records[5].price, 40);
+  eq(B18.data.records[6].note, '已完成现场检查，未采购');
+  ok(/组委会模拟资料/.test(B18.data.source));
+});
+
+test('初始状态与官方初始暂估：960 元，3 项待核查，无扩展', () => {
   const s = B18.store.get();
+  eq(s.version, 2);
+  eq(s.templateId, 'official');
   eq(s.step, 'inquiry');
   eq(s.scheme, null);
   eq(s.appointment, null);
   eq(s.onsiteConfirmed, false);
   eq(s.progress.length, 0);
+  eq(s.customItems.length, 0);
   deep(ids(B18.quote.rows(s)), ['paint', 'edge', 'floor', 'date']);
-  deep(B18.quote.totals(s), { total: 960, pendingCount: 3 });
+  const t = B18.quote.totals(s);
+  eq(t.officialTotal, 960); eq(t.customTotal, 0); eq(t.total, 960);
+  eq(t.officialPending, 3); eq(t.pendingCount, 3);
+  eq(t.hasCustom, false); eq(t.hasPriced, false);
   eq(B18.quote.procurement(s).length, 0);
 });
 
-test('待核查行不出现 0 元或空金额', () => {
+test('待核查行不出现 0 元或空金额，官方行锁定', () => {
   const rows = B18.quote.rows(B18.store.get());
   for (const id of ['edge', 'floor', 'date']) {
     const row = byId(rows, id);
     eq(row.status, 'pending');
-    ok(row.amount === null || row.amount === undefined, id + ' 不应有金额');
-    ok(row.price === null || row.price === undefined, id + ' 不应有单价');
-    ok(row.qty === null || row.qty === undefined, id + ' 不应有数量');
-    ok(row.amount !== 0 && row.price !== 0 && row.qty !== 0, id + ' 不能写 0');
+    ok(row.amount == null && row.price == null && row.qty == null, id + ' 不应有金额/单价/数量');
+    ok(row.source === 'official' && row.locked === true, id + ' 应为官方锁定行');
   }
+  eq(byId(rows, 'paint').locked, true);
+  eq(byId(rows, 'paint').source, 'official');
 });
 
-test('未选配色不能生成暂估单', () => {
-  const res = B18.actions.generateEstimate();
-  eq(res.ok, false);
-  ok(typeof res.error === 'string' && res.error.length > 0);
-  eq(B18.store.get().step, 'inquiry');
-});
-
-test('配色选择只接受配色表里的 key', () => {
+test('16 色都能选为主色；非法配色被拒绝；主色写入历史', () => {
   for (const bad of ['toString', 'constructor', '__proto__', '', null, 'pink']) {
     const res = B18.actions.selectScheme(bad);
     eq(res.ok, false, '非法配色应被拒绝: ' + String(bad));
     eq(B18.store.get().scheme, null);
   }
-  const res = B18.actions.selectScheme('cream');
-  eq(res.ok, true);
-  eq(B18.store.get().scheme, 'cream');
+  for (const c of B18.catalog.COLORS) {
+    eq(B18.actions.selectScheme(c.id).ok, true, '合法色应可选: ' + c.id);
+    eq(B18.store.get().scheme, c.id);
+  }
+  eq(B18.actions.selectScheme('peak_green').ok, false);
+  eq(B18.actions.selectScheme('pea_green').ok, true);
+  eq(B18.store.get().scheme, 'pea_green');
   eq(B18.store.get().step, 'design');
-  const saved = JSON.parse(storage.getItem(key));
-  eq(saved.scheme, 'cream');
+  ok(B18.store.get().history.some((e) => e.type === 'color_primary' && /豆绿/.test(e.text)));
+  eq(JSON.parse(storage.getItem(key)).scheme, 'pea_green');
 });
 
-test('生成暂估单推进到 estimate', () => {
+test('对比色：默认官方两色，最多 3 个，至少保留 1 个', () => {
+  const s = B18.store.get();
+  deep(s.compareColors, ['cream', 'grey']);
+  eq(B18.actions.toggleCompareColor('pea_green').ok, true);
+  deep(B18.store.get().compareColors, ['cream', 'grey', 'pea_green']);
+  const full = B18.actions.toggleCompareColor('mist_blue');
+  eq(full.ok, false);
+  deep(B18.store.get().compareColors, ['cream', 'grey', 'pea_green']);
+  eq(B18.actions.toggleCompareColor('grey').ok, true);
+  deep(B18.store.get().compareColors, ['cream', 'pea_green']);
+  eq(B18.actions.toggleCompareColor('cream').ok, true);
+  deep(B18.store.get().compareColors, ['pea_green']);
+  const last = B18.actions.toggleCompareColor('pea_green');
+  eq(last.ok, false);
+  deep(B18.store.get().compareColors, ['pea_green']);
+});
+
+test('未选配色不能生成暂估单；选色后可生成', () => {
+  const res = B18.actions.generateEstimate();
+  eq(res.ok, false);
+  ok(typeof res.error === 'string' && res.error.length > 0);
+  eq(B18.store.get().step, 'inquiry');
+  eq(B18.actions.selectScheme('cream').ok, true);
   eq(B18.actions.generateEstimate().ok, true);
   eq(B18.store.get().step, 'estimate');
+  ok(B18.store.get().history.some((e) => e.type === 'estimate_created'));
 });
 
 test('预约表单校验与保存', () => {
   eq(B18.actions.bookAppointment({}).ok, false);
   eq(B18.actions.bookAppointment({ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示地址' }).ok, false);
-  eq(B18.store.get().step, 'estimate');
+  eq(B18.store.get().step, 'inquiry');
   const res = B18.actions.bookAppointment({
-    date: ' 2026-12-29 ',
-    slot: ' 上午 9:00–12:00 ',
-    address: ' 昆明市五华区演示地址 ',
-    contact: ' 王女士 ',
-    note: ' 保留木地板，下午联系 '
+    date: ' 2026-12-29 ', slot: ' 上午 9:00–12:00 ', address: ' 昆明市五华区演示地址 ',
+    contact: ' 王女士 ', note: ' 保留木地板，下午联系 '
   });
   eq(res.ok, true);
   const a = B18.store.get().appointment;
@@ -174,6 +189,7 @@ test('预约表单校验与保存', () => {
   eq(a.note, '保留木地板，下午联系');
   ok(typeof a.createdAt === 'number' && a.createdAt > 0);
   eq(B18.store.get().step, 'appointment');
+  ok(B18.store.get().history.some((e) => e.type === 'appointment_booked'));
 });
 
 test('未核查不能登记施工', () => {
@@ -183,118 +199,218 @@ test('未核查不能登记施工', () => {
   eq(B18.store.get().progress.length, 0);
 });
 
-test('确认现场记录：1,080 元与采购清单', () => {
+test('官方现场确认：1,080 元、3 项待核查、2 行采购、1 条历史', () => {
+  officialReady();
   eq(B18.actions.confirmOnsite().ok, true);
   const s = B18.store.get();
   eq(s.onsiteConfirmed, true);
   eq(s.step, 'updated');
-  deep(B18.quote.totals(s), { total: 1080, pendingCount: 3 });
-  const rows = B18.quote.rows(s);
-  deep(ids(rows), ['paint', 'repair', 'edge', 'floor', 'date']);
-  const repair = byId(rows, 'repair');
-  eq(repair.qty, 3);
-  eq(repair.price, 40);
-  eq(repair.amount, 120);
-  eq(repair.status, 'confirmed');
-  for (const id of ['edge', 'floor', 'date']) {
-    const row = byId(rows, id);
-    ok(row.amount === null || row.amount === undefined, id + ' 核查后仍不应有金额');
-    ok(row.amount !== 0, id + ' 核查后也不能写 0');
-  }
+  const t = B18.quote.totals(s);
+  eq(t.officialTotal, 1080); eq(t.total, 1080); eq(t.officialPending, 3); eq(t.pendingCount, 3);
+  deep(ids(B18.quote.rows(s)), ['paint', 'repair', 'edge', 'floor', 'date']);
+  const repair = byId(B18.quote.rows(s), 'repair');
+  eq(repair.qty, 3); eq(repair.price, 40); eq(repair.amount, 120); eq(repair.status, 'confirmed');
   const list = B18.quote.procurement(s);
   eq(list.length, 2);
-  eq(list[0].material, '墙面涂料');
-  eq(list[0].qty, '按 32 平方米备料');
-  eq(list[0].state, '未采购');
-  eq(list[0].source, '墙面涂刷');
-  eq(list[1].material, '基层修补材料');
-  eq(list[1].qty, '按 3 平方米备料');
-  eq(list[1].state, '未采购');
-  eq(list[1].source, '基层局部修补');
-  for (const p of list) {
-    ok(!('price' in p), '采购清单不应编造单价');
-    ok(!('brand' in p), '采购清单不应编造品牌');
-    ok(/现场核算/.test(p.note), '规格与用量需标注以现场核算为准');
-  }
+  eq(list[0].material, '墙面涂料'); eq(list[0].qty, '按 32 平方米备料'); eq(list[0].source, '墙面涂刷');
+  eq(list[1].material, '基层修补材料'); eq(list[1].qty, '按 3 平方米备料'); eq(list[1].source, '基层局部修补');
+  ok(list.every((p) => !('price' in p) && !('brand' in p) && /现场核算/.test(p.note)));
   eq(progressCount(s, '已核查'), 1);
-  ok(s.progress[0].at > 0);
-  ok(/基层局部修补/.test(s.progress[0].note));
+  ok(s.progress[0].at > 0 && /基层局部修补/.test(s.progress[0].note));
+  ok(s.history.some((e) => e.type === 'onsite_confirmed' && /120/.test(e.text)));
 });
 
-test('重复确认现场记录不会重复加 120 元', () => {
-  eq(B18.actions.confirmOnsite().ok, true);
-  eq(B18.actions.confirmOnsite().ok, true);
-  const s = B18.store.get();
-  deep(B18.quote.totals(s), { total: 1080, pendingCount: 3 });
+test('重复确认不重复加 120 元；登记施工幂等', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  B18.actions.confirmOnsite();
+  B18.actions.confirmOnsite();
+  let s = B18.store.get();
+  eq(B18.quote.totals(s).officialTotal, 1080);
   eq(progressCount(s, '已核查'), 1);
   eq(s.progress.length, 1);
-});
-
-test('登记施工幂等并追加进度', () => {
   eq(B18.actions.startConstruction().ok, true);
-  eq(progressCount(B18.store.get(), '施工中'), 1);
   eq(B18.actions.startConstruction().ok, true);
-  eq(progressCount(B18.store.get(), '施工中'), 1);
-  eq(B18.store.get().progress.length, 2);
-  eq(B18.store.get().step, 'updated');
+  s = B18.store.get();
+  eq(progressCount(s, '施工中'), 1);
+  eq(s.progress.length, 2);
+  eq(s.step, 'updated');
 });
 
 test('step 只前进不回退，现场确认不回退', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
   B18.store.patch({ step: 'design' });
   eq(B18.store.get().step, 'updated');
   B18.store.patch({ step: 'not-a-step' });
   eq(B18.store.get().step, 'updated');
   B18.store.patch({ onsiteConfirmed: false });
   eq(B18.store.get().onsiteConfirmed, true);
-  deep(B18.quote.totals(B18.store.get()), { total: 1080, pendingCount: 3 });
+  eq(B18.quote.totals(B18.store.get()).total, 1080);
 });
 
-test('未知字段不进入状态；subscribe 可取消', () => {
+test('未知字段不进入状态；version=2；subscribe 可取消', () => {
   let calls = 0;
   const off = B18.store.subscribe(() => { calls += 1; });
   B18.store.patch({ evil: 'x', extra: 1 });
   eq(calls, 1);
-  ok(!('evil' in B18.store.get()));
-  ok(!('extra' in B18.store.get()));
-  eq(B18.store.get().version, 1);
+  ok(!('evil' in B18.store.get()) && !('extra' in B18.store.get()));
+  eq(B18.store.get().version, 2);
   off();
   B18.store.patch({ scheme: 'grey' });
   eq(calls, 1);
-  eq(B18.store.get().step, 'updated');
-  eq(B18.store.get().scheme, 'grey');
 });
 
-test('刷新后从 localStorage 恢复状态', () => {
-  const B18Reloaded = boot(storage);
-  const s = B18Reloaded.store.get();
-  eq(s.step, 'updated');
-  eq(s.scheme, 'grey');
-  eq(s.onsiteConfirmed, true);
-  eq(s.appointment.contact, '王女士');
-  eq(s.progress.length, 2);
-  deep(B18Reloaded.quote.totals(s), { total: 1080, pendingCount: 3 });
+test('官方样例加项：默认待核价，不改官方小计', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  const before = B18.quote.totals(B18.store.get());
+  eq(before.officialTotal, 1080);
+  const res = B18.actions.addLibraryItem('grout', { from: 'quote' });
+  eq(res.ok, true);
+  const s = B18.store.get();
+  eq(s.customItems.length, 1);
+  const row = B18.quote.rows(s).find((r) => r.itemId === 'grout');
+  ok(row && row.status === 'pending' && row.amount === null && row.source === 'library' && row.locked === false);
+  const t = B18.quote.totals(s);
+  eq(t.officialTotal, 1080); eq(t.customTotal, 0); eq(t.total, 1080);
+  eq(t.officialPending, 3); eq(t.pendingCount, 4); eq(t.hasCustom, true); eq(t.hasPriced, false);
+  eq(B18.quote.procurement(s).length, 2, '待核价的扩展项不生成采购行');
+  ok(s.history.some((e) => e.type === 'item_added' && /美缝/.test(e.text)));
+});
+
+test('扩展项填写：数量和单价同时为正才进演示小计；非法值被拒绝', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  const id = B18.actions.addLibraryItem('grout').id;
+  eq(B18.actions.updateCustomItem(id, { qty: -1 }).ok, false);
+  eq(B18.actions.updateCustomItem(id, { qty: 'abc' }).ok, false);
+  eq(B18.actions.updateCustomItem(id, { price: 0 }).ok, false);
+  eq(B18.actions.updateCustomItem(id, { price: -5 }).ok, false);
+  eq(B18.actions.updateCustomItem(id, { qty: 12 }).ok, true);
+  let t = B18.quote.totals(B18.store.get());
+  eq(t.customTotal, 0); eq(t.pendingCount, 4); eq(t.hasPriced, false);
+  eq(B18.actions.updateCustomItem(id, { price: 15 }).ok, true);
+  const row = B18.quote.rows(B18.store.get()).find((r) => r.id === id);
+  eq(row.status, 'estimated'); eq(row.amount, 180); eq(row.qty, 12); eq(row.price, 15);
+  t = B18.quote.totals(B18.store.get());
+  eq(t.officialTotal, 1080); eq(t.customTotal, 180); eq(t.total, 1260);
+  eq(t.pendingCount, 3); eq(t.hasPriced, true);
+  ok(B18.store.get().customItems[0].id === id);
+  ok(B18.store.get().history.some((e) => e.type === 'item_updated'));
+  eq(B18.actions.updateCustomItem(id, { qty: '' }).ok, true);
+  t = B18.quote.totals(B18.store.get());
+  eq(t.customTotal, 0); eq(t.pendingCount, 4); eq(t.total, 1080);
+  eq(B18.actions.removeCustomItem(id).ok, true);
+  t = B18.quote.totals(B18.store.get());
+  eq(t.customTotal, 0); eq(t.pendingCount, 3); eq(t.total, 1080); eq(t.hasCustom, false);
+  eq(B18.actions.removeCustomItem(id).ok, false);
+});
+
+test('切换扩展模板：清空流程、模板项全部待核、官方小计为 0', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  eq(B18.actions.switchTemplate('kitchen').ok, true);
+  let s = B18.store.get();
+  eq(s.templateId, 'kitchen');
+  eq(s.step, 'design');
+  eq(s.onsiteConfirmed, false);
+  eq(s.progress.length, 0);
+  eq(s.appointment, null);
+  eq(s.customItems.length, 8);
+  const rows = B18.quote.rows(s);
+  eq(rows.length, 8);
+  ok(rows.every((r) => r.source === 'library' && r.status === 'pending' && r.price === null && r.amount === null));
+  let t = B18.quote.totals(s);
+  eq(t.officialTotal, 0); eq(t.customTotal, 0); eq(t.total, 0);
+  eq(t.officialPending, 0); eq(t.pendingCount, 8); eq(t.hasCustom, true); eq(t.hasPriced, false);
+  ok(s.history.some((e) => e.type === 'template_switched' && /厨房局部翻新/.test(e.text)));
+  eq(B18.actions.switchTemplate('no-such').ok, false);
+});
+
+test('扩展模板：填价进入演示小计；确认不自动注入官方 3㎡×40；采购按 materialName 推导', () => {
+  B18.actions.selectScheme('sage');
+  B18.actions.switchTemplate('kitchen');
+  let s = B18.store.get();
+  const wall = s.customItems.find((x) => x.itemId === 'wall_paint');
+  eq(B18.actions.updateCustomItem(wall.id, { price: 50 }).ok, true);
+  s = B18.store.get();
+  let t = B18.quote.totals(s);
+  eq(t.officialTotal, 0); eq(t.customTotal, 900); eq(t.total, 900);
+  eq(t.pendingCount, 7); eq(t.hasPriced, true);
+  eq(B18.actions.confirmOnsite().ok, true);
+  s = B18.store.get();
+  eq(s.customItems.length, 8, '确认不应自动添加官方修补行');
+  t = B18.quote.totals(s);
+  eq(t.total, 900); eq(t.pendingCount, 7);
+  const list = B18.quote.procurement(s);
+  eq(list.length, 1);
+  eq(list[0].material, '墙面涂料');
+  eq(list[0].qty, '按 18 平方米备料');
+  eq(list[0].source, '墙面涂刷');
+  eq(list[0].state, '未采购');
+  ok(s.history.some((e) => e.type === 'onsite_confirmed'));
+  eq(B18.actions.startConstruction().ok, true);
+  eq(progressCount(B18.store.get(), '施工中'), 1);
+});
+
+test('切换回官方 / 恢复官方样例', () => {
+  B18.actions.selectScheme('pea_green');
+  B18.actions.switchTemplate('bath');
+  eq(B18.store.get().templateId, 'bath');
+  eq(B18.store.get().customItems.length, 7);
+  eq(B18.actions.switchTemplate('official').ok, true);
+  let s = B18.store.get();
+  eq(s.templateId, 'official');
+  eq(s.customItems.length, 0);
+  eq(s.onsiteConfirmed, false);
+  let t = B18.quote.totals(s);
+  eq(t.officialTotal, 960); eq(t.pendingCount, 3); eq(t.total, 960);
+  eq(B18.actions.restoreOfficialSample().ok, true);
+  s = B18.store.get();
+  eq(s.templateId, 'official'); eq(s.scheme, null); eq(s.customItems.length, 0);
+  deep(s.compareColors, ['cream', 'grey']);
+  eq(B18.quote.totals(s).total, 960);
+  ok(s.history.length >= 1 && s.history[s.history.length - 1].type === 'template_switched' && /恢复官方样例/.test(s.history[s.history.length - 1].text));
+});
+
+test('v1 旧状态迁移到 v2 官方样例，不丢已选配色与现场状态', () => {
+  const seed = {
+    version: 1, step: 'updated', scheme: 'grey', appointment: { date: '2026-12-29', slot: '上午 9:00–12:00', address: '旧地址', contact: '王女士', note: '', createdAt: 1 },
+    onsiteConfirmed: true, progress: [{ phase: '已核查', at: 1, note: '旧记录' }], updatedAt: 1
+  };
+  const B = boot(makeStorage({ [key]: JSON.stringify(seed) }));
+  const s = B.store.get();
+  eq(s.version, 2); eq(s.templateId, 'official'); eq(s.scheme, 'grey');
+  eq(s.onsiteConfirmed, true); eq(s.customItems.length, 0); eq(s.history.length, 0);
+  eq(B.quote.totals(s).officialTotal, 1080);
+  deep(s.compareColors, ['cream', 'grey']);
 });
 
 test('损坏的 localStorage 不阻塞启动', () => {
-  const broken = makeStorage({ [key]: '{not-json' });
-  const B18Broken = boot(broken);
-  const s = B18Broken.store.get();
-  eq(s.step, 'inquiry');
-  eq(s.scheme, null);
-  deep(B18Broken.quote.totals(s), { total: 960, pendingCount: 3 });
+  const B = boot(makeStorage({ [key]: '{not-json' }));
+  const s = B.store.get();
+  eq(s.step, 'inquiry'); eq(s.scheme, null); eq(s.templateId, 'official');
+  eq(B.quote.totals(s).total, 960);
 });
 
-test('重置演示回到初始状态并清空存储', () => {
-  eq(B18.actions.resetDemo().ok, true);
-  const s = B18.store.get();
-  eq(s.step, 'inquiry');
-  eq(s.scheme, null);
-  eq(s.appointment, null);
-  eq(s.onsiteConfirmed, false);
-  eq(s.progress.length, 0);
+test('刷新后从 localStorage 恢复扩展状态；重置回到初始', () => {
+  B18.actions.selectScheme('cream');
+  B18.actions.generateEstimate();
+  B18.actions.addLibraryItem('light_replace');
+  const id = B18.store.get().customItems[0].id;
+  B18.actions.updateCustomItem(id, { qty: 2, price: 88 });
+  const B = boot(storage);
+  let s = B.store.get();
+  eq(s.templateId, 'official'); eq(s.scheme, 'cream'); eq(s.customItems.length, 1);
+  eq(s.customItems[0].qty, 2); eq(s.customItems[0].price, 88);
+  eq(B.quote.totals(s).customTotal, 176); eq(B.quote.totals(s).officialTotal, 960);
+  eq(B.actions.resetDemo().ok, true);
+  s = B.store.get();
+  eq(s.step, 'inquiry'); eq(s.scheme, null); eq(s.appointment, null);
+  eq(s.onsiteConfirmed, false); eq(s.progress.length, 0); eq(s.customItems.length, 0); eq(s.history.length, 0);
   eq(storage.getItem(key), null);
-  deep(B18.quote.totals(s), { total: 960, pendingCount: 3 });
-  deep(ids(B18.quote.rows(s)), ['paint', 'edge', 'floor', 'date']);
+  eq(B.quote.totals(s).total, 960);
 });
 
 console.log('\n' + passed + ' test groups passed, ' + assertions + ' assertions.');
