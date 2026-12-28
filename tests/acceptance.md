@@ -271,3 +271,58 @@
 - 功能提交：`a41d516`（v1.5：全屏上一步 / 多步回退 + 现场核查扩展 + 施工进度扩展）。
 - 推送：`origin/main` 由 `f789572` fast-forward 到 `a41d516`（`git ls-remote origin refs/heads/main` 与本地 HEAD 一致）。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **397 checks, 0 failed**（2026-12-28；GitHub Pages 已切到 v1.5：`assets/js/contract.js` 返回 1.5.0；无站外请求、控制台零错误）。
+
+
+# v1.6 合同签订 + 12 道标准工序 + 角色权限 + Node 后端与管理系统 验收记录
+
+验收人：总控（root）  
+验收日期：2026-12-28  
+验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（`main`，功能提交 `7d67a1d`）
+
+## 本轮改动文件
+
+- 新增 admin.html、assets/css/admin.css、assets/js/admin.js：管理系统（登录卡 3 个演示账号快捷登录；工作台 / 预约确认 / 合同签订 / 工地进度 / 材料与成本 / 账号与角色 6 个页签；工地详情含现场确认、合同摘要、12 道工序与施工项勾选、采购下单 → 到货 → 验收入场、竣工验收登记；按钮按登录角色禁用并给出原因；管理员只读；760px 以下单列，375px 无横向溢出）
+- 新增 assets/js/screens/contract.js、assets/css/contract.css：第 7 屏「合同签订」（#/contract）
+- 新增 assets/js/roles.js：客户 / 装修业务员 / 工程管家 动作白名单与越权文案（管理员只读）
+- 新增 assets/js/api.js：联机 / 本地双模式（file:// 或 /api/health 不可达 → 本地演示模式；同源后端可达 → 登录 + /api/state / /api/sync / /api/actions，401 回登录卡）
+- 新增 server/server.js、server/db.js、server/auth.js、server/seed.js、server/engine.js、server/api.js、server/data/.gitkeep：零依赖 Node ≥ 22.5 演示后端（node:sqlite 四张表 users / sessions / orders / events；node:vm 同构引擎；HttpOnly 会话 Cookie 7 天；/api/sync 服务端按登录角色复核 + normalize；/api/actions 服务端执行并记流水；/api/summary / /api/orders / /api/orders/:id / /api/accounts / /api/events）
+- 新增 package.json、tests/api.test.js、tests/admin.e2e.mjs、docs/backend.md
+- assets/js/catalog.js：12 道标准工序（开工交底 → 成品保护 → 主体拆改 → 水电改造 → 防水工程 → 泥瓦铺贴 → 木工工程 → 墙面施工 → 定制安装 → 主材安装 → 开荒保洁 → 竣工验收），默认工期 1 / 1 / 2 / 4 / 3 / 3 / 3 / 3 / 2 / 2 / 1 / 1 天（合计 26 天），每道工序 4–7 个施工项（共 55 个）
+- assets/js/contract.js：版本 1.6.0；DEFAULT_STATE version 5，新增 state.contract、state.appointment.status / confirmedAt / confirmedBy、节点 doneItems[]
+- assets/js/calc.js：合同视图（大写金额 moneyUpper、明细快照、付款节点 30/30/30/10、条款、工期）；节点 pct = max(手动填报, 已完成施工项 / 总施工项)；view 增合同与工序汇总
+- assets/js/store.js：cleanContract 白名单清洗；v4 → v5 未完工施工单自动补 12 道标准工序（旧 id redo → demolish，已完工保持原节点）；cleanBuild 增 doneItems 清洗；修复 finishedAt 非法值时跳过补工序却把完工时间清零的顺序问题
+- assets/js/actions.js：setAppointmentConfirm（装修业务员「确定预约」）、generateContract、signContractParty（甲方 / 乙方）、toggleBuildItem（只可勾「施工中」节点）、施工门禁（现场确认 → 合同双方签署生效 → 解锁采购 / 工序 / 施工项 / 验收）、全部动作经角色 guard 复核
+- assets/js/app.js + assets/js/screens/appointment.js / onsite.js / build.js / quote.js + assets/css/base.css / quote.css / scope.css / build.css：预约状态按角色切换主按钮（待确认「确定预约」→ 确认后「开始现场核查 →」→ 现场确认后「去签合同 →」）；施工页加合同门禁与施工项勾选；界面三修（暂估单数量 / 单价 / 小计 / 状态同一行垂直居中；范围屏主按钮米白底 + 品牌绿字 #fffdf9 / #264b3f；预约成功卡「确定预约」）
+- index.html：引入 roles.js、api.js、screens/contract.js、contract.css，合同屏路由
+- tests/calc.test.js：78 组 / 1680 条断言（旧用例加 autoRole 包装自动切角色；v1.6 用例显式断言角色；新增合同 / 12 工序 / 施工项 / 角色 / 迁移等 9 组）
+- tests/e2e.mjs：433 条检查（8 步流程、角色切换、合同双方签字、12 工序与施工项、375px 合同与门禁无横向溢出、v1.6 段对齐 / 配色 / 角色条断言；过滤静态托管下 /api/health 404 的预期 network 日志）
+- README.md / docs/one-page.html：v1.6 说明与版本标签
+- .gitignore：忽略 server/data/*.db 等运行数据
+
+## 口径复核
+
+- [x] 8 屏顺序：咨询 → 范围 → 风格配色 → 暂估 → 预约 → 现场核查 → 合同签订 → 施工；每屏保留「← 上一步」「↺ 回退」
+- [x] 预约：客户提交申请为 pending；装修业务员「确定预约」→ confirmed；工程管家「开始现场核查」；客户改约回 pending；按钮按状态 + 当前角色切换
+- [x] 现场确认 → step=onsite，生成施工单；合同双方签完（甲方客户 + 乙方装修业务员）signed → step=updated 才解锁施工（采购 / 工序 / 施工项 / 竣工验收）
+- [x] 合同：编号 HT-YYYYMMDD-NNNN；价款 = 下单冻结金额（960 → 玖佰陆拾元整）；只快照已定价明细（2 行）；待核查项数量随合同提示；工期按 12 道工序计划顺延（26 天）；付款 30% / 30% / 30% / 10%（288×3 + 96）；5 条固定条款；甲方签字须勾选同意条款；生成后改清单不影响合同金额
+- [x] 12 道标准工序固定（官方与扩展模板统一），默认工期合计 26 天、55 个施工项；施工项只在「施工中」可勾选 / 取消；pct = max(手动填报, 已完成施工项 / 总施工项)；done 节点视为全完成
+- [x] 角色：越权返回「此操作需由「…」完成（当前角色：…）」且不改状态；本地模式页头角色条可切换，联机模式显示登录人不可切换；管理员只读；undo 所有角色可用
+- [x] 后端：/api/sync 服务端按登录角色复核 + normalize 后落库；/api/actions 服务端权威执行并记流水；engine.can 拒绝 roles 未列出的伪造 action 名；未登录 401；admin.html 目录穿越 403；演示账号 customer / sales / manager / admin
+- [x] 数据迁移：v4 → v5 无损；v1.5 未完工施工单补 12 道标准工序（protect / paint / final 与 redo → demolish），已完工保持原节点；finishedAt 非法值修复不再清完工时间
+- [x] 客户系统本地 / 联机双模式：静态托管（GitHub Pages）无后端时 /api/health 404 → 回落本地演示模式，页面正常
+- [x] 界面三修：暂估单四列中心线偏差 ≤ 1px；范围屏主按钮米白底品牌绿字；预约主按钮「确定预约」
+
+## 自动化结果（2026-12-28）
+
+- node tests/calc.test.js → 78 test groups passed, 1680 assertions.
+- node tests/api.test.js → 10 test groups passed, 350 assertions.
+- node tests/e2e.mjs（本地 file://）→ 433 checks, 0 failed.
+- node tests/admin.e2e.mjs（真后端 + Chrome headless，含客户系统联机模式）→ 72 checks, 0 failed.
+
+## 发布与线上验收
+
+- 功能提交：`7d67a1d`（v1.6：合同签订屏 + 12 道标准工序 + 角色权限 + Node 后端与管理系统，38 files，+4655 / −380）。
+- 推送：`origin/main` 由 `91de176` fast-forward 到 `7d67a1d`（`git ls-remote origin refs/heads/main` 与本地 HEAD 一致）。
+- GitHub Pages 已上线：`assets/js/contract.js` 返回 1.6.0，`admin.html` HTTP 200。
+- 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **433 checks, 0 failed**（首次 1 条为静态托管下 /api/health 404 的预期 network 日志，已在 e2e 日志过滤中排除后通过）。
+- 收尾提交：本验收记录 + e2e 日志过滤，见 `git log` 紧随 `7d67a1d` 的提交。

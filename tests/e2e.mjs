@@ -88,7 +88,11 @@ async function connect() {
       consoleErrors.push('console.error: ' + msg.params.args.map(a => a.value ?? a.description ?? '').join(' '));
     }
     if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
-      consoleErrors.push('log: ' + msg.params.entry.text);
+      const ent = msg.params.entry;
+      // 静态托管（GitHub Pages）线上验收：客户系统启动时探测 GET /api/health 得到 404 是预期结果
+      // （api.js 据此回落到本地演示模式），浏览器会记一条 network 404，不算脚本错误。
+      if (ent.source === 'network' && /\/api\/health$/.test(ent.url || '') && /404/.test(ent.text || '')) return;
+      consoleErrors.push('log: ' + ent.text);
     }
     if (msg.method === 'Network.requestWillBeSent') {
       const u = msg.params.request.url;
