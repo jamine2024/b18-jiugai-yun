@@ -17,6 +17,7 @@ fs.mkdirSync(shotDir, { recursive: true });
 const pageUrl = process.env.B18_E2E_URL
   ? process.env.B18_E2E_URL.replace(/\/?$/, '/') + '#/knowledge'
   : 'file:///' + root.replace(/\\/g, '/') + '/index.html#/knowledge';
+const allowedOrigin = process.env.B18_E2E_URL ? new URL(process.env.B18_E2E_URL).origin + '/' : null;
 let failures = 0;
 let checks = 0;
 function ok(cond, label, extra) {
@@ -91,7 +92,8 @@ async function connect() {
     }
     if (msg.method === 'Network.requestWillBeSent') {
       const u = msg.params.request.url;
-      if (/^https?:\/\//i.test(u)) externalRequests.push(u);
+      // 本地 file:// 验收时任何 http(s) 请求都算外链；线上验收时只允许本站同源静态资源。
+      if (/^https?:\/\//i.test(u) && !(allowedOrigin && u.startsWith(allowedOrigin))) externalRequests.push(u);
     }
   });
   await send('Page.enable');
