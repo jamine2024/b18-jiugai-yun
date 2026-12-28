@@ -1,2 +1,209 @@
-/* 暂估单 · 由对应开发线补充 */
+/* 03 · 暂估单 */
+.quote-page { gap: 20px; }
+.quote-title-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.quote-title-row h1 { margin: 0; }
+.quote-policy {
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px;
+  border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 253, 249, .62);
+  color: var(--ink-2); font-size: 13px; white-space: nowrap;
+}
+.quote-policy-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--clay); flex: none; }
 
+.quote-scheme-strip {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 11px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: rgba(255, 253, 249, .62); font-size: 14px;
+}
+.quote-scheme-copy { color: var(--ink-2); }
+.quote-scheme-copy strong { color: var(--ink); }
+.quote-scheme-en { margin-left: 8px; color: var(--muted); font-size: 11px; letter-spacing: .14em; }
+.quote-scheme-strip .b18-textlink { margin-left: auto; }
+.quote-swatch {
+  width: 20px; height: 20px; border-radius: 50%; flex: none;
+  border: 1px solid rgba(38, 35, 31, .16); box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .55);
+}
+.quote-swatch--cream { background: #eee4d3; }
+.quote-swatch--grey { background: #d3d6d8; }
+.quote-scheme-warn { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.quote-scheme-warn .b18-btn { flex: none; }
+
+.quote-layout {
+  display: grid; grid-template-columns: minmax(0, 1.52fr) minmax(290px, .82fr);
+  gap: 22px; align-items: start;
+}
+.quote-layout > * { min-width: 0; }
+.quote-aside { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+
+/* 单据主体 */
+.quote-sheet {
+  padding: 0; overflow: hidden; border-top: 4px solid var(--brand);
+  background: linear-gradient(180deg, #fffdf9 0%, #fffefb 100%);
+  min-width: 0; max-width: 100%;
+}
+.quote-print-only { display: none; }
+.quote-sheet-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 16px;
+  padding: 22px 26px 0;
+}
+.quote-brandline { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.quote-logo { font-family: var(--font-serif); font-size: 23px; letter-spacing: .06em; color: var(--brand-600); }
+.quote-doc {
+  padding-left: 12px; border-left: 1px solid var(--line-strong);
+  font-family: var(--font-serif); font-size: 17px; color: var(--ink-2); letter-spacing: .1em;
+}
+.quote-sheet-head .b18-hint { margin-top: 4px; }
+.quote-sheet-meta {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
+  color: var(--muted); font-size: 12px; line-height: 1.6; text-align: right; white-space: nowrap;
+}
+
+.quote-meta-grid {
+  display: grid; grid-template-columns: 1.4fr 1fr .7fr; gap: 10px 18px;
+  margin: 16px 26px 0; padding: 14px 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.quote-meta-grid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.quote-meta-grid span { color: var(--muted); font-size: 11.5px; letter-spacing: .1em; }
+.quote-meta-grid strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+
+.quote-table-wrap { padding: 0 16px; max-width: 100%; }
+.quote-scroll-hint {
+  display: none; margin: 8px 16px -2px; color: var(--muted);
+  font-size: 12px; line-height: 1.6; text-align: right;
+}
+.quote-table { min-width: 660px; }
+.quote-table thead th { padding-top: 14px; }
+.quote-table td { vertical-align: middle; }
+.quote-item-name { display: block; }
+.quote-unit { color: var(--muted); font-size: 12.5px; }
+.quote-status-cell { white-space: nowrap; width: 1%; }
+.quote-row--estimated .quote-amount { font-weight: 600; }
+.quote-row--confirmed .quote-amount { color: var(--ok); font-weight: 700; }
+.quote-row--confirmed td { background: rgba(232, 242, 236, .42); }
+.quote-pending-text { color: var(--pending); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.quote-row.is-pending td { background: rgba(251, 241, 226, .58); }
+.quote-row.is-pending .quote-item-name { color: var(--ink-2); }
+
+.quote-print-foot {
+  margin: 0; padding: 14px 26px 20px; color: var(--muted); font-size: 12px; line-height: 1.7;
+  border-top: 1px dashed var(--line);
+}
+
+/* 合计卡 */
+.quote-total-card { padding: 26px; }
+.quote-total-cap {
+  margin: 0; color: rgba(248, 245, 238, .62) !important;
+  font-size: 12px; font-weight: 600; letter-spacing: .2em;
+}
+.quote-total {
+  margin: 4px 0 2px; font-family: var(--font-serif); font-size: clamp(46px, 5vw, 58px);
+  line-height: 1.15; letter-spacing: -.01em; color: #fffdf9;
+}
+.quote-total-note { margin: 0; color: rgba(248, 245, 238, .76); font-size: 13px; }
+.quote-breakdown {
+  display: flex; flex-direction: column; gap: 6px;
+  margin-top: 18px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, .16);
+  font-size: 13.5px;
+}
+.quote-breakdown-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: rgba(248, 245, 238, .9); }
+.quote-breakdown-row.quote-plus { color: #f0c796; }
+.quote-breakdown-row.is-pending { color: rgba(248, 245, 238, .55); }
+.quote-inline-error {
+  margin: 12px 0 0; padding: 9px 12px; border-radius: 10px;
+  background: rgba(176, 65, 44, .28); border: 1px solid rgba(240, 199, 150, .38);
+  color: #ffe4cf; font-size: 13px; line-height: 1.6;
+}
+.quote-inline-error[hidden] { display: none; }
+
+.quote-actions { display: flex; flex-direction: column; gap: 11px; margin-top: 18px; }
+.quote-actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.quote-total-card .b18-btn-primary {
+  background: #fffdf9; border-color: #fffdf9; color: var(--brand-600); box-shadow: 0 8px 20px rgba(0, 0, 0, .15);
+}
+.quote-total-card .b18-btn-primary:hover { background: #f5eee2; border-color: #f5eee2; }
+.quote-total-card .b18-btn-ghost {
+  color: #f8f5ee; border-color: rgba(255, 255, 255, .32); background: rgba(255, 255, 255, .06);
+}
+.quote-total-card .b18-btn-ghost:hover { background: rgba(255, 255, 255, .13); border-color: rgba(255, 255, 255, .5); }
+.quote-total-card .b18-textlink { color: #f0c796; }
+.quote-disclaimer { margin: 14px 0 0; color: rgba(248, 245, 238, .55); font-size: 12px; line-height: 1.65; }
+
+/* 待核查清单 */
+.quote-check-card { padding: 22px; }
+.quote-check-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.quote-check-head .b18-section-title { margin: 0; font-size: 19px; }
+.quote-check-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.quote-check-list li {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 12px 0; border-bottom: 1px solid #eee5d7;
+}
+.quote-check-list li:last-child { border-bottom: 0; }
+.quote-check-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.quote-check-copy strong { font-size: 14.5px; font-weight: 600; }
+.quote-check-copy span { color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.quote-check-list .b18-badge { flex: none; margin-top: 2px; }
+
+@media (min-width: 961px) {
+  .quote-aside { position: sticky; top: 118px; }
+}
+@media (max-width: 960px) {
+  .quote-layout { grid-template-columns: 1fr; }
+  .quote-aside { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+}
+@media (max-width: 700px) {
+  .quote-aside { grid-template-columns: 1fr; }
+  .quote-policy { display: none; }
+}
+@media (max-width: 560px) {
+  .quote-sheet-head { flex-direction: column; padding: 18px 16px 0; gap: 8px; }
+  .quote-sheet-meta { align-items: flex-start; text-align: left; }
+  .quote-meta-grid { grid-template-columns: 1fr 1fr; margin: 14px 16px 0; padding: 12px 0; }
+  .quote-meta-grid > div:first-child { grid-column: 1 / -1; }
+  .quote-table-wrap { padding: 0 8px; }
+  .quote-scroll-hint { display: block; margin: 8px 14px -2px; }
+  .quote-print-foot { padding: 12px 16px 16px; }
+  .quote-total-card { padding: 22px; }
+  .quote-actions-row .b18-btn { width: 100%; }
+  .quote-actions-row .b18-textlink { width: 100%; text-align: center; }
+  .quote-scheme-strip { padding: 10px 12px; }
+  .quote-scheme-strip .b18-textlink { margin-left: 0; }
+  .quote-scheme-warn .b18-btn { width: 100%; }
+}
+
+@media print {
+  @page { size: A4; margin: 14mm 13mm; }
+  body { background: #fff !important; color: #111; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .quote-page { display: block; }
+  .quote-page-head, .quote-scheme-strip, .quote-scheme-warn, .quote-actions,
+  .quote-disclaimer, .quote-inline-error, .quote-scroll-hint, .no-print { display: none !important; }
+  .quote-layout { display: block; }
+  .quote-aside { display: block; position: static; }
+  .quote-sheet { border: 1px solid #9a9a9a; border-top: 3px solid #111; border-radius: 0; box-shadow: none; overflow: visible; padding: 0 0 4mm; margin-bottom: 5mm; }
+  .quote-print-only {
+    display: flex; justify-content: space-between; gap: 12px; align-items: baseline;
+    padding: 0 0 3mm; margin: 0 0 3mm; border-bottom: 1px solid #9a9a9a;
+    font-family: var(--font-serif); font-size: 10pt;
+  }
+  .quote-sheet-head { display: none; }
+  .quote-meta-grid { margin: 0 0 0; padding: 0 0 3mm; border-color: #9a9a9a; }
+  .quote-meta-grid span { color: #555; }
+  .quote-table-wrap { padding: 0; overflow: visible; }
+  .quote-table { min-width: 0; width: 100%; font-size: 10pt; }
+  .quote-table thead { display: table-header-group; }
+  .quote-table tr { break-inside: avoid; }
+  .quote-table th, .quote-table td { padding: 2.4mm 2mm; border-color: #c9c9c9 !important; }
+  .quote-row.is-pending td, .quote-row--confirmed td { background: #f4f1ea !important; }
+  .quote-print-foot { padding: 3mm 0 0; border-top: 1px solid #c9c9c9; color: #444; font-size: 8.5pt; }
+  .quote-total-card {
+    background: #fff !important; color: #111 !important; border: 1px solid #9a9a9a;
+    box-shadow: none; border-radius: 0; padding: 4mm; break-inside: avoid;
+  }
+  .quote-total-card * { color: #111 !important; }
+  .quote-total-card .quote-total { font-size: 26pt; }
+  .quote-total-card .quote-breakdown { border-top-color: #9a9a9a; }
+  .quote-total-card .quote-breakdown-row.is-pending { color: #555 !important; }
+  .quote-check-card { border: 0; box-shadow: none; background: #fff; padding: 4mm 0 0; break-inside: avoid; }
+  .quote-check-list li { break-inside: avoid; border-color: #c9c9c9; }
+  .quote-check-list .b18-badge { border: 1px solid #777; background: #fff; color: #111; }
+  .quote-check-card .b18-hint { color: #444; }
+}
