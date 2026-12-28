@@ -531,3 +531,11 @@
 - node tests/api.test.js → 11 api test groups passed, 481 assertions.
 - node tests/e2e.mjs（本地 file://）→ 509 checks, 0 failed.
 - node tests/admin.e2e.mjs（真后端 + Chrome headless）→ 110 checks, 0 failed.
+
+## 发布与线上验收
+
+- 功能提交：`d78704e`（v1.9.1：首屏「核查流程」卡 + 双方确认状态清单 + 已确认摘要与核查单补全，12 files，+377 / −64）。
+- 推送：`origin/main` 由 `db6f45c` fast-forward 到 `d78704e`（`git ls-remote origin refs/heads/main` 与本地 HEAD 一致）。
+- GitHub Pages 已上线：`assets/js/contract.js` 返回 `B18.version = '1.9.1'`，`assets/js/screens/onsite.js` 含 `onsite-flowcard` 与 `data-onsite-confirmed-meta`，`admin.html` HTTP 200（首次轮询约 50 秒后生效，前 3 次仍为 1.9.0 缓存）。
+- 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **509 checks, 0 failed**（静态托管无后端 → 本地演示模式；含 v1.9.1 首屏流程卡 / 双方确认清单 / 确认摘要 / 旧记录断言；无站外请求、控制台零错误）。
+- 收尾提交：本验收记录紧随 `d78704e`。
