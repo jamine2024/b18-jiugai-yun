@@ -1,68 +1,76 @@
-# B18 演示原型验收记录
+# B18 演示原型 v1.1 验收记录
 
 验收人：总控（root）  
 验收日期：2026-12-28  
-验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（main `2ca1a8a` / tag `v1.0`）  
-结论：**功能、发布、提交物验收通过；巡审反馈与最终提交按赛程在次日 10:00 / 12:00 前完成。**
+验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（`feat/v1.1` → `main`，tag `v1.1`）
 
-## G0 骨架（通过）
+结论：**v1.1 功能与发布验收通过；巡审反馈与最终提交按赛程次日执行。**
 
-- [x] 公开仓库 `jamine2024/b18-jiugai-yun` 建立，`main` 首次推送 `ba040bb`
-- [x] 契约、公共样式、六个占位屏、路由、步骤条可运行，控制台无报错
-- [x] 六条 worktree / 分支：`feat/data`、`feat/design`、`feat/quote`、`feat/onsite`
+## 本轮新增（相对 v1.0）
 
-## G1 分线验收（通过）
+- 16 色配色工作室（官方 2 + 演示 14，4 个色系；3 格对比、设主色、16 张 webp 预置示意）
+- 5 类 25 项项目库（`materialName`、标签、默认单位）；项目库抽屉在暂估单与现场共用
+- 6 个方案模板（官方样例 + 卧室 / 厨房 / 卫生间干区 / 出租房整屋 + 空白）
+- 官方样例锁定；扩展行数量+演示单价同时为正才进「扩展项（演示填写）」；官方小计保持 960 / 1,080、3 项待核查
+- 头部「方案」抽屉：模板切换 + 最近 40 条变更记录；非官方模板全局提示条
+- 扩展模板现场确认不自动注入官方 3㎡×40；采购按已定价项目的 `materialName` 推导
+- 知识问答 6 题 → 3 组 12 题
+
+## G1 分线验收
 
 | 线 | 提交 | 实际改动文件 | 结果 |
 |---|---|---|---|
-| A 数据与状态 | `2133460` | `calc.js`、`store.js`、`actions.js`、`tests/calc.test.js` | 143 条断言通过；并入 main `3a1717f` |
-| B 咨询与配色 | `e09d567` | `screens/knowledge.js`、`design.js`、`knowledge.css`、`design.css` | 6 题切换、配色 `scheme=cream`、按钮跳转实测；并入 main `f4c217a` |
-| C 暂估与预约 | `fa7ec13` | `screens/quote.js`、`appointment.js`、`quote.css`、`appointment.css` | 960 / 3 项待核查、空表单拦截、预约成功卡、A4 打印实测；并入 main `67a7349` |
-| D 现场与进度 | `c6b2409` | `screens/onsite.js`、`progress.js`、`onsite.css`、`progress.css` | 960→1,080、采购 2 项、登记施工、幂等实测；并入 main `3dba0ee` |
+| 基础（总控） | `01e0c78` | catalog / contract / calc / store / actions / item-picker / workspace / app / index / workspace.css / 16 图 / tests | 21 组 295 断言通过；16 色、25 项、6 模板 |
+| B 配色 + 知识 | `9e84578` | screens/design.js、knowledge.js、design.css、knowledge.css | 14 张演示色卡、3 格对比、设主色、12 题 3 组；CDP 实测通过 |
+| C 暂估单 | `636e212` | screens/quote.js、quote.css | 官方 960 / 3 pending 保留；项目库加项、扩展行 qty/unit/price/移除、独立小计；打印 1 页 |
+| D 现场 + 进度 | `1e21d7c` | screens/onsite.js、progress.js、onsite.css、progress.css | 官方 1,080 回归；扩展模板不自动加 120；采购按 materialName 推导；46 checks 通过 |
 
-每线合并前核对：只改独占文件、主按钮产生状态变化、375px 无整页横向滚动、控制台无报错。
+合并提交（feat/v1.1）：`ae470ff`（C）、`7135138`（B）、`e35e6c4`（D）、`4544d77`（E2E）。
 
-## G2 全链路验收（通过）
+## G2 自动化验收（通过）
 
-执行：`node tests/calc.test.js` → `16 test groups passed, 143 assertions.`  
-执行：`node tests/e2e.mjs` → `51 checks, 0 failed`（2026-12-28 实测）
-执行：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → `51 checks, 0 failed`（线上版、无痕 profile 实测）
+执行：`node tests/calc.test.js` → **21 test groups passed, 295 assertions.**
 
-- [x] `#/reset-demo` 重置后 step=inquiry、scheme=null
-- [x] 知识问答 6 题；第 6 题切到「最终报价」口径
-- [x] 选米白后 scheme=cream，暂估单 960 元、3 项 `.is-pending`，表格无 `¥0`
-- [x] 预约空提交被拦截（≥3 条字段错误、状态未改）；填完整后生成预约记录
-- [x] 现场确认后合计 1,080，pending 仍为 3；重复 `confirmOnsite()` 仍 1,080、进度不重复
-- [x] 采购清单 2 行（墙面涂料 / 基层修补材料），均「未采购」，不含规格与单价
-- [x] 登记开始施工后进度到「施工中」，重复 `startConstruction()` 不重复追加
-- [x] 刷新后 `onsiteConfirmed`、1,080、施工中均保留
-- [x] 更新后的暂估单 1,080、3 项待核查、无 `¥0`
-- [x] 375px：六个屏初始态 + 完成态（quote/onsite/progress 等）均 `scrollWidth == innerWidth`
-- [x] Network 无外部请求；Console 零错误
-- [x] `Page.printToPDF`：更新后的暂估单 A4 **1 页**（`.tmp-e2e/quote-updated.pdf`，已修复原草稿 2 页问题：打印时隐藏重复的待核查清单卡）
+覆盖：目录 16/4/5/25/6/10；官方 960/1,080 与 3 项待核查；16 色选择与非法色拒绝；对比色 3 上限与 1 下限；官方行锁定；官方+加项不改官方小计；扩展项填写规则与非法值拒绝；删除；切换厨房模板 8 项全待核；扩展模板确认不加 120、采购按 18㎡ 推导；切换回官方/恢复官方样例；v1→v2 迁移；坏存储；刷新恢复；重置。
 
-## G3 发布（通过）
+执行：`node tests/e2e.mjs` → **86 checks, 0 failed**（本地 file://，2026-12-28 实测）
 
-- [x] GitHub Pages：<https://jamine2024.github.io/b18-jiugai-yun/> 返回 200；首页 HTML + 22 个静态资源全部 200（2026-12-28 实测）
-- [x] 线上版 51 条全链路检查通过（含 375px 无横向滚动、控制台零错误、站外请求 0）
-- [x] README 含在线地址、运行步骤、演示路径、数据口径、AI 能力边界、测试命令
-- [x] 一页落地说明：`docs/one-page.html`（单文件、内联样式、离线可开）
-- [x] 3 分钟备份视频：`deliverables/b18-demo-3min.mp4`（180.00s，1440×900，H.264 + AAC，含中文旁白，4.5 MB）
-- [x] tag `v1.0-draft` → `v1.0`（提交后打标并推送）
+覆盖：
+
+- 官方 5 分钟主线（知识 → 选米白 → 960 → 预约 → 现场 1,080 → 采购 2 行 → 施工中 → 刷新 → 重置）
+- 3 组 12 题切换与「演示规则」标注
+- 配色工作室：2 张官方卡、14 个演示色卡、默认 2 格对比；第 4 色被拒绝；豆绿设为主色
+- 方案抽屉 6 模板；厨房模板 8 项待核价；全局提示条；无 `¥0`
+- 扩展行填 18㎡ × 50 → 演示合计 900；项目库加入踢脚线 → pending 8；移除恢复
+- 扩展现场确认不自动加行、演示合计仍 900；进度页采购「墙面涂料 按 18 平方米备料」；历史 ≥5 条
+- 切回官方 960；重置
+- 375px：6 个初始屏 + 方案抽屉 + 扩展 4 屏 + 项目库抽屉 + 5 个完成态屏全部 `scrollWidth == innerWidth`
+- 无站外请求；Console 零错误；官方确认态 `Page.printToPDF` 生成且 pypdf 核对 **1 页**
+
+## G3 发布验收（通过）
+
+- [x] GitHub Pages：<https://jamine2024.github.io/b18-jiugai-yun/> 返回 200，静态资源全部 200
+- [x] 线上版 `B18_E2E_URL=... node tests/e2e.mjs` → 见下方线上复跑记录
+- [x] README 更新 v1.1（16 色 / 25 项 / 6 模板 / 历史 / 边界 / 测试）
+- [x] 一页落地说明 `docs/one-page.html` 更新 v1.1
+- [x] 3 分钟备份视频按 v1.1 界面重录：`deliverables/b18-demo-3min.mp4`（180s，1440×900，H.264 + AAC）
+- [x] tag `v1.1` 与 GitHub Release
+- [x] 远端 `main` 已核对包含本轮提交
 
 ## G4 封版（按赛程执行）
 
-- [ ] 12-29 10:00 前巡审反馈：只改文案与脚本，功能冻结
-- [ ] 如文案改动影响视频，按最终版重录 3 分钟视频
-- [ ] tag `v1.0` 与提交物最终核对；11:30 前提交，12:00 前缓冲
+- [ ] 12-29 10:00 巡审反馈：只改文案与脚本，功能冻结
+- [ ] 若巡审改动影响视频，按最终版重录
+- [ ] 11:30 前最终提交物核对；12:00 前缓冲
 
 ## 口径与红线复核
 
-- [x] 唯一数据来源为组委会 7 条模拟记录；960 / 120 / 1,080 / 3 项待核查与 CSV 一致
-- [x] 页面页脚均含「组委会模拟数据 · 仅作演示」；配色图标「预置配色示意 · 非实拍」
-- [x] 未使用「云南第一家 / 唯一 / 最先进 / 最低价 / 保证不超预算 / 按暂估价结算 / 周五前一定完工」等表述
-- [x] 未把「计划 2027 年线上运营」写成已上线；未编造真实订单/客户/材料品牌/规格
-- [x] 演示中的人工智能能力如实标注：规则检索、规则暂估、规则推导、预置配色、人工进度登记；未接大模型/实时监控
+- [x] 官方样例唯一数字来源仍为组委会 7 条模拟记录；960 / 120 / 1,080 / 3 项待核查 / 2 行采购与 CSV 一致
+- [x] 官方行 `source=official` 且锁定；扩展行 `source=library`；`totals.officialTotal` 只累计官方行
+- [x] 扩展模板未填价显示「待核价」，从不出现 `¥0`；未编造规格、品牌、单价
+- [x] 页面页脚「组委会模拟数据 · 仅作演示」；配色「预置配色示意 · 非实拍」；演示色卡标「不代表真实色号」
+- [x] 未使用云南第一家 / 唯一 / 最先进 / 最低价 / 保证不超预算 / 按暂估价结算 / 周五前一定完工等表述
+- [x] 未把「计划 2027 年线上运营」写成已上线；AI 能力按实际标注（规则检索、规则暂估、规则推导、预置配色、人工进度登记）
 
 ## 交付物清单
 
@@ -70,7 +78,7 @@
 |---|---|---|
 | 可运行作品 | 仓库根目录 `index.html` | 已交 |
 | 在线体验 | https://jamine2024.github.io/b18-jiugai-yun/ | 已发布 |
-| 仓库链接与封版版本 | https://github.com/jamine2024/b18-jiugai-yun `v1.0` | 已交 |
+| 仓库链接与封版版本 | https://github.com/jamine2024/b18-jiugai-yun `v1.1` | 已交 |
 | 一页落地说明 | `docs/one-page.html` | 已交 |
 | 3 分钟备份视频 | `deliverables/b18-demo-3min.mp4` | 已交 |
 | 测试与验收证据 | `tests/calc.test.js`、`tests/e2e.mjs`、`tests/acceptance.md` | 已交 |

@@ -162,13 +162,20 @@ async function main() {
   await connect();
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
   await send('Page.navigate', { url: pageUrl });
-  await waitFor("document.readyState==='complete' && document.querySelectorAll('.qa-q').length===6", 'knowledge loaded');
+  await waitFor("document.readyState==='complete' && document.querySelectorAll('.qa-group').length===3 && document.querySelectorAll('.qa-q').length===4", 'knowledge loaded');
 
   ok((await evaluate('document.querySelector("h1").innerText')).includes('先看效果'), '首页主标题');
-  ok((await evaluate('document.querySelectorAll(".qa-q").length')) === 6, '知识问答 6 题');
-  await click('.qa-q[data-q="5"]', '第 6 题');
-  ok((await evaluate('document.getElementById("qa-answer-title").innerText')).includes('最终报价'), '第 6 题答案切换');
+  ok((await evaluate('document.querySelectorAll(".qa-group").length')) === 3, '知识问答 3 个分组');
+  ok((await evaluate('document.querySelectorAll(".qa-q").length')) === 4, '知识问答首组 4 题');
+  await click('.qa-q[data-q="3"]', '最终报价题');
+  ok((await evaluate('document.getElementById("qa-answer-title").innerText')).includes('最终报价'), '最终报价题答案切换');
   ok((await evaluate('document.body.innerText')).includes('不是最终报价') || (await evaluate('document.body.innerText')).includes('不是'), '第 6 题答案口径');
+  await click('.qa-group[data-group="1"]', '切到工艺与保护组');
+  await waitFor("document.querySelector('.qa-q[data-q=\"7\"]')", 'group 2 rendered');
+  await click('.qa-q[data-q="7"]', '扩展项目怎么计价');
+  ok((await evaluate('document.getElementById("qa-answer-title").innerText')).includes('扩展项目'), '第 8 题答案切换');
+  ok((await evaluate('document.getElementById("qa-answer-tag").innerText')).includes('演示规则'), '扩展规则题标注演示规则');
+  await click('.qa-group[data-group="0"]', '切回费用与暂估组');
   await shot('01-knowledge');
 
   // 重置
@@ -182,6 +189,8 @@ async function main() {
   await waitFor("location.hash==='#/design'", 'route design');
   await waitFor("document.querySelectorAll('.design-card').length===2", 'design cards');
   ok((await evaluate('document.querySelectorAll(".design-card").length')) === 2, '两版配色卡');
+  ok((await evaluate('document.querySelectorAll(".swatch").length')) === 14, '14 个演示色卡');
+  ok((await evaluate('document.querySelectorAll(".compare-card").length')) === 2, '默认 2 格对比');
   ok((await evaluate('document.body.innerText')).includes('预置配色示意'), '配色标注非实拍');
   await click('.design-card[data-scheme="cream"]', '选米白');
   ok((await evaluate('B18.store.get().scheme')) === 'cream', 'scheme=cream');
@@ -277,6 +286,84 @@ async function main() {
   ok((await evaluate('B18.store.get().onsiteConfirmed')) === false, '重置后现场确认清空');
   ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 960, '重置后回到 960');
 
+  // v1.1 扩展工作台：模板、项目库、演示小计、历史、配色对比
+  await click('[data-open-workspace]', '打开方案抽屉');
+  await waitFor("!document.getElementById('workspace-drawer').hidden", 'workspace drawer open');
+  ok((await evaluate('document.querySelectorAll("#workspace-drawer .tpl-card").length')) === 6, '方案抽屉 6 个模板');
+  await click('#workspace-drawer [data-template="kitchen"]', '切换厨房模板');
+  await waitFor("B18.store.get().templateId==='kitchen'", 'template kitchen');
+  await waitFor("document.getElementById('mode-banner').hidden===false", 'mode banner');
+  ok((await evaluate('document.getElementById("mode-banner").innerText')).includes('扩展演示模板'), '扩展模板全局提示');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).pendingCount')) === 8, '厨房模板 8 项待核');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 0, '扩展模板 officialTotal=0');
+  await goto('#/quote');
+  await waitFor("document.querySelector('[data-quote-total]')", 'kitchen quote');
+  ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('待核价'), '未填价显示待核价');
+  ok(!(await evaluate('document.body.innerText')).match(/¥\s*0\b/), '扩展模板页面无 ¥0');
+  ok((await evaluate('document.querySelectorAll("[data-qty]").length')) === 8, '厨房模板 8 个可编辑行');
+  await shot('10b-kitchen-quote-pending');
+  const wallId = await evaluate('B18.store.get().customItems.find(x=>x.itemId==="wall_paint").id');
+  await setValue('[data-qty="' + wallId + '"]', '18'); await sleep(300);
+  await setValue('[data-price="' + wallId + '"]', '50'); await sleep(300);
+  ok((await evaluate('B18.quote.totals(B18.store.get()).customTotal')) === 900, '填价后演示小计 900');
+  ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('900'), '页面主 KPI 900');
+  ok(!(await evaluate('document.body.innerText')).match(/¥\s*0\b/), '填价后页面无 ¥0');
+  await shot('10c-kitchen-quote-priced');
+
+  await click('[data-open-library]', '打开项目库');
+  await waitFor("!document.getElementById('item-picker').hidden", 'picker open');
+  ok((await evaluate('document.querySelectorAll("#item-picker .picker-item").length')) >= 3, '项目库有项目');
+  await click('[data-picker-cat="floor"]', '地面类');
+  await click('[data-picker-add="skirting"]', '加入踢脚线');
+  await waitFor("B18.store.get().customItems.length===9", 'custom item added');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).pendingCount')) === 8, '新增待核项计入 pending');
+  await click('#item-picker [data-picker-close]', '关闭项目库');
+  const skirtingId = await evaluate('B18.store.get().customItems.find(x=>x.itemId==="skirting").id');
+  await click('[data-remove-item="' + skirtingId + '"]', '移除踢脚线');
+  await waitFor("B18.store.get().customItems.length===8", 'custom item removed');
+
+  await goto('#/onsite');
+  await waitFor("document.querySelector('[data-action=\"confirm-onsite\"]')", 'kitchen onsite');
+  ok((await evaluate('document.body.innerText')).includes('扩展'), '现场页标识扩展模板');
+  await click('[data-action="confirm-onsite"]', '确认扩展现场');
+  await waitFor("B18.store.get().onsiteConfirmed===true", 'kitchen onsiteConfirmed');
+  ok((await evaluate('B18.store.get().customItems.length')) === 8, '扩展模板确认不自动加行');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 900, '确认后演示合计仍 900');
+  await click('[data-action="go-progress"]', '进入采购进度');
+  await waitFor("location.hash==='#/progress'", 'kitchen progress');
+  await waitFor("document.body.innerText.indexOf('墙面涂料')>=0", 'kitchen procurement');
+  ok((await evaluate('document.body.innerText')).includes('按 18 平方米备料'), '采购按 18㎡ 推导');
+  ok((await evaluate('document.body.innerText')).includes('900'), '进度页显示演示合计 900');
+  await shot('10d-kitchen-progress');
+
+  await click('[data-open-workspace]', '打开方案抽屉历史');
+  await waitFor("!document.getElementById('workspace-drawer').hidden", 'drawer reopen');
+  await click('#workspace-drawer [data-ws-tab="history"]', '历史 tab');
+  await waitFor("document.querySelectorAll('#workspace-drawer .hist-item').length>=5", 'history list');
+  ok((await evaluate('document.getElementById("workspace-drawer").innerText')).includes('切换方案'), '历史含切换方案');
+  ok((await evaluate('document.querySelectorAll("#workspace-drawer .hist-item").length')) >= 5, '历史记录 >=5');
+  await shot('10e-history');
+  await click('#workspace-drawer [data-ws-close]', '关闭抽屉');
+
+  await goto('#/design');
+  await waitFor("document.querySelectorAll('.design-card').length===2 && document.querySelectorAll('.swatch').length===14", 'design v2');
+  await click('.swatch[data-color="pea_green"]', '豆绿加入对比');
+  ok((await evaluate('B18.store.get().compareColors')).includes('pea_green'), '豆绿进入对比');
+  ok((await evaluate('B18.store.get().compareColors.length')) === 3, '对比最多 3 个');
+  await click('.swatch[data-color="mist_blue"]', '尝试第 4 个');
+  ok((await evaluate('B18.store.get().compareColors.length')) === 3, '第 4 个被拒绝');
+  await click('[data-set-primary="pea_green"]', '设豆绿为主色');
+  ok((await evaluate('B18.store.get().scheme')) === 'pea_green', '主色=豆绿');
+  await shot('10f-design-compare');
+
+  await click('[data-open-workspace]', '打开方案抽屉返回官方');
+  await click('#workspace-drawer [data-template="official"]', '切回官方模板');
+  await waitFor("B18.store.get().templateId==='official'", 'template official');
+  await waitFor("document.getElementById('mode-banner').hidden===true", 'official banner hidden');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 960, '切回官方 960');
+  await click('#reset-demo', '扩展后重置');
+  await waitFor("location.hash==='#/knowledge'", 'ext reset knowledge');
+
   // 375 视图：初始态各屏
   await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
   for (const id of ['knowledge', 'design', 'quote', 'appointment', 'onsite', 'progress']) {
@@ -284,6 +371,23 @@ async function main() {
     await sleep(200);
     await checkNoOverflow('375 初始 ' + id);
   }
+  await click('[data-open-workspace]', '375 打开方案抽屉');
+  await waitFor("!document.getElementById('workspace-drawer').hidden", '375 drawer open');
+  await checkNoOverflow('375 方案抽屉');
+  await click('#workspace-drawer [data-ws-close]', '375 关闭方案抽屉');
+  await evaluate("B18.actions.switchTemplate('kitchen')");
+  for (const id of ['design', 'quote', 'onsite', 'progress']) {
+    await goto('#/' + id);
+    await sleep(200);
+    await checkNoOverflow('375 扩展 ' + id);
+  }
+  await goto('#/quote');
+  await shot('14-mobile-kitchen-quote');
+  await click('[data-open-library]', '375 打开项目库');
+  await waitFor("!document.getElementById('item-picker').hidden", '375 picker open');
+  await checkNoOverflow('375 项目库抽屉');
+  await click('#item-picker [data-picker-close]', '375 关闭项目库');
+  await evaluate('B18.actions.restoreOfficialSample()');
   await shot('11-mobile-quote-empty');
   // 375 视图：完成态
   await evaluate(`(function(){
