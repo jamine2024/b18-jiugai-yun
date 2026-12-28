@@ -156,6 +156,27 @@
   letter-spacing: -.01em;
 }
 .case-source { margin: 12px 0 0; color: rgba(248, 244, 234, .48); font-size: 11px; line-height: 1.5; }
+.case-extra {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(248, 244, 234, .13);
+  color: #f0e5d3;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.case-extra span {
+  display: inline-flex;
+  padding: 1px 7px;
+  border: 1px solid rgba(248, 244, 234, .28);
+  border-radius: 999px;
+  color: #f4e8d2;
+  font-size: 10.5px;
+  letter-spacing: .08em;
+}
 
 /* 知识问答 */
 .know-qa {
@@ -178,6 +199,36 @@
   letter-spacing: .01em;
 }
 .qa-head .b18-badge { flex: none; margin-top: 4px; }
+.qa-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 16px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper-2);
+  width: fit-content;
+  max-width: 100%;
+}
+.qa-group {
+  border: 0;
+  background: transparent;
+  border-radius: 999px;
+  padding: 7px 14px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: background .16s ease, color .16s ease, box-shadow .16s ease;
+}
+.qa-group:hover { color: var(--ink); }
+.qa-group.is-active {
+  background: var(--brand);
+  color: #fffdf9;
+  box-shadow: 0 5px 14px rgba(47, 92, 77, .2);
+}
 .qa-layout {
   display: grid;
   grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr);
@@ -273,6 +324,7 @@
   font-size: 11px;
   white-space: nowrap;
 }
+.qa-answer-tag.is-demo { border-color: #e3c9b9; background: var(--clay-soft); color: var(--clay); }
 .qa-answer-title {
   margin: 0 0 12px;
   font-family: var(--font-serif);
