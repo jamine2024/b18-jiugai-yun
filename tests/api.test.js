@@ -70,7 +70,12 @@ async function guestAct(action, args) {
 
 test('健康检查 + 登录：只有 3 个独立员工账号（密码 b18demo）；旧 customer 与访客不能登录；未登录 401', async () => {
   const h = await api('GET', '/api/health');
-  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.9.1');
+  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.10.0');
+  // v1.10：/api/health 的 version 取自已加载引擎（与 contract.js 同源），并带 engineAt（脚本最近一次重编译的时间戳）
+  const contractSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'js', 'contract.js'), 'utf8');
+  ok(contractSrc.includes("B18.version = '" + h.body.version + "'"), '/api/health 版本 = contract.js 的 B18.version');
+  eq(h.body.version, require('../package.json').version, '/api/health 版本 = package.json');
+  ok(typeof h.body.engineAt === 'number' && h.body.engineAt > 0, '/api/health 带 engineAt');
   eq((await api('POST', '/api/auth/login', { username: 'customer', password: 'b18demo' })).status, 401, 'v1.6 的 customer 账号已不存在');
   eq((await api('POST', '/api/auth/login', { username: 'guest', password: 'b18demo' })).status, 401, '访客不能登录管理系统');
   eq((await api('POST', '/api/auth/login', { username: 'sales', password: 'wrong' })).status, 401);
@@ -322,10 +327,12 @@ test('管理系统 · 现场核查：出具核查单 → 双方确认 → 更新
   eq(sumIssued.body.orders[0].onsite.agreed, true);
   eq(sumIssued.body.orders[0].onsite.ready, true, '摘要：双方确认已齐');
   eq(sumIssued.body.orders[0].onsite.confirmed, false);
-  // 管理员只读：不能出具 / 撤回 / 确认（403）
-  eq((await api('POST', '/api/actions', { id: ctx.id, action: 'issueOnsiteReport', args: [] }, ctx.admin)).status, 403);
-  eq((await api('POST', '/api/actions', { id: ctx.id, action: 'revokeOnsiteReport', args: [] }, ctx.admin)).status, 403);
-  eq((await api('POST', '/api/actions', { id: ctx.id, action: 'confirmOnsite', args: [] }, ctx.admin)).status, 403);
+  // v1.10：管理员可代行工程管家 —— 不再 403。拿一个不存在的核查项验证「过了权限门、进到业务校验」：
+  // 返回 200 + ok:false + 业务错误（不落库、不记流水，不影响后面的流水断言）。
+  r = await api('POST', '/api/actions', { id: ctx.id, action: 'setOnsiteCheck', args: ['no_such_check', { status: 'ok' }] }, ctx.admin);
+  eq(r.status, 200, '管理员调工程管家动作不再 403');
+  eq(r.body.ok, false);
+  ok(/没有这个核查项/.test(r.body.error), r.body.error);
   // 工程管家：双方确认并更新报价
   r = await act(ctx.manager, ctx.id, 'confirmOnsite', []);
   eq(r.body.ok, true);
@@ -508,13 +515,15 @@ test('管理员权限：只读查看汇总 / 订单 / 账号，可确定预约�
   deep(acc.body.accounts.map((a) => a.username), ['sales', 'manager', 'admin']);
   deep(acc.body.accounts.map((a) => a.role), ['sales', 'manager', 'admin']);
   ok(acc.body.accounts.every((a) => a.name && !('password_hash' in a) && !('salt' in a)), '账号列表不含密码散列与盐');
-  const probes = [
-    ['confirmOnsite', []], ['startNode', ['kickoff']], ['createContract', []],
-    ['toggleWorkItem', ['kickoff', 'site']], ['orderPurchase', ['mat-paint']], ['acceptBuild', [{ by: 'x' }]]
+  // v1.10：管理员不再只读 —— 员工动作（现场核查 / 合同 / 施工 / 验收）都能代行；
+  // 但客户专属动作（配色 / 暂估 / 下单 / 预约 / 补价）仍只在客户系统由访客做，管理员调仍 403。
+  const custProbes = [
+    ['placeOrder', []], ['applyScope', [{}]], ['bookAppointment', [{}]], ['updateItem', ['paint', { qty: 1 }]],
+    ['generateEstimate', []], ['refreshOrder', []], ['selectScheme', ['cream']], ['cancelAppointment', []], ['toggleApptPrep', ['floor']]
   ];
-  for (const p of probes) {
+  for (const p of custProbes) {
     const r = await api('POST', '/api/actions', { id: ctx.id, action: p[0], args: p[1] }, ctx.admin);
-    eq(r.status, 403, '管理员不能执行 ' + p[0]);
+    eq(r.status, 403, '管理员不能代做客户动作 ' + p[0]);
   }
   eq((await api('POST', '/api/actions', { id: ctx.id, action: 'noSuchAction', args: [] }, ctx.admin)).status, 403);
   eq((await api('POST', '/api/actions', { id: ctx.id, action: 'noSuchAction', args: [] }, ctx.manager)).status, 403, '未知动作 403');
@@ -530,6 +539,15 @@ test('管理员权限：只读查看汇总 / 订单 / 账号，可确定预约�
   for (const a of ['acceptBuild', 'finishNode', 'startNode', 'orderPurchase', 'receivePurchase', 'acceptPurchase']) {
     ok(names.indexOf(a) >= 0, '最近 30 条动态包含 ' + a);
   }
+  // v1.10：管理员代行装修业务员 / 工程管家的真实写入 —— 施工日志（工程管家动作）+ 合同（已有合同幂等返回单号）
+  const jr = await act(ctx.admin, ctx.id, 'addJournal', ['管理员代行：竣工验收完成，资料已归档']);
+  eq(jr.body.ok, true, '管理员可代行工程管家：施工日志');
+  ok(jr.body.state.journal.some((j) => j.text.indexOf('管理员代行') === 0), '管理员日志已写入 state');
+  const cr = await act(ctx.admin, ctx.id, 'createContract', []);
+  eq(cr.body.ok, true, '管理员可代行装修业务员：已有合同时幂等返回单号');
+  eq(cr.body.result.code, jr.body.state.contract.code, '不重复生成合同');
+  const ev2 = await api('GET', '/api/events', undefined, ctx.sales);
+  ok(ev2.body.events[0].action === 'createContract' && ev2.body.events[0].actor === 'admin' && ev2.body.events[0].role === 'admin', '管理员代行的动作按登录账号记流水');
 });
 
 test('持久化：同一个 SQLite 文件用新服务实例读取，共用访客的订单、合同与验收仍在', async () => {
@@ -621,6 +639,174 @@ test('退出登录：logout 清 Cookie 并删会话，旧 Cookie 立即失效；
   eq((await api('GET', '/api/auth/me', undefined, cookie)).status, 401, '旧 Cookie 退出后立即失效');
   eq((await api('GET', '/api/summary', undefined, cookie)).status, 401);
   eq((await api('GET', '/api/summary', undefined, ctx.sales)).status, 200, '其他会话不受影响');
+});
+
+test('v1.10 0 元订单与管理员代行：¥0 不能下单 → 补价 → refreshOrder；管理员走通现场核查录入 → 出具 → 双方确认 → 合同 → 施工记录 → 回退', async () => {
+  const f = path.join(tmpDir, 'v110.db');
+  const d = open(f);
+  seed.seed(d);
+  const srv = createServer(d);
+  await new Promise((res) => srv.listen(0, '127.0.0.1', res));
+  const b = 'http://127.0.0.1:' + srv.address().port;
+  async function call2(method, p2, body, cookie) {
+    const headers = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (cookie) headers['Cookie'] = cookie;
+    const res = await fetch(b + p2, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const text = await res.text();
+    let j = null;
+    try { j = text ? JSON.parse(text) : null; } catch (e) { j = null; }
+    return { status: res.status, body: j || {}, setCookie: res.headers.getSetCookie ? res.headers.getSetCookie() : [] };
+  }
+  async function g2(action, args) { const r = await call2('POST', '/api/guest/actions', { action, args: args || [] }); eq(r.status, 200, 'guest ' + action + ' → 200'); return r.body; }
+  async function login2(u) { const r = await call2('POST', '/api/auth/login', { username: u, password: 'b18demo' }); eq(r.status, 200, '登录 ' + u); return (r.setCookie[0] || '').split(';')[0]; }
+  let oid = 0;
+  async function act2(cookie, action, args) { const r = await call2('POST', '/api/actions', { id: oid, action, args: args || [] }, cookie); eq(r.status, 200, 'admin ' + action + ' → 200（不再 403）'); return r.body; }
+  try {
+    const gs0 = await call2('GET', '/api/guest/state');
+    oid = gs0.body.id;
+    eq(gs0.body.state.order, null);
+    // 1) 扩展模板 bedroom：数量有、单价全空
+    let r = await g2('switchTemplate', ['bedroom']);
+    eq(r.ok, true);
+    eq(r.state.templateId, 'bedroom');
+    eq(r.state.customItems.length, 6);
+    ok(r.state.customItems.every((x) => x.price == null), 'bedroom 模板 6 项单价留空');
+    // 2) 合计 ¥0 不能下单
+    r = await g2('placeOrder', []);
+    eq(r.ok, false, 'v1.10：合计 ¥0 不能下单');
+    ok(/暂估合计为 ¥0/.test(r.error), r.error);
+    ok(!r.state.order, '没有生成订单');
+    // 3) 模拟老版本留下的 0 元订单（DD-20261228-1053）：把算好的 state 交给 /api/guest/sync 落库
+    const zeroState = JSON.parse(JSON.stringify(r.state));
+    zeroState.order = { code: 'DD-20261228-1053', at: Date.now(), total: 0 };
+    const sy = await call2('POST', '/api/guest/sync', { action: 'placeOrder', state: zeroState, undo: null });
+    eq(sy.status, 200); eq(sy.body.ok, true);
+    let gs = await call2('GET', '/api/guest/state');
+    eq(gs.body.state.order.total, 0, '0 元订单已落库');
+    // 4) 暂估还是 0：refreshOrder 拒绝
+    r = await g2('refreshOrder', []);
+    eq(r.ok, false);
+    ok(/还是 ¥0/.test(r.error), r.error);
+    // 5) 给第一项填单价 → 暂估 > 0，但下单金额仍冻结 0
+    const item0 = gs.body.state.customItems[0];
+    r = await g2('updateCustomItem', [item0.id, { price: 50 }]);
+    eq(r.ok, true);
+    eq(r.state.order.total, 0, '填单价不改已冻结的下单金额');
+    // 6) refreshOrder：0 → qty × 50
+    r = await g2('refreshOrder', []);
+    eq(r.ok, true, 'v1.10：0 元订单补价成功');
+    eq(r.state.order.total, Math.round(item0.qty * 50 * 100) / 100);
+    eq(r.state.order.code, 'DD-20261228-1053', '单号不变');
+    // 7) 幂等
+    r = await g2('refreshOrder', []);
+    eq(r.ok, true);
+    eq(r.result.unchanged, true);
+
+    // 8) 管理员登录：可代行工程管家 —— 现场核查录入
+    const adminCk = await login2('admin');
+    const total = Math.round(item0.qty * 50 * 100) / 100;
+    const det = await call2('GET', '/api/orders/' + oid, undefined, adminCk);
+    eq(det.body.state.order.total, total);
+    ok(det.body.undo && typeof det.body.undo.depth === 'number', '详情带 undo 栈信息（回退上一步用）');
+    let a = await act2(adminCk, 'setOnsiteInfo', [{ date: '2026-12-29', weather: 'sunny', people: '张工、业主', startDate: '2026-12-30' }]);
+    eq(a.ok, true); eq(a.state.onsiteInfo.weather, 'sunny'); eq(a.state.onsiteInfo.date, '2026-12-29');
+    a = await act2(adminCk, 'setOnsiteCheck', ['door', { status: 'fix', note: '门套受潮' }]);
+    eq(a.ok, true);
+    eq(a.state.onsiteChecks.door.status, 'fix');
+    eq(a.state.onsiteChecks.door.note, '门套受潮');
+    a = await act2(adminCk, 'addSiteMeasure', [{ name: '墙面粉化面积', qty: 12, unit: '平方米', note: '客厅' }]);
+    eq(a.ok, true); eq(a.state.onsiteMeasures.length, 1);
+    const mid = a.state.onsiteMeasures[0].id;
+    a = await act2(adminCk, 'removeSiteMeasure', [mid]);
+    eq(a.ok, true); eq(a.state.onsiteMeasures.length, 0);
+    a = await act2(adminCk, 'addSiteIssue', [{ title: '门口墙皮起鼓', place: '卫生间门口', level: 'important', note: '' }]);
+    eq(a.ok, true); eq(a.state.onsiteIssues.length, 1);
+    eq(a.state.onsiteIssues[0].status, 'open');
+    const iid = a.state.onsiteIssues[0].id;
+    a = await act2(adminCk, 'setSiteIssueStatus', [iid, 'fixed']);
+    eq(a.ok, true); eq(a.state.onsiteIssues[0].status, 'fixed');
+    a = await act2(adminCk, 'removeSiteIssue', [iid]);
+    eq(a.ok, true); eq(a.state.onsiteIssues.length, 0);
+
+    // 9) 核查表还缺 3 项 → 出具被业务校验拒绝（不是 403）；一键标正常后可出具
+    a = await act2(adminCk, 'issueOnsiteReport', [{ by: '管理员' }]);
+    eq(a.ok, false);
+    ok(/还有 3 项/.test(a.error), a.error);
+    a = await act2(adminCk, 'markOnsiteChecksOk', []);
+    eq(a.ok, true);
+    eq(a.state.onsiteChecks.electric.status, 'ok');
+    a = await act2(adminCk, 'issueOnsiteReport', [{ by: '管理员', note: '现场已说明' }]);
+    eq(a.ok, true);
+    ok(/^HC-\d{8}-\d{4}$/.test(a.result.code), a.result.code);
+    eq(a.state.onsiteReport.issuedBy, '管理员');
+    eq(a.state.onsiteReport.note, '现场已说明');
+    eq(a.state.onsiteReport.quoteAfter, total, '扩展模板：出具只出预览，不改报价');
+
+    // 10) 双方确认：访客签业主 + 已说明；管理员代行工程管家签现场核查人；管理员确认并更新报价
+    r = await g2('setOnsiteSign', [{ owner: '王女士', agreed: true }]);
+    eq(r.ok, true);
+    a = await act2(adminCk, 'setOnsiteSign', [{ inspector: '张工' }]);
+    eq(a.ok, true);
+    a = await act2(adminCk, 'confirmOnsite', []);
+    eq(a.ok, true);
+    eq(a.state.onsiteConfirmed, true);
+    eq(a.state.build.nodes.length, 12);
+    ok(a.state.build.code && /^SG-/.test(a.state.build.code), '生成施工单 ' + a.state.build.code);
+
+    // 11) 合同：管理员代行装修业务员生成 + 乙方签字；访客签甲方 → 生效
+    a = await act2(adminCk, 'createContract', []);
+    eq(a.ok, true);
+    ok(/^HT-/.test(a.result.code), a.result.code);
+    eq(a.state.contract.amount, total);
+    r = await g2('signContract', ['owner', { name: '王女士', agree: true }]);
+    eq(r.ok, true);
+    eq(r.state.contract.status, 'draft', '只有甲方签字不生效');
+    a = await act2(adminCk, 'signContract', ['sales', { name: '管理员' }]);
+    eq(a.ok, true);
+    eq(a.state.contract.status, 'signed', 'v1.10：管理员可代行乙方签字');
+    eq(a.state.contract.signB.name, '管理员');
+
+    // 12) 施工：开始节点 / 勾选施工项 / 填报进度 / 节点计划；采购三态；材料消耗；单价；日报；日志
+    a = await act2(adminCk, 'startNode', ['kickoff']);
+    eq(a.ok, true);
+    a = await act2(adminCk, 'toggleWorkItem', ['kickoff', 'site']);
+    eq(a.ok, true);
+    a = await act2(adminCk, 'reportNodeProgress', ['kickoff', 40, '交底完成一半']);
+    eq(a.ok, true);
+    eq(a.state.build.nodes.find((n) => n.id === 'kickoff').progress, 40);
+    const nowD = new Date();
+    const ymd = (dt) => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
+    const day1 = ymd(nowD), day2 = ymd(new Date(nowD.getTime() + 86400000));
+    a = await act2(adminCk, 'setNodePlan', ['kickoff', day1, day2]);
+    eq(a.ok, true);
+    eq(a.state.build.nodes.find((n) => n.id === 'kickoff').planEnd, day2);
+    const pur = a.state.build.purchase[0];
+    ok(pur, '有采购项（由已定价行派生）');
+    a = await act2(adminCk, 'orderPurchase', [pur.id]); eq(a.ok, true);
+    a = await act2(adminCk, 'receivePurchase', [pur.id, pur.qty]); eq(a.ok, true);
+    a = await act2(adminCk, 'acceptPurchase', [pur.id]); eq(a.ok, true);
+    eq(a.state.build.purchase.find((x) => x.id === pur.id).status, 'accepted');
+    a = await act2(adminCk, 'addMaterialUse', [{ purchaseId: pur.id, date: day1, qty: 1 }]);
+    eq(a.ok, true); eq(a.state.build.materialUses.length, 1);
+    a = await act2(adminCk, 'setBuildRates', [{ labor: 300, equipment: 50, material: {} }]);
+    eq(a.ok, true); eq(a.state.build.rates.labor, 300);
+    a = await act2(adminCk, 'addDailyReport', [{ date: day1, weather: 'sunny', trade: '水电', workers: 3, equipment: 1, work: '开槽布管', issue: '' }]);
+    eq(a.ok, true); eq(a.state.build.reports.length, 1);
+    a = await act2(adminCk, 'removeDailyReport', [a.state.build.reports[0].id]);
+    eq(a.ok, true); eq(a.state.build.reports.length, 0);
+    a = await act2(adminCk, 'addJournal', ['开工交底完成，已拍照留存']);
+    eq(a.ok, true); eq(a.state.journal.length, 1);
+
+    // 13) 回退上一步（undo 不分动作、按角色放行；服务端同一份 undo 栈）
+    a = await act2(adminCk, 'undo', []);
+    eq(a.ok, true);
+    eq(a.state.journal.length, 0, 'v1.10：管理端「回退上一步」撤销最近一次写入');
+    eq(a.state.build.materialUses.length, 1, '更早的写入保留');
+  } finally {
+    await new Promise((res) => srv.close(res));
+    d.close();
+  }
 });
 
 async function main() {

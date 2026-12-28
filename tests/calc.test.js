@@ -992,7 +992,7 @@ test('v1.6 八屏顺序：咨询 → 范围 → 风格配色 → 暂估 → 预�
   eq(B18.SCREEN_LIST[2].title, '风格与配色');
   deep(B18.STEP_ORDER, ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'contract', 'updated']);
   eq(B18.STEP_LABELS.scope, '已定范围');
-  eq(B18.version, '1.9.1');
+  eq(B18.version, '1.10.0');
   eq(B18.SCREEN_LIST[6].label, '合同');
   eq(B18.SCREEN_LIST[6].title, '合同签订');
   eq(B18.SCREEN_LIST[7].label, '施工');
@@ -1494,7 +1494,7 @@ test('v1.4 存储清洗：订单与施工单按白名单重建，未知节点 / 
 /* ================= v1.5：全屏上一步 / 多步回退 + 现场核查扩展 + 施工进度扩展 ================= */
 
 test('v1.6 版本与默认状态：version=5，新增 contract；12 道标准工序目录', () => {
-  eq(B18.version, '1.9.1');
+  eq(B18.version, '1.10.0');
   eq(B18.DEFAULT_STATE.version, 5);
   const s = B18.store.get();
   eq(s.version, 5);
@@ -2177,8 +2177,22 @@ test('v1.6 角色矩阵：默认客户，ACTIONS 白名单与越权文案', () =
     eq(B18.roles.can('manager', 'createContract'), false);
     eq(B18.roles.can('manager', 'bookAppointment'), false);
     eq(B18.roles.can('admin', 'confirmAppointment'), true, '管理员可确定预约并安排上门人员');
-    eq(B18.roles.can('admin', 'createContract'), false, '管理员其余业务动作只读');
-    eq(B18.roles.can('admin', 'confirmOnsite'), false);
+    // v1.10：管理员可代行装修业务员 / 工程管家的全部业务动作；客户专属动作仍只有 customer
+    eq(B18.roles.can('admin', 'createContract'), true, '管理员可代行装修业务员');
+    eq(B18.roles.can('admin', 'signContract'), true, '管理员可代行乙方签字');
+    eq(B18.roles.can('admin', 'confirmOnsite'), true, '管理员可代行工程管家');
+    eq(B18.roles.can('admin', 'issueOnsiteReport'), true);
+    eq(B18.roles.can('admin', 'setOnsiteCheck'), true);
+    eq(B18.roles.can('admin', 'orderPurchase'), true);
+    eq(B18.roles.can('admin', 'acceptBuild'), true);
+    eq(B18.roles.can('admin', 'placeOrder'), false, '客户专属动作管理员也不能代做');
+    eq(B18.roles.can('admin', 'applyScope'), false);
+    eq(B18.roles.can('admin', 'bookAppointment'), false);
+    eq(B18.roles.can('admin', 'selectScheme'), false);
+    eq(B18.roles.can('admin', 'updateItem'), false);
+    eq(B18.roles.can('customer', 'refreshOrder'), true, 'v1.10：0 元订单补价由客户发起');
+    eq(B18.roles.can('admin', 'refreshOrder'), false);
+    eq(B18.roles.can('manager', 'refreshOrder'), false);
     eq(B18.roles.can('customer', 'undo'), true, 'undo 不限角色');
     eq(B18.roles.need('confirmOnsite'), '工程管家');
     eq(B18.roles.need('issueOnsiteReport'), '工程管家');
@@ -2876,9 +2890,12 @@ test('v1.9 扩展模板：出具不自动加 120（quoteAfter = quoteBefore）�
   try {
     B18.session.role = 'customer';
     eq(B18.actions.switchTemplate('kitchen').ok, true);
+    // v1.10：先给一项填单价（合计 ¥0 时不能自动补单 / 进入更新报价）
+    eq(B18.actions.updateCustomItem(B18.store.get().customItems.find((x) => x.itemId === 'wall_paint').id, { price: 50 }).ok, true);
     eq(B18.actions.selectScheme('cream').ok, true);
     B18.session.role = 'manager';
     const before = B18.quote.totals(B18.store.get()).total;
+    ok(before > 0, 'kitchen 已填一项单价：合计 ' + before);
     fillOnsiteChecks();
     eq(B18.store.get().onsiteChecks.paint, undefined, '扩展模板不要求 officialOnly 的核查项');
     ok(B18.store.get().onsiteChecks.electric && B18.store.get().onsiteChecks.electric.status === 'ok', '扩展模板的 4 项常规核查已记录');
@@ -2937,6 +2954,152 @@ test('v1.9 扩展模板：出具不自动加 120（quoteAfter = quoteBefore）�
   // 单号不合格式的核查单视为没出具
   const B2 = boot(makeStorage({ [key]: JSON.stringify({ version: 5, onsiteReport: { code: 'HC-bad', checks: [] } }) }));
   eq(B2.store.get().onsiteReport, null);
+});
+
+test('v1.10 0 元订单：placeOrder 拒绝 ¥0；填单价后可下单；已存在的 0 元订单 refreshOrder 补价', () => {
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    B18.actions.resetDemo();
+    eq(B18.actions.switchTemplate('bedroom').ok, true);
+    eq(B18.quote.totals(B18.store.get()).total, 0, 'bedroom 模板单价全空 → 合计 0');
+    let r = B18.actions.placeOrder();
+    eq(r.ok, false, 'v1.10：合计 ¥0 不能下单');
+    ok(/暂估合计为 ¥0/.test(r.error), r.error);
+    eq(B18.store.get().order, null, '没有生成订单');
+    // 填上单价 → 可下单（额度 = qty × 10）
+    B18.store.get().customItems.forEach((it) => { eq(B18.actions.updateCustomItem(it.id, { price: 10 }).ok, true); });
+    const total = B18.quote.totals(B18.store.get()).total;
+    ok(total > 0);
+    r = B18.actions.placeOrder();
+    eq(r.ok, true);
+    eq(B18.store.get().order.total, total);
+    eq(B18.actions.refreshOrder().unchanged, true, '正价订单 refreshOrder 不改金额');
+    // 老数据：0 元订单 + 暂估已有价 → refreshOrder 0 → 合计
+    B18.actions.resetDemo();
+    eq(B18.actions.switchTemplate('bedroom').ok, true);
+    B18.store.patch({ order: { code: 'DD-20261228-1053', at: Date.now(), total: 0 } });
+    r = B18.actions.refreshOrder();
+    eq(r.ok, false, '暂估还是 0 时不能补价');
+    ok(/还是 ¥0/.test(r.error), r.error);
+    const first = B18.store.get().customItems[0];
+    eq(B18.actions.updateCustomItem(first.id, { price: 50 }).ok, true);
+    const t2 = B18.quote.totals(B18.store.get()).total;
+    eq(B18.store.get().order.total, 0, '填单价不改已冻结的下单金额');
+    r = B18.actions.refreshOrder();
+    eq(r.ok, true, 'v1.10：refreshOrder 补价成功');
+    eq(r.from, 0);
+    eq(r.total, t2);
+    eq(B18.store.get().order.code, 'DD-20261228-1053', '单号不变');
+    eq(B18.store.get().order.total, t2);
+    eq(B18.actions.refreshOrder().unchanged, true, '已补价后再点幂等');
+    ok(B18.store.get().history.some((e) => e.type === 'order_refreshed'), '流水记 order_refreshed');
+    // 角色：refreshOrder 只给客户（员工 / 管理员不能调）
+    B18.session.role = 'admin';
+    eq(B18.roles.can('admin', 'refreshOrder'), false);
+    eq(B18.roles.can('manager', 'refreshOrder'), false);
+    eq(B18.roles.can('sales', 'refreshOrder'), false);
+    eq(B18.roles.can('customer', 'refreshOrder'), true);
+    // 访客（customer）走 /api/guest/actions 白名单：ACTIONS 里列了 refreshOrder
+    ok(B18.roles.ACTIONS.refreshOrder.length === 1 && B18.roles.ACTIONS.refreshOrder[0] === 'customer');
+  } finally {
+    B18.session.role = 'customer';
+    autoRole.on = true;
+  }
+});
+
+test('v1.10 管理员代行：can() 对员工动作放行、客户动作不放行；signContract 乙方接受管理员', () => {
+  autoRole.on = false;
+  try {
+    // 员工动作：含 manager / sales 的列表
+    ['confirmOnsite', 'issueOnsiteReport', 'revokeOnsiteReport', 'markOnsiteChecksOk', 'setOnsiteSign', 'setOnsiteInfo', 'setOnsiteCheck',
+      'addSiteMeasure', 'removeSiteMeasure', 'addSiteIssue', 'setSiteIssueStatus', 'removeSiteIssue', 'orderPurchase', 'receivePurchase',
+      'acceptPurchase', 'startNode', 'finishNode', 'toggleWorkItem', 'acceptBuild', 'reportNodeProgress', 'setNodePlan', 'addDailyReport',
+      'removeDailyReport', 'addMaterialUse', 'removeMaterialUse', 'setBuildRates', 'addJournal', 'createContract', 'signContract', 'confirmAppointment'
+    ].forEach((a) => eq(B18.roles.can('admin', a), true, 'admin 可代行 ' + a));
+    // 客户专属：不放行
+    ['selectScheme', 'setPrimaryColor', 'toggleCompareColor', 'toggleFavorite', 'selectStyle', 'applyScope', 'saveConsult', 'markLearned',
+      'generateEstimate', 'switchTemplate', 'restoreOfficialSample', 'addLibraryItem', 'updateItem', 'updateCustomItem', 'resetOfficialItem',
+      'removeCustomItem', 'placeOrder', 'refreshOrder', 'bookAppointment', 'cancelAppointment', 'toggleApptPrep'
+    ].forEach((a) => eq(B18.roles.can('admin', a), false, 'admin 不能代做客户动作 ' + a));
+    eq(B18.roles.can('manager', 'createContract'), false, '工程管家仍不能生成合同');
+    eq(B18.roles.can('sales', 'issueOnsiteReport'), false, '业务员仍不能出具核查单');
+    // 乙方签字：管理员在管理端点「乙方签字」要能过 signContract 的内部角色校验
+    B18.actions.resetDemo();
+    officialReady();
+    B18.session.role = 'customer';
+    B18.session.role = 'manager';
+    eq(confirmOnsiteFlow().ok, true);
+    B18.session.role = 'sales';
+    eq(B18.actions.createContract().ok, true);
+    B18.session.role = 'customer';
+    eq(B18.actions.signContract('owner', { name: '王女士', agree: true }).ok, true);
+    B18.session.role = 'admin';
+    const sr = B18.actions.signContract('sales', { name: '管理员' });
+    eq(sr.ok, true, 'v1.10：管理员代行乙方签字');
+    eq(sr.signed, true);
+    eq(B18.store.get().contract.status, 'signed');
+    eq(B18.store.get().contract.signB.name, '管理员');
+    // 管理员仍不能签甲方
+    B18.actions.resetDemo();
+    officialReady();
+    B18.session.role = 'customer';
+    B18.session.role = 'manager';
+    eq(confirmOnsiteFlow().ok, true);
+    B18.session.role = 'sales';
+    eq(B18.actions.createContract().ok, true);
+    B18.session.role = 'admin';
+    const own = B18.actions.signContract('owner', { name: '管理员', agree: true });
+    eq(own.ok, false, '甲方签字仍只能客户');
+    ok(/甲方签字需由客户完成/.test(own.error), own.error);
+    // undo 不分角色（管理端「回退上一步」）
+    eq(B18.roles.can('admin', 'undo'), true);
+  } finally {
+    B18.session.role = 'customer';
+    autoRole.on = true;
+  }
+});
+
+test('v1.10 0 元订单：没下单且合计 ¥0 时不能「双方确认并更新报价」；下单金额 ¥0 时不能生成合同', () => {
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    B18.actions.resetDemo();
+    eq(B18.actions.switchTemplate('bedroom').ok, true);
+    B18.session.role = 'manager';
+    fillOnsiteChecks();
+    eq(B18.actions.issueOnsiteReport().ok, true);
+    signOnsiteBoth();
+    let r = B18.actions.confirmOnsite();
+    eq(r.ok, false, '没下单 + 合计 ¥0：确认更新报价被拒');
+    ok(/暂估合计为 ¥0/.test(r.error), r.error);
+    eq(B18.store.get().order, null, '没有补出 0 元订单');
+    eq(B18.store.get().build, null, '没有生成施工单');
+    // 客户填一项单价 → 再确认成功
+    B18.session.role = 'customer';
+    eq(B18.actions.updateCustomItem(B18.store.get().customItems[0].id, { price: 50 }).ok, true);
+    B18.session.role = 'manager';
+    r = B18.actions.confirmOnsite();
+    eq(r.ok, true);
+    ok(B18.store.get().order.total > 0, '补出的订单金额 > 0');
+    // 老数据：已现场确认、下单金额 0 → 不能生成 0 元合同；客户 refreshOrder 补价后可以
+    B18.store.patch({ order: { code: B18.store.get().order.code, at: Date.now(), total: 0 } });
+    B18.session.role = 'sales';
+    r = B18.actions.createContract();
+    eq(r.ok, false, '下单金额 ¥0：不能生成 0 元合同');
+    ok(/下单金额为 ¥0/.test(r.error), r.error);
+    B18.session.role = 'customer';
+    r = B18.actions.refreshOrder();
+    eq(r.ok, true, '现场确认后、合同前：仍可 refreshOrder 补价');
+    ok(r.total > 0);
+    B18.session.role = 'sales';
+    r = B18.actions.createContract();
+    eq(r.ok, true, '补价后可生成合同');
+    eq(B18.store.get().contract.amount, B18.store.get().order.total);
+  } finally {
+    B18.session.role = 'customer';
+    autoRole.on = true;
+  }
 });
 
 console.log('\n' + passed + ' test groups passed, ' + assertions + ' assertions.');

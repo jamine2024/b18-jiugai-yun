@@ -186,3 +186,36 @@
   .admin-feed li { grid-template-columns: auto 1fr; }
   .admin-feed li > span:nth-child(3) { grid-column: 1 / -1; }
 }
+
+/* ---------- v1.10：详情页头流程条 / 回退 / 现场核查录入 / 施工记录 ---------- */
+.admin-detail-ops { flex: none; display: flex; gap: 8px; align-items: center; }
+.admin-flow { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.admin-flow li { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 4px; border-radius: 999px; border: 1px solid var(--line); background: var(--paper-2); font-size: 12.5px; color: var(--muted); }
+.admin-flow-idx { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--bg-deep); font-size: 11px; color: var(--ink-2); }
+.admin-flow li.is-done { border-color: rgba(47, 107, 85, .4); color: var(--ok); background: var(--ok-bg); }
+.admin-flow li.is-done .admin-flow-idx { background: var(--ok); color: #fff; }
+.admin-flow li.is-current { border-color: var(--brand); color: var(--brand-600); background: var(--brand-soft); font-weight: 600; }
+.admin-flow li.is-current .admin-flow-idx { background: var(--brand); color: #fff; }
+.onsite-edit { border: 1px dashed var(--line-strong); border-radius: 12px; padding: 4px 12px 12px; margin: 6px 0 14px; background: var(--paper-2); }
+.admin-checks { display: flex; flex-direction: column; gap: 8px; }
+.admin-check-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.admin-check-name { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; }
+.admin-check-name strong { font-size: 13.5px; font-weight: 600; }
+.admin-check-name small { color: var(--muted); font-size: 12px; }
+.admin-check-opts { display: flex; flex-wrap: wrap; gap: 4px 10px; flex: none; }
+.admin-radio { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--ink-2); white-space: nowrap; }
+.admin-check-note { flex: 1 1 160px; width: auto; height: 32px; font-size: 13px; }
+.admin-mini-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.admin-mini-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-size: 13px; }
+.admin-mini-list li > span:first-child { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.admin-mini-ops { display: inline-flex; gap: 6px; flex: none; }
+.admin-repair-preview { align-self: center; font-size: 12.5px; color: var(--brand-600); }
+.admin-node-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.admin-node-plan-edit { margin-top: 6px; }
+.admin-node-plan-edit summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.admin-node-plan-edit .admin-form-row { margin-top: 6px; }
+@media (max-width: 760px) {
+  .admin-detail-head { flex-wrap: wrap; align-items: flex-start; }
+  .admin-check-opts { flex: 1 1 100%; }
+  .admin-check-note { flex: 1 1 100%; }
+}

@@ -289,7 +289,36 @@ async function main() {
   ok((await text('[data-card="onsite"]')).includes('未出具核查单'), '现场核查卡：阶段未出具核查单');
   ok(await evaluate(q('[data-card="onsite"] [data-action="issueOnsiteReport"]') + '.disabled === true'), '未填全核查表：出具核查单禁用');
   ok(await evaluate('!document.querySelector(\'[data-card="onsite"] [data-action="confirmOnsite"]\')'), '未出具核查单：还没有「双方确认并更新报价」按钮');
+  // v1.10：页头流程条 + 阶段派生 + 「↺ 回退上一步」
+  ok(await evaluate('document.querySelector(\'[data-admin-flow] [data-flow-step="onsite"]\').classList.contains("is-current")'), 'v1.10：页头 4 步条（现场核查 → 合同签订 → 采购施工 → 竣工验收）当前在第 1 步');
+  ok((await text('[data-detail-stage]')) === '待现场核查', 'v1.10：流程阶段按状态派生 → 待现场核查');
+  ok(!!(await evaluate('document.querySelector(\'[data-action="undo"]\')')), 'v1.10：详情页头有「↺ 回退上一步」按钮');
+  // v1.10：管理端现场核查录入区（未出具前可编辑）：现场信息 / 核查表 8 行 / 实测 / 待整改 / 官方修补预览
+  ok(await evaluate('!!document.querySelector("[data-onsite-editor]")'), 'v1.10：工地详情有现场核查录入区');
+  ok((await evaluate('document.querySelectorAll("[data-onsite-check-row]").length')) === 8, 'v1.10：官方模板 8 行核查表每行可录结论');
+  ok((await evaluate('document.querySelectorAll("[data-onsite-info]").length')) === 4, 'v1.10：现场信息 4 个字段（核查日期 / 天气 / 在场人员 / 可施工日期）');
+  ok(await evaluate('!!document.querySelector("[data-onsite-check=\\"paint\\"][value=\\"fix\\"]")'), 'v1.10：核查表每行三态（正常 / 需处理 / 不涉及）');
+  ok(await evaluate('!!document.getElementById("admin-repair-qty") && !!document.getElementById("admin-repair-price") && document.getElementById("admin-repair-preview").innerText.indexOf("¥3 × 40 = ¥120.00") >= 0'), 'v1.10：官方样例修补面积 / 单价 + 预览 ¥3 × 40 = ¥120.00');
   await shot('a04-admin-site-pre-onsite');
+  // 点「需处理」radio → change → setOnsiteCheck 落库
+  await click('[data-onsite-check="paint"][value="fix"]', '核查表：墙面涂刷 → 需处理');
+  await waitFor('fetch("/api/orders/' + orderId + '",{credentials:"same-origin"}).then(function(r){return r.json()}).then(function(j){return j.state.onsiteChecks.paint && j.state.onsiteChecks.paint.status === "fix"})', 'check paint fix saved');
+  ok(true, 'v1.10：管理端点选「需处理」→ setOnsiteCheck 落库（不用再一键全正常）');
+  ok(await evaluate('document.querySelector(\'[data-onsite-check="paint"][value="fix"]\').checked === true'), 'v1.10：重渲染后「需处理」保持选中');
+  // 现场实测：添加一条
+  await evaluate('(function(){document.getElementById("admin-measure-name").value="墙面粉化面积";document.getElementById("admin-measure-qty").value="12";return true;})()');
+  await click('[data-action="addSiteMeasure"]', '添加现场实测');
+  await waitFor('!!document.querySelector("[data-onsite-measure]")', 'measure added');
+  ok((await text('[data-onsite-measure-count]')).includes('1 / 12'), 'v1.10：现场实测 1 / 12');
+  // 待整改：添加一条 → 标为已整改
+  await evaluate('(function(){document.getElementById("admin-issue-title").value="门口墙皮起鼓";document.getElementById("admin-issue-place").value="卫生间门口";return true;})()');
+  await click('[data-action="addSiteIssue"]', '添加待整改');
+  await waitFor('!!document.querySelector("[data-onsite-issue]")', 'issue added');
+  ok((await text('[data-onsite-issue-count]')).includes('1 / 10'), 'v1.10：待整改 1 / 10');
+  ok((await text('[data-onsite-issue]')).includes('门口墙皮起鼓') && (await text('[data-onsite-issue]')).includes('待整改'), 'v1.10：待整改项显示描述与状态');
+  await click('[data-onsite-issue] [data-action="setSiteIssueStatus"]', '待整改：标为已整改');
+  await waitFor('!!document.querySelector("[data-onsite-issue-state=\\"fixed\\"]")', 'issue fixed');
+  ok(true, 'v1.10：待整改项可标为已整改');
   await click('[data-card="onsite"] [data-action="markOnsiteChecksOk"]', '未记录项全部标为正常');
   await waitFor(q('[data-card="onsite"]') + '.innerText.indexOf("核查结论 8 / 8 项") >= 0', '8 checks recorded');
   await click('[data-card="onsite"] [data-action="issueOnsiteReport"]', '出具核查单');
@@ -297,6 +326,8 @@ async function main() {
   const issuedTxt = await text('[data-card="onsite"]');
   ok(issuedTxt.includes('已出具 · 待双方确认') && /HC-\d{8}-\d{4}/.test(issuedTxt), '已出具核查单：HC 单号 + 待双方确认');
   ok(issuedTxt.includes('¥960.00 → ¥1,080.00'), '核查单摘要：报价 960 → 1,080');
+  ok(await evaluate('!document.querySelector("[data-onsite-editor]")'), 'v1.10：出具核查单后录入区锁定（不再显示编辑器）');
+  ok(issuedTxt.includes('实测 1 条') && issuedTxt.includes('待整改 1 条'), 'v1.10：核查单摘要带实测 / 待整改条数（1 条 / 1 条）');
   ok(await evaluate(q('[data-card="onsite"] [data-action="confirmOnsite"]') + '.disabled === true'), '缺双方确认：更新报价仍禁用');
   ok((await text('[data-card="onsite"]')).includes('待业主 / 委托人确认') && (await text('[data-card="onsite"]')).includes('待现场核查人确认'), '禁用原因逐条列出');
   await shot('a04b-admin-site-report-issued');
@@ -310,6 +341,8 @@ async function main() {
   await click('[data-action="confirmOnsite"]', '双方确认并更新报价');
   await waitFor(q('[data-card="onsite"]') + '.innerText.indexOf("现场核查已确认") >= 0', 'onsite confirmed');
   await waitFor("!!document.querySelector('[data-node-count]')", 'nodes after onsite');
+  ok(await evaluate('document.querySelector(\'[data-admin-flow] [data-flow-step="onsite"]\').classList.contains("is-done") && document.querySelector(\'[data-admin-flow] [data-flow-step="contract"]\').classList.contains("is-current")'), 'v1.10：确认后页头 4 步条：现场核查 ✓ → 合同签订进行中');
+  ok((await text('[data-detail-stage]')) === '待生成合同', 'v1.10：确认后阶段 → 待生成合同');
   ok((await evaluate('document.querySelectorAll(".admin-node[data-node]").length')) === 12, '施工单 12 道标准工序');
   ok((await text('[data-node-count]')).includes('0 / 12'), '工序计数 0 / 12');
   const startKickoff = q('[data-node="kickoff"] [data-action="startNode"]');
@@ -363,7 +396,7 @@ async function main() {
   await click('[data-open-site="' + orderId + '"]', 'open site detail 2');
   await waitFor("!!document.querySelector('[data-node-count]')", 'site detail 2');
   ok(await evaluate(startKickoff + '.disabled === true'), '业务员在工地详情：开始施工禁用');
-  ok((await evaluate(startKickoff + '.title')).includes('仅「工程管家」可操作'), '业务员禁用原因：仅「工程管家」可操作');
+  ok((await evaluate(startKickoff + '.title')).includes('仅「工程管家 / 管理员」可操作'), '业务员禁用原因：仅「工程管家 / 管理员」可操作（v1.10：管理员可代行）');
   ok((await text('[data-card="contract"]')).includes('已生效'), '详情页合同卡显示已生效');
   await shot('a08-admin-site-signed-sales-view');
   await click('[data-logout]', 'sales logout 3');
@@ -424,6 +457,8 @@ async function main() {
   ok(await evaluate('!!document.querySelector("[data-role-matrix]")'), '账号页有角色权限矩阵');
   ok((await text('[data-role-matrix]')).includes('合同甲方签字'), '权限矩阵含合同甲方签字');
   ok((await text('[data-role-matrix]')).includes('安排 / 改派上门人员'), '权限矩阵含安排 / 改派上门人员');
+  ok((await text('#admin-main')).includes('管理员可代行装修业务员 / 工程管家的全部业务动作'), 'v1.10：权限矩阵说明管理员可代行员工动作');
+  ok((await text('[data-role-matrix]')).includes('回退上一步'), 'v1.10：权限矩阵含「回退上一步」');
   await shot('a12-admin-accounts');
   await click('[data-nav="materials"]', 'nav materials (admin)');
   await waitFor("!!document.querySelector('[data-material-table]')", 'materials table');
@@ -433,10 +468,21 @@ async function main() {
   await click('[data-open-site="' + orderId + '"]', 'open site detail (admin)');
   await waitFor("!!document.querySelector('[data-node-count]')", 'site detail (admin)');
   const startProtect = q('[data-node="protect"] [data-action="startNode"]');
-  ok(await evaluate(startProtect + '.disabled === true'), '管理员只读：开始施工按钮禁用');
-  ok((await evaluate(startProtect + '.title')).includes('仅「工程管家」可操作'), '管理员禁用原因：仅「工程管家」可操作');
-  ok(await evaluate(q('[data-purchase-row="mat-repair"] [data-action="orderPurchase"]') + '.disabled === true'), '管理员不能对采购项下单');
-  await shot('a13-admin-site-readonly');
+  // v1.10：管理员可代行装修业务员 / 工程管家的全部业务动作（不再只读）；客户动作仍只能客户系统访客做
+  ok(await evaluate(startProtect + '.disabled === false'), 'v1.10：管理员可代行工程管家 —— 开始施工按钮可点');
+  ok(await evaluate(q('[data-purchase-row="mat-repair"] [data-action="orderPurchase"]') + '.disabled === false'), 'v1.10：管理员可代行采购下单');
+  ok(await evaluate('!!document.querySelector("[data-card=\\"records\\"]")'), 'v1.10：工地详情有 ⑥ 施工记录区（日报 / 消耗 / 单价 / 日志）');
+  ok(await evaluate('!!document.getElementById("admin-journal-text") && !!document.getElementById("admin-report-work") && !!document.getElementById("admin-use-purchase")'), 'v1.10：施工记录区含施工日报 / 材料消耗 / 施工日志表单');
+  // 管理员代行写一条施工日志 → 刷新可见 → 「↺ 回退上一步」撤销
+  await evaluate('(function(){document.getElementById("admin-journal-text").value="管理员代行：竣工验收资料已归档";return true;})()');
+  await click('[data-card="records"] [data-action="addJournal"]', '管理员代行：记录施工日志');
+  await waitFor('!!document.querySelector("[data-journal-list]")', 'journal added');
+  ok((await text('[data-journal-count]')).includes('1'), 'v1.10：管理员可代行工程管家写施工日志');
+  ok(await evaluate(q('[data-action="undo"]') + '.disabled === false'), 'v1.10：有操作后「↺ 回退上一步」可点');
+  await click('[data-action="undo"]', '管理员：回退上一步');
+  await waitFor('!document.querySelector("[data-journal-list]")', 'journal undone');
+  ok(true, 'v1.10：管理端「回退上一步」撤销了刚才的施工日志');
+  await shot('a13-admin-site-admin-can-operate');
   await click('[data-logout]', 'admin logout');
   await waitFor("!!document.querySelector('#admin-login-form')", 'login after admin logout');
   ok(true, '全部角色退出后回到登录卡');

@@ -1,4 +1,4 @@
-# 旧改云 v1.9.1 · 演示后端与管理系统说明
+# 旧改云 v1.10.0 · 演示后端与管理系统说明
 
 演示后端在 `server/`，零 npm 依赖，需要 **Node ≥ 22.5**（`node:sqlite`）。它同时托管仓库根目录的静态文件和 `/api/*`：
 
@@ -61,7 +61,7 @@ events  (id, order_id, actor, role, action, at)
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/health` | 匿名：`{ ok:true, name:'b18-jiugai-yun', version:'1.9.1' }`；客户系统 `api.js` 用它判断是否联机 |
+| GET | `/api/health` | 匿名：`{ ok:true, name:'b18-jiugai-yun', version, engineAt }`；`version` 取自加载中的引擎 `B18.version`（与 `assets/js/contract.js` 同源，不再手写），`engineAt` 是 7 个前端脚本最近一次重编译的毫秒时间戳（v1.10）；客户系统 `api.js` 用它判断是否联机 |
 | GET | `/api/guest/state` | 返回访客共用订单 `{ ok, id, owner:true, code, state, undo:{depth,label} }`；没有订单就建 |
 | POST | `/api/guest/sync` | `{ action, state, undo? }`：客户端本地先算好的完整 state，不需要 `id`（固定写访客订单）。服务端先 `engine.can('customer', action)`（403 + 越权文案），再 `normalize(state)` 后落库并记事件（`guest / customer`）；`undo` 原样保存；返回 `{ ok:true, code }` |
 | POST | `/api/guest/actions` | `{ action, args }`：服务端以 `customer` 角色在访客订单上 `engine.runAction`（服务端权威执行）。角色不允许 403；业务校验失败 HTTP 200 + `{ ok:false, error }`；成功返回 `{ ok:true, result, state, undo, id }` 并写 events |
@@ -116,21 +116,24 @@ assets/js/catalog.js → contract.js → roles.js → data.js → calc.js → st
 - `normalize(state)`：boot 沙箱 → 写入 state → 再 boot 让 `store.read()` 走 `normalize` → 返回清洗后的 state 与订单号（`/api/guest/sync` 用）。
 - `analyze(storageJson)`：boot 沙箱 → `store.get()` + `calc.build.view(state)` + `calc.totals(state)` → 得 `{ state, undo, view, totals, summary }`。
 - `can(role, action)`：先用 `knownAction` 确认 `action` 是 `actions.js` 真实导出的名字（`roles.can()` 对未列出的动作默认放行，供 `undo / resetDemo` 使用；接口层不能把拼错或伪造的动作名放进来），再查 `roles.can()`。
+- **v1.10 热重载**：`SCRIPTS` 不再在 `require` 时一次性编译。`ensureFresh()` 在每次 `boot / roles / knownAction` 前用 `fs.statSync` 取 7 个脚本的 mtimeMs + size 拼成签名，和上次不同就重新 `new vm.Script(...)` 并清空 `rolesRef / actionNames`（没变直接返回；每请求 7 次 stat，微秒级）。`engine.version()` 返回已加载引擎的 `B18.version`，`engine.loadedAt()` 返回最近一次重编译的时间戳 —— `/api/health` 用这两个值。之前「页面从磁盘读是新的、引擎还是启动时的旧版」导致 `issueOnsiteReport` 永远 403（没有这个动作），现在改完前端脚本不用重启后端。
 - 沙箱里 **没有** `window.B18.session.name` 之类的登录用户信息：`confirmAppointment()` 的 `confirmedBy` 会回落成「装修业务员」，`signContract('sales', { name })` 需要调用方（管理系统）把登录人姓名放进 `args`（`admin.js` 传 `{ name: S.user.name }`）。合同与预约的其余字段（时间、签字、金额）都由引擎写入。
 
 ## 角色 × 动作矩阵（`assets/js/roles.js` 的 `ACTIONS`）
 
 | 动作 | 访客（客户角色） | 装修业务员 | 工程管家 | 管理员 |
 |---|---|---|---|---|
-| `selectScheme` `setPrimaryColor` `toggleCompareColor` `toggleFavorite` `selectStyle` `applyScope` `saveConsult` `markLearned` `generateEstimate` `switchTemplate` `restoreOfficialSample` `addLibraryItem` `updateItem` `updateCustomItem` `resetOfficialItem` `removeCustomItem` `placeOrder` `bookAppointment` `cancelAppointment` `toggleApptPrep` | ✓ | — | — | — |
+| `selectScheme` `setPrimaryColor` `toggleCompareColor` `toggleFavorite` `selectStyle` `applyScope` `saveConsult` `markLearned` `generateEstimate` `switchTemplate` `restoreOfficialSample` `addLibraryItem` `updateItem` `updateCustomItem` `resetOfficialItem` `removeCustomItem` `placeOrder` `refreshOrder` `bookAppointment` `cancelAppointment` `toggleApptPrep` | ✓ | — | — | — |
 | `confirmAppointment`（确定预约 + 安排 / 改派上门人员） | — | ✓ | — | ✓ |
 | `createContract`（生成合同） | — | ✓ | — | — |
-| `signContract`（`side='owner'` 仅客户且必须 `agree:true`；`side='sales'` 仅业务员） | ✓ | ✓ | — | — |
-| `setOnsiteSign`（v1.9：业主 / 委托人与已说明） | ✓ | — | ✓ | — |
-| `confirmOnsite` `issueOnsiteReport` `revokeOnsiteReport` `markOnsiteChecksOk` `setOnsiteInfo` `setOnsiteCheck` `addSiteMeasure` `removeSiteMeasure` `addSiteIssue` `setSiteIssueStatus` `removeSiteIssue` `orderPurchase` `receivePurchase` `acceptPurchase` `startNode` `finishNode` `toggleWorkItem` `addJournal` `reportNodeProgress` `setNodePlan` `addDailyReport` `removeDailyReport` `addMaterialUse` `removeMaterialUse` `setBuildRates` `acceptBuild` | — | — | ✓ | — |
+| `signContract`（`side='owner'` 仅客户且必须 `agree:true`；`side='sales'` 仅业务员或管理员代签） | ✓ | ✓ | — | ✓ |
+| `setOnsiteSign`（v1.9：业主 / 委托人与已说明） | ✓ | — | ✓ | ✓ |
+| `confirmOnsite` `issueOnsiteReport` `revokeOnsiteReport` `markOnsiteChecksOk` `setOnsiteInfo` `setOnsiteCheck` `addSiteMeasure` `removeSiteMeasure` `addSiteIssue` `setSiteIssueStatus` `removeSiteIssue` `orderPurchase` `receivePurchase` `acceptPurchase` `startNode` `finishNode` `toggleWorkItem` `addJournal` `reportNodeProgress` `setNodePlan` `addDailyReport` `removeDailyReport` `addMaterialUse` `removeMaterialUse` `setBuildRates` `acceptBuild` | — | — | ✓ | ✓ |
 | `undo` `resetDemo`（未列入 `ACTIONS`，所有角色可用） | ✓ | ✓ | ✓ | ✓ |
 
-v1.8 调整：`confirmAppointment` 允许「装修业务员 或 管理员」（管理员因此可确定预约并安排 / 改派上门人员），其余业务动作管理员仍不在允许列表里（只读）。
+v1.8 调整：`confirmAppointment` 允许「装修业务员 或 管理员」（管理员因此可确定预约并安排 / 改派上门人员）。
+
+v1.10 调整（取代 v1.7–v1.9 的「管理员只读」）：`roles.can(role, action)` 里，只要该动作的允许列表含 `sales` 或 `manager`，`admin` 一律放行（`staffAction(list)`）—— 管理员可代行装修业务员与工程管家的全部业务动作；客户专属动作（配色 / 范围 / 暂估 / 下单 / 预约 / `refreshOrder` / 合同甲方）仍只有 `customer`，管理员调 `/api/actions` 会得到 403。`signContract('sales')` 的内部校验也接受 `admin`（`side='owner'` 仍只接受 `customer`）。`/api/guest/actions` 不变：只按 `customer` 复核。流水按真实登录账号记 `actor / role`。
 
 v1.9 调整：现场核查拆成三步，全部走同一个 `actions.js`（前端与后端同构）：
 
@@ -139,6 +142,13 @@ v1.9 调整：现场核查拆成三步，全部走同一个 `actions.js`（前�
 3. `confirmOnsite()`（仅工程管家，不再接收旧的可选参数）：未出具 → 「请先由工程管家出具核查内容，双方确认后再更新报价。」；缺业主 / 核查人 / 已说明 → 「双方确认未完成：…」；齐全后写 `officialEdits.repair`（官方）、`onsiteNote = report.note`、`onsiteConfirmed:true`、`onsiteReport.confirmedAt / confirmedBy`、补订单、生成施工单，事件「双方确认 · 更新报价：960 → 1,080 · 3㎡ × 40 元 = 120 元 · 施工单 SG-…」。已确认再次调用幂等。
 4. `markOnsiteChecksOk()`（仅工程管家）：把「待记录」的核查项补成「正常」，已填的不动。`revokeOnsiteReport()`（仅工程管家，确认前）撤回核查单并清空双方签字。
 5. 出具后、确认前：`setOnsiteInfo / setOnsiteCheck / addSiteMeasure / removeSiteMeasure / addSiteIssue / setSiteIssueStatus / removeSiteIssue` 返回「核查单已出具，需先撤回重出才能修改。」；确认后施工阶段的待整改「标记已整改」不受影响。
+
+v1.10 调整（0 元订单不进合同）：
+
+- `placeOrder()`：当前暂估合计 ≤ 0 直接拒绝（`暂估合计为 ¥0：请先在暂估单给项目填单价…`），不生成订单；
+- `confirmOnsite()`：还没下单且合计 ¥0 时不自动补 0 元订单（返回同口径错误）；`createContract()`：下单金额 ¥0 时拒绝生成 0 元合同；
+- 新动作 `refreshOrder()`（仅 customer，`/api/guest/actions` 可用、员工 403）：订单存在、无合同、`order.total ≤ 0` 且当前暂估 > 0 → 把 `order.total` 更新为当前暂估（单号与 `order.at` 不变，事件 `order_refreshed`）；`order.total > 0` 时幂等返回 `{ unchanged:true }`，不改官方样例「下单 960 冻结」的口径；
+- `signContract('sales')` 接受 admin 代签；`admin.js` 工地详情 ① 卡在未出具前渲染现场核查录入区（`setOnsiteInfo / setOnsiteCheck / addSiteMeasure / removeSiteMeasure / addSiteIssue / setSiteIssueStatus / removeSiteIssue`），③ 节点加进度填报与节点计划，⑥ 施工记录（日报 / 材料消耗 / 单位 / 日志），页头「↺ 回退上一步」走 `undo`，全部仍是 `POST /api/actions`，没有新增接口。
 
 `store.cleanOnsiteReport` 白名单清洗 `state.onsiteReport`（单号格式、已知核查项 id、状态枚举、长度截断、`repair.amount` 按 qty × price 重算）；`cleanOnsiteSign` 增 `ownerAt / inspectorAt`。`state.version` 仍为 5；旧数据 `onsiteConfirmed:true` 且无 `onsiteReport` 的按已完成处理（不补造核查单）。
 
@@ -160,10 +170,10 @@ v1.9 调整：现场核查拆成三步，全部走同一个 `actions.js`（前�
 ## 测试
 
 ```powershell
-node tests/api.test.js       # 11 组 / 416 条断言：临时 SQLite + 随机端口 + fetch（含 /api/guest/*、/api/staff、预约派工与 v1.6 旧库迁移）
-node tests/admin.e2e.mjs     # 104 条检查：临时 SQLite + 本机 Chrome headless + CDP（预约详情 / 确认 + 安排 / 管理员改派 / 客户系统联机访客模式）
-node tests/calc.test.js      # 82 组 / 1778 条断言：预约派工 payload、角色矩阵、合同、施工项、12 道工序等纯 Node 断言
-node tests/e2e.mjs           # 471 条检查：file:// 本地模式的客户系统全链路（含局部改流程、底部对齐、预约合并）
+node tests/api.test.js       # 12 组 / 616 条断言：临时 SQLite + 随机端口 + fetch（含 /api/guest/*、/api/staff、预约派工、v1.6 旧库迁移、v1.10 0 元订单与管理员代行全流程）
+node tests/admin.e2e.mjs     # 134 条检查：临时 SQLite + 本机 Chrome headless + CDP（预约详情 / 确认 + 安排 / 管理员改派 / 现场核查录入 / 施工记录 / 回退 / 客户系统联机访客模式）
+node tests/calc.test.js      # 89 组 / 2048 条断言：预约派工 payload、角色矩阵、合同、施工项、12 道工序、v1.10 0 元订单与管理员代行等纯 Node 断言
+node tests/e2e.mjs           # 517 条检查：file:// 本地模式的客户系统全链路（含局部改流程、底部对齐、预约合并、¥0 下单拒绝与 refreshOrder 按钮）
 ```
 
 ## 参考工程（前期在 GitHub 上检索到的同类项目，仅作对照）

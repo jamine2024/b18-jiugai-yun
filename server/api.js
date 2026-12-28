@@ -80,7 +80,9 @@ function createApi(db) {
     const p = url.pathname;
     const method = req.method || 'GET';
 
-    if (p === '/api/health') { json(res, 200, { ok: true, name: 'b18-jiugai-yun', version: '1.9.1' }); return true; }
+    // v1.10：版本随时从已加载引擎里读（与 assets/js/contract.js 的 B18.version 同源），并带 engineAt（脚本最近一次重编译的毫秒时间戳），
+    // 方便核对「页面版本 = 接口引擎版本」，也能看出热重载是否生效。
+    if (p === '/api/health') { json(res, 200, { ok: true, name: 'b18-jiugai-yun', version: engine.version(), engineAt: engine.loadedAt() }); return true; }
 
     if (p === '/api/auth/login' && method === 'POST') {
       const body = await readBody(req);

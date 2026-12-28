@@ -18,30 +18,40 @@
     { id: 'materials', label: '材料与成本' },
     { id: 'accounts', label: '账号与角色' }
   ];
-  // 与 assets/js/roles.js 的 ACTIONS 对齐（管理端只放「乙方签字」，甲方签字在客户系统）。
+  // 与 assets/js/roles.js 的 ACTIONS 对齐（管理端只放员工动作，甲方签字在客户系统）。
+  // v1.10：管理员可代行装修业务员 / 工程管家的全部业务动作 —— 每个员工动作列表都带 'admin'；
+  // 客户专属动作（配色 / 暂估 / 下单 / 预约 / 合同甲方）不在管理端，也不给 admin。
+  var STAFF = ['manager', 'admin'];
+  var STAFF_SALES = ['sales', 'admin'];
   var CAN = {
     confirmAppointment: ['sales', 'admin'],
-    createContract: ['sales'],
-    signContract: ['sales'],
-    confirmOnsite: ['manager'],
-    issueOnsiteReport: ['manager'],
-    revokeOnsiteReport: ['manager'],
-    markOnsiteChecksOk: ['manager'],
-    setOnsiteSign: ['manager'],
-    orderPurchase: ['manager'],
-    receivePurchase: ['manager'],
-    acceptPurchase: ['manager'],
-    startNode: ['manager'],
-    finishNode: ['manager'],
-    toggleWorkItem: ['manager'],
-    acceptBuild: ['manager']
+    createContract: STAFF_SALES,
+    signContract: STAFF_SALES,
+    confirmOnsite: STAFF,
+    issueOnsiteReport: STAFF,
+    revokeOnsiteReport: STAFF,
+    markOnsiteChecksOk: STAFF,
+    setOnsiteSign: STAFF,
+    setOnsiteInfo: STAFF, setOnsiteCheck: STAFF,
+    addSiteMeasure: STAFF, removeSiteMeasure: STAFF, addSiteIssue: STAFF, setSiteIssueStatus: STAFF, removeSiteIssue: STAFF,
+    orderPurchase: STAFF,
+    receivePurchase: STAFF,
+    acceptPurchase: STAFF,
+    startNode: STAFF,
+    finishNode: STAFF,
+    toggleWorkItem: STAFF,
+    acceptBuild: STAFF,
+    reportNodeProgress: STAFF, setNodePlan: STAFF,
+    addDailyReport: STAFF, removeDailyReport: STAFF,
+    addMaterialUse: STAFF, removeMaterialUse: STAFF, setBuildRates: STAFF, addJournal: STAFF,
+    undo: ['sales', 'manager', 'admin']
   };
   var ACTION_LABEL = {
     selectScheme: '选择配色', setPrimaryColor: '设置主色', toggleCompareColor: '对比配色', toggleFavorite: '收藏配色',
     selectStyle: '选择风格', applyScope: '确定改造范围', saveConsult: '提交咨询', markLearned: '标记已学',
     generateEstimate: '生成暂估单', switchTemplate: '切换模板', restoreOfficialSample: '恢复官方样例',
     addLibraryItem: '添加项目', updateItem: '调整明细', updateCustomItem: '调整自定义项', resetOfficialItem: '还原官方行',
-    removeCustomItem: '删除自定义项', placeOrder: '提交订单', bookAppointment: '提交预约', cancelAppointment: '取消预约',
+    removeCustomItem: '删除自定义项', placeOrder: '提交订单', refreshOrder: '更新下单金额', bookAppointment: '提交预约', cancelAppointment: '取消预约',
     toggleApptPrep: '预约准备', confirmAppointment: '确定预约', confirmOnsite: '双方确认并更新报价', createContract: '生成合同',
     issueOnsiteReport: '出具核查单', revokeOnsiteReport: '撤回核查单', markOnsiteChecksOk: '核查表一键标正常',
     signContract: '签署合同', orderPurchase: '采购下单', receivePurchase: '登记到货', acceptPurchase: '验收入场',
@@ -68,13 +78,14 @@
     ['提交 / 取消预约、预约准备', '✓', '—', '—', '—'],
     ['确定预约（再次确认）', '—', '✓', '—', '✓'],
     ['安排 / 改派上门人员', '—', '✓', '—', '✓'],
-    ['现场核查记录（信息 / 核查表 / 实测 / 整改）', '—', '—', '✓', '—'],
-    ['出具 / 撤回核查单、双方确认并更新报价', '—', '—', '✓', '—'],
+    ['现场核查记录（信息 / 核查表 / 实测 / 整改）', '—', '—', '✓', '✓'],
+    ['出具 / 撤回核查单、双方确认并更新报价', '—', '—', '✓', '✓'],
     ['合同甲方签字', '✓', '—', '—', '—'],
-    ['生成合同、合同乙方签字', '—', '✓', '—', '—'],
-    ['采购下单 / 登记到货 / 验收入场', '—', '—', '✓', '—'],
-    ['开始工序 / 完成节点、勾选施工项', '—', '—', '✓', '—'],
-    ['进度填报 / 节点计划 / 施工日报 / 材料消耗 / 单价 / 竣工验收', '—', '—', '✓', '—'],
+    ['生成合同、合同乙方签字', '—', '✓', '—', '✓'],
+    ['采购下单 / 登记到货 / 验收入场', '—', '—', '✓', '✓'],
+    ['开始工序 / 完成节点、勾选施工项', '—', '—', '✓', '✓'],
+    ['进度填报 / 节点计划 / 施工日报 / 材料消耗 / 单价 / 竣工验收', '—', '—', '✓', '✓'],
+    ['回退上一步', '✓', '✓', '✓', '✓'],
     ['查看全部订单、汇总与动态', '—', '✓', '✓', '✓'],
     ['账号与角色管理', '—', '—', '—', '✓']
   ];
@@ -222,7 +233,7 @@
       if (r.status !== 200 || !r.body.ok) {
         S.detail = null; S.detailError = (r.body && r.body.error) || '没有找到订单。';
       } else {
-        S.detail = { id: r.body.id, state: r.body.state, summary: r.body.summary || null };
+        S.detail = { id: r.body.id, state: r.body.state, summary: r.body.summary || null, undo: r.body.undo || null };
         S.detailError = '';
       }
       if ((S.view === 'sites' || S.view === 'appointments') && S.detailId === id && S.user) render();
@@ -323,7 +334,91 @@
     }
     if (action === 'createContract') { runAction(id, 'createContract', [], '合同已生成。'); return; }
     if (action === 'signContract') { runAction(id, 'signContract', ['sales', { name: S.user.name }], '乙方已签字。'); return; }
-    if (action === 'issueOnsiteReport') { runAction(id, 'issueOnsiteReport', [{ by: S.user.name || S.user.username }], '已出具核查单，等待双方确认。'); return; }
+    if (action === 'undo') { runAction(id, 'undo', [], '已回退上一步。'); return; }
+    if (action === 'issueOnsiteReport') {
+      // v1.10：把管理端录入的修补面积 / 单价 / 备注一起交给 issueOnsiteReport（只有官方模板会用到修补）
+      var iopts = { by: S.user.name || S.user.username };
+      var rqEl = document.getElementById('admin-repair-qty');
+      var rpEl = document.getElementById('admin-repair-price');
+      var noteEl = document.getElementById('admin-onsite-note');
+      if (rqEl && rqEl.value !== '') iopts.repairQty = rqEl.value;
+      if (rpEl && rpEl.value !== '') iopts.repairPrice = rpEl.value;
+      if (noteEl && noteEl.value.trim()) iopts.note = noteEl.value.trim();
+      runAction(id, 'issueOnsiteReport', [iopts], '已出具核查单，等待双方确认。');
+      return;
+    }
+    if (action === 'addSiteMeasure') {
+      var mName = document.getElementById('admin-measure-name');
+      var mQty = document.getElementById('admin-measure-qty');
+      var mUnit = document.getElementById('admin-measure-unit');
+      var mNote = document.getElementById('admin-measure-note');
+      if (mName && !mName.value.trim()) { toast('请填写实测项目名称。', 'error'); mName.focus(); return; }
+      if (mQty && mQty.value.trim() === '') { toast('请填写实测数量。', 'error'); mQty.focus(); return; }
+      runAction(id, 'addSiteMeasure', [{ name: mName ? mName.value.trim() : '', qty: mQty ? mQty.value.trim() : '', unit: mUnit ? mUnit.value : '', note: mNote ? mNote.value.trim() : '' }], '已添加现场实测。');
+      return;
+    }
+    if (action === 'removeSiteMeasure') { runAction(id, 'removeSiteMeasure', [btn.getAttribute('data-measure') || ''], '已删除实测记录。'); return; }
+    if (action === 'addSiteIssue') {
+      var iTitle = document.getElementById('admin-issue-title');
+      if (iTitle && !iTitle.value.trim()) { toast('请填写问题描述。', 'error'); iTitle.focus(); return; }
+      var iPlace = document.getElementById('admin-issue-place');
+      var iLevel = document.getElementById('admin-issue-level');
+      var iNote = document.getElementById('admin-issue-note');
+      runAction(id, 'addSiteIssue', [{ title: iTitle ? iTitle.value.trim() : '', place: iPlace ? iPlace.value.trim() : '', level: iLevel ? iLevel.value : 'normal', note: iNote ? iNote.value.trim() : '' }], '已登记待整改问题。');
+      return;
+    }
+    if (action === 'setSiteIssueStatus') { runAction(id, 'setSiteIssueStatus', [btn.getAttribute('data-issue') || '', btn.getAttribute('data-status') || ''], '已更新整改状态。'); return; }
+    if (action === 'removeSiteIssue') { runAction(id, 'removeSiteIssue', [btn.getAttribute('data-issue') || ''], '已删除待整改问题。'); return; }
+    if (action === 'reportNodeProgress') {
+      var pctEl = document.querySelector('[data-node-progress="' + nodeId + '"]');
+      var pnoteEl = document.querySelector('[data-node-progress-note="' + nodeId + '"]');
+      runAction(id, 'reportNodeProgress', [nodeId, pctEl ? pctEl.value.trim() : '', pnoteEl ? pnoteEl.value.trim() : ''], '已填报进度。');
+      return;
+    }
+    if (action === 'setNodePlan') {
+      var psEl = document.querySelector('[data-node-plan-start="' + nodeId + '"]');
+      var peEl = document.querySelector('[data-node-plan-end="' + nodeId + '"]');
+      runAction(id, 'setNodePlan', [nodeId, psEl ? psEl.value : '', peEl ? peEl.value : ''], '已保存节点计划。');
+      return;
+    }
+    if (action === 'addDailyReport') {
+      var rep = {};
+      ['date', 'weather', 'trade', 'workers', 'equipment', 'work', 'issue'].forEach(function (k) {
+        var el = document.getElementById('admin-report-' + k);
+        if (el) rep[k] = el.value;
+      });
+      runAction(id, 'addDailyReport', [rep], '已保存施工日报。');
+      return;
+    }
+    if (action === 'removeDailyReport') { runAction(id, 'removeDailyReport', [btn.getAttribute('data-report') || ''], '已删除施工日报。'); return; }
+    if (action === 'addMaterialUse') {
+      var usePur = document.getElementById('admin-use-purchase');
+      var useDate = document.getElementById('admin-use-date');
+      var useQty = document.getElementById('admin-use-qty');
+      runAction(id, 'addMaterialUse', [{ purchaseId: usePur ? usePur.value : '', date: useDate ? useDate.value : '', qty: useQty ? useQty.value.trim() : '' }], '已登记材料消耗。');
+      return;
+    }
+    if (action === 'removeMaterialUse') { runAction(id, 'removeMaterialUse', [btn.getAttribute('data-use') || ''], '已删除材料消耗记录。'); return; }
+    if (action === 'setBuildRates') {
+      var patchRates = {};
+      var laborEl = document.getElementById('admin-rate-labor');
+      var equipEl = document.getElementById('admin-rate-equipment');
+      if (laborEl) patchRates.labor = laborEl.value.trim();
+      if (equipEl) patchRates.equipment = equipEl.value.trim();
+      var matRates = {};
+      Array.prototype.forEach.call(document.querySelectorAll('[data-rate-purchase]'), function (el) {
+        matRates[el.getAttribute('data-rate-purchase')] = el.value.trim();
+      });
+      if (Object.keys(matRates).length) patchRates.material = matRates;
+      runAction(id, 'setBuildRates', [patchRates], '已保存人材机单价。');
+      return;
+    }
+    if (action === 'addJournal') {
+      var jEl = document.getElementById('admin-journal-text');
+      if (jEl && !jEl.value.trim()) { toast('请先写这条日志的内容。', 'error'); jEl.focus(); return; }
+      runAction(id, 'addJournal', [jEl ? jEl.value.trim() : ''], '已记录施工日志。');
+      return;
+    }
     if (action === 'revokeOnsiteReport') { runAction(id, 'revokeOnsiteReport', [], '已撤回核查单，可修改后重新出具。'); return; }
     if (action === 'markOnsiteChecksOk') { runAction(id, 'markOnsiteChecksOk', [], '未记录项已标为「正常」。'); return; }
     if (action === 'confirmOnsite') { runAction(id, 'confirmOnsite', [], '双方确认完成：已更新报价并生成施工单。'); return; }
@@ -686,7 +781,7 @@
     }).join('');
     return '<section class="admin-card admin-table-wrap"><h3>角色权限矩阵</h3>' +
       '<table class="admin-table admin-matrix" data-role-matrix><thead>' + head + '</thead><tbody>' + body + '</tbody></table>' +
-      '<p class="admin-muted">管理员只读查看汇总、成本与账号，另可「确定预约」并安排 / 改派上门人员；其余业务动作由装修业务员 / 工程管家完成，服务端 /api/actions 会按登录角色复核。访客在客户系统免登录下单、预约与签合同甲方，动作走 /api/guest/sync，按「客户」角色复核。</p></section>';
+      '<p class="admin-muted">v1.10：管理员可代行装修业务员 / 工程管家的全部业务动作（另管账号），但客户动作（配色 / 暂估 / 下单 / 预约 / 合同甲方签字）仍只由客户系统访客完成；服务端 /api/actions 按登录角色复核（roles.js：管理员对员工动作放行，客户动作不放行）。访客在客户系统免登录下单、预约与签合同甲方，动作走 /api/guest/sync，按「客户」角色复核。</p></section>';
   }
 
   function accountsHtml() {
@@ -747,6 +842,116 @@
     return { done: done, total: list.length, missing: missing };
   }
 
+  // ---------- v1.10：管理端现场核查录入区（只在未出具、未确认时渲染；出具后锁定，撤回重出后可改） ----------
+  function catList(name) {
+    var c = window.B18 && window.B18.catalog ? window.B18.catalog : null;
+    return (c && c[name]) || [];
+  }
+
+  function ymdToday() {
+    var d = new Date();
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+  }
+
+  function onsiteEditorHtml(st, id) {
+    var info = st.onsiteInfo || {};
+    var official = !st.templateId || st.templateId === 'official';
+    var rows = catList('ONSITE_CHECKS').filter(function (c) { return official || !c.officialOnly; });
+    var statusOpts = catList('ONSITE_CHECK_STATUS').filter(function (x) { return x[0] !== ''; });
+    var weatherOpts = catList('ONSITE_WEATHER');
+    var units = catList('UNITS');
+    var levels = catList('ISSUE_LEVELS');
+    var checks = st.onsiteChecks || {};
+    var done = 0;
+    rows.forEach(function (c) { if (checks[c.id] && checks[c.id].status) done += 1; });
+    var h = '<div class="onsite-edit" data-onsite-editor>';
+
+    // 1) 现场信息
+    var weatherSel = weatherOpts.map(function (w) {
+      return '<option value="' + esc(w[0]) + '"' + ((info.weather || '') === w[0] ? ' selected' : '') + '>' + esc(w[1]) + '</option>';
+    }).join('');
+    h += '<div class="admin-subhead">现场信息</div>' +
+      '<div class="admin-form-row">' +
+        '<label class="admin-field admin-field-inline"><span>核查日期</span><input class="admin-input" type="date" data-onsite-info="date" value="' + esc(info.date || '') + '"></label>' +
+        '<label class="admin-field admin-field-inline"><span>天气</span><select class="admin-input" data-onsite-info="weather">' + weatherSel + '</select></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>在场人员</span><input class="admin-input" data-onsite-info="people" maxlength="40" value="' + esc(info.people || '') + '" placeholder="例：张工、业主"></label>' +
+        '<label class="admin-field admin-field-inline"><span>可施工日期</span><input class="admin-input" type="date" data-onsite-info="startDate" value="' + esc(info.startDate || '') + '"></label>' +
+      '</div>';
+
+    // 2) 核查表：本模板每一行三态（正常 / 需处理 / 不涉及）+ 备注。change 即保存（setOnsiteCheck）。
+    h += '<div class="admin-subhead">核查表 <span class="admin-count" data-onsite-check-count>已记录 ' + done + ' / ' + rows.length + '</span></div>' +
+      '<div class="admin-checks">' + rows.map(function (c) {
+        var v = checks[c.id] || {};
+        var radios = statusOpts.map(function (o) {
+          return '<label class="admin-radio"><input type="radio" name="onsite-check-' + esc(c.id) + '" value="' + esc(o[0]) + '" data-onsite-check="' + esc(c.id) + '"' + (v.status === o[0] ? ' checked' : '') + '><span>' + esc(o[1]) + '</span></label>';
+        }).join('');
+        return '<div class="admin-check-row" data-onsite-check-row="' + esc(c.id) + '">' +
+          '<div class="admin-check-name"><strong>' + esc(c.name) + '</strong>' + (c.sub ? '<small>' + esc(c.sub) + '</small>' : '') + '</div>' +
+          '<div class="admin-check-opts">' + radios + '</div>' +
+          '<input class="admin-input admin-check-note" data-onsite-check-note="' + esc(c.id) + '" maxlength="80" value="' + esc(v.note || '') + '" placeholder="备注（选填，≤80 字）">' +
+        '</div>';
+      }).join('') + '</div>';
+
+    // 3) 现场实测
+    var measures = st.onsiteMeasures || [];
+    h += '<div class="admin-subhead">现场实测 <span class="admin-count" data-onsite-measure-count>' + measures.length + ' / 12</span></div>' +
+      (measures.length
+        ? '<ul class="admin-mini-list" data-onsite-measure-list>' + measures.map(function (m) {
+            return '<li data-onsite-measure="' + esc(m.id) + '"><span><strong>' + esc(m.name) + '</strong> ' + esc(m.qty) + ' ' + esc(m.unit) + (m.note ? ' · ' + esc(m.note) : '') + '</span>' +
+              '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeSiteMeasure" data-id="' + id + '" data-measure="' + esc(m.id) + '">删除</button></li>';
+          }).join('') + '</ul>'
+        : '<p class="admin-muted">还没有实测记录（选填，最多 12 条）。</p>') +
+      '<div class="admin-form-row">' +
+        '<label class="admin-field admin-field-inline"><span>实测项目</span><input class="admin-input" id="admin-measure-name" maxlength="20" placeholder="例：墙面粉化面积"></label>' +
+        '<label class="admin-field admin-field-inline"><span>数量</span><input class="admin-input" id="admin-measure-qty" type="number" step="0.01" min="0" placeholder="0"></label>' +
+        '<label class="admin-field admin-field-inline"><span>单位</span><select class="admin-input" id="admin-measure-unit">' + units.map(function (u) { return '<option value="' + esc(u) + '">' + esc(u) + '</option>'; }).join('') + '</select></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>备注</span><input class="admin-input" id="admin-measure-note" maxlength="60" placeholder="选填"></label>' +
+        '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="addSiteMeasure" data-id="' + id + '">＋ 添加实测</button>' +
+      '</div>';
+
+    // 4) 待整改
+    var issues = st.onsiteIssues || [];
+    var levelLabel = {};
+    levels.forEach(function (l) { levelLabel[l[0]] = l[1]; });
+    h += '<div class="admin-subhead">待整改问题 <span class="admin-count" data-onsite-issue-count>' + issues.length + ' / 10</span></div>' +
+      (issues.length
+        ? '<ul class="admin-mini-list" data-onsite-issue-list>' + issues.map(function (it) {
+            var fixed = it.status === 'fixed';
+            return '<li data-onsite-issue="' + esc(it.id) + '" data-onsite-issue-state="' + (fixed ? 'fixed' : 'open') + '"><span><strong>' + esc(it.title) + '</strong> · ' + esc(levelLabel[it.level] || it.level || '一般') + (it.place ? ' · ' + esc(it.place) : '') + (it.note ? ' · ' + esc(it.note) : '') + ' · <em>' + (fixed ? '已整改' : '待整改') + '</em></span>' +
+              '<span class="admin-mini-ops">' +
+                '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="setSiteIssueStatus" data-id="' + id + '" data-issue="' + esc(it.id) + '" data-status="' + (fixed ? 'open' : 'fixed') + '">' + (fixed ? '重新打开' : '标为已整改') + '</button>' +
+                '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeSiteIssue" data-id="' + id + '" data-issue="' + esc(it.id) + '">删除</button>' +
+              '</span></li>';
+          }).join('') + '</ul>'
+        : '<p class="admin-muted">还没有待整改问题（选填，最多 10 条）。</p>') +
+      '<div class="admin-form-row">' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>问题描述</span><input class="admin-input" id="admin-issue-title" maxlength="40" placeholder="例：卫生间门口墙皮起鼓"></label>' +
+        '<label class="admin-field admin-field-inline"><span>位置</span><input class="admin-input" id="admin-issue-place" maxlength="30" placeholder="选填"></label>' +
+        '<label class="admin-field admin-field-inline"><span>级别</span><select class="admin-input" id="admin-issue-level">' + levels.map(function (l) { return '<option value="' + esc(l[0]) + '">' + esc(l[1]) + '</option>'; }).join('') + '</select></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>备注</span><input class="admin-input" id="admin-issue-note" maxlength="120" placeholder="选填"></label>' +
+        '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="addSiteIssue" data-id="' + id + '">＋ 添加待整改</button>' +
+      '</div>';
+
+    // 5) 官方样例：修补面积 / 单价（只算预览，出具后进核查单；双方确认后才改报价）
+    if (official) {
+      var rep0 = (st.officialEdits && st.officialEdits.repair) || {};
+      var rq = rep0.qty != null && isFinite(Number(rep0.qty)) && Number(rep0.qty) > 0 ? Number(rep0.qty) : 3;
+      var rp = rep0.price != null && isFinite(Number(rep0.price)) && Number(rep0.price) > 0 ? Number(rep0.price) : 40;
+      h += '<div class="admin-subhead">报价调整（官方样例）</div>' +
+        '<div class="admin-form-row">' +
+          '<label class="admin-field admin-field-inline"><span>修补面积（㎡）</span><input class="admin-input" id="admin-repair-qty" type="number" step="0.01" min="0" value="' + esc(rq) + '"></label>' +
+          '<label class="admin-field admin-field-inline"><span>修补单价（元）</span><input class="admin-input" id="admin-repair-price" type="number" step="0.01" min="0" value="' + esc(rp) + '"></label>' +
+          '<span class="admin-repair-preview" id="admin-repair-preview" data-repair-preview>¥' + esc(String(rq)) + ' × ' + esc(String(rp)) + ' = ' + fmtMoney(Math.round(rq * rp * 100) / 100) + '（出具后进核查单，双方确认才改价）</span>' +
+        '</div>';
+    }
+    h += '<div class="admin-form-row">' +
+      '<label class="admin-field admin-field-inline admin-grow"><span>核查单备注（选填，≤200 字）</span><input class="admin-input" id="admin-onsite-note" maxlength="200" value="' + esc(st.onsiteNote || '') + '" placeholder="例：墙面局部返潮，已与业主说明"></label>' +
+      '</div>';
+    h += '<p class="admin-muted">以上内容在「出具核查单」后锁定为快照；改成「需处理」的核查项只写进核查单，不影响报价。出具后要改，先「撤回重出」。</p>';
+    h += '</div>';
+    return h;
+  }
+
   function onsiteCardHtml(st, id) {
     var build = st.build || null;
     if (st.onsiteConfirmed) {
@@ -769,6 +974,8 @@
     var stats = onsiteCheckStats(st);
     var html = '<p class="admin-muted">' + esc(hint) + '</p>';
     if (!report) {
+      // v1.10：未出具前在管理端直接录入（现场信息 / 核查表结论 + 备注 / 实测 / 待整改 / 官方修补预览）
+      html += onsiteEditorHtml(st, id);
       html += '<p class="admin-okline"><span class="admin-badge" data-onsite-stage="draft">未出具核查单</span> 核查结论 ' + esc(stats.done) + ' / ' + esc(stats.total) + ' 项 · 实测 ' + esc((st.onsiteMeasures || []).length) + ' 条 · 待整改 ' + esc((st.onsiteIssues || []).length) + ' 条</p>';
       if (stats.missing.length) html += '<p class="admin-muted">待记录结论：' + esc(stats.missing.slice(0, 4).join('、')) + (stats.missing.length > 4 ? ' 等' : '') + '</p>';
       var issueReason = stats.missing.length ? ('还有 ' + stats.missing.length + ' 项核查表待记录结论：' + stats.missing.slice(0, 3).join('、')) : '';
@@ -802,6 +1009,124 @@
     return html;
   }
 
+  // ---------- v1.10：⑥ 施工记录（合同生效后可写；与客户系统 build.js 同一批动作：日报 / 消耗 / 单价 / 日志） ----------
+  function recordsHtml(st, id, unlocked) {
+    var b = st.build || {};
+    var LOCK = '合同双方签署生效后解锁';
+    var ro = unlocked ? '' : ' disabled';
+    function act(action) { return unlocked ? dis(action) : ' disabled title="' + esc(LOCK) + '"'; }
+    var h = '<h3>⑥ 施工记录 <span class="admin-count">日报 / 消耗 / 单价 / 日志</span></h3>' +
+      (unlocked ? '' : '<p class="admin-reason">' + esc(LOCK) + '；以下内容当前只读。</p>');
+
+    // 施工日报
+    var reports = b.reports || [];
+    var rw = catList('REPORT_WEATHER');
+    var rwLabel = {};
+    rw.forEach(function (x) { rwLabel[x[0]] = x[1]; });
+    h += '<div class="admin-subhead">施工日报 <span class="admin-count" data-report-count>' + reports.length + '</span></div>' +
+      (reports.length
+        ? '<ul class="admin-mini-list" data-report-list>' + reports.map(function (r) {
+            return '<li data-report="' + esc(r.id) + '"><span><strong>' + esc(r.date || '') + '</strong> · ' + esc(rwLabel[r.weather] || r.weather || '') + ' · ' + esc(r.trade || '施工') + ' · ' + esc(r.workers) + ' 人' + (Number(r.equipment) ? ' · 设备 ' + esc(r.equipment) + ' 台班' : '') + ' · ' + esc(r.work || '') + (r.issue ? ' · 问题：' + esc(r.issue) : '') + '</span>' +
+              '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeDailyReport" data-id="' + id + '" data-report="' + esc(r.id) + '"' + act('removeDailyReport') + '>删除</button></li>';
+          }).join('') + '</ul>'
+        : '<p class="admin-muted">还没有施工日报。</p>') +
+      '<div class="admin-form-row">' +
+        '<label class="admin-field admin-field-inline"><span>日期</span><input class="admin-input" type="date" id="admin-report-date" value="' + esc(ymdToday()) + '"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline"><span>天气</span><select class="admin-input" id="admin-report-weather"' + ro + '>' + rw.map(function (x) { return '<option value="' + esc(x[0]) + '">' + esc(x[1]) + '</option>'; }).join('') + '</select></label>' +
+        '<label class="admin-field admin-field-inline"><span>工种</span><input class="admin-input" id="admin-report-trade" maxlength="20" placeholder="例：水电"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline"><span>人数</span><input class="admin-input" id="admin-report-workers" type="number" min="0" max="99" step="1" placeholder="0"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline"><span>设备台班</span><input class="admin-input" id="admin-report-equipment" type="number" min="0" max="99" step="0.1" placeholder="0"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>今日完成</span><input class="admin-input" id="admin-report-work" maxlength="200" placeholder="例：完成客餐厅墙面找平"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>问题（选填）</span><input class="admin-input" id="admin-report-issue" maxlength="120"' + ro + '></label>' +
+        '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="addDailyReport" data-id="' + id + '"' + act('addDailyReport') + '>保存日报</button>' +
+      '</div>';
+
+    // 材料消耗（只能对已验收入场的采购项登记）
+    var uses = b.materialUses || [];
+    var purName = {};
+    (b.purchase || []).forEach(function (x) { purName[x.id] = x.material || x.id; });
+    var accepted = (b.purchase || []).filter(function (x) { return x.status === 'accepted'; });
+    h += '<div class="admin-subhead">材料消耗 <span class="admin-count" data-use-count>' + uses.length + '</span></div>' +
+      (uses.length
+        ? '<ul class="admin-mini-list" data-use-list>' + uses.map(function (u) {
+            return '<li data-use="' + esc(u.id) + '"><span><strong>' + esc(u.date || '') + '</strong> · ' + esc(purName[u.purchaseId] || u.purchaseId) + ' · ' + esc(u.qty) + '</span>' +
+              '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeMaterialUse" data-id="' + id + '" data-use="' + esc(u.id) + '"' + act('removeMaterialUse') + '>删除</button></li>';
+          }).join('') + '</ul>'
+        : '<p class="admin-muted">还没有材料消耗记录。</p>') +
+      '<div class="admin-form-row">' +
+        '<label class="admin-field admin-field-inline"><span>采购项（已进场）</span><select class="admin-input" id="admin-use-purchase"' + ro + '>' +
+          (accepted.length ? accepted.map(function (x) { return '<option value="' + esc(x.id) + '">' + esc(x.material || x.id) + '（' + esc(x.qty) + ' ' + esc(x.unit) + '）</option>'; }).join('') : '<option value="">暂无可登记消耗的已进场采购项</option>') +
+        '</select></label>' +
+        '<label class="admin-field admin-field-inline"><span>消耗日期</span><input class="admin-input" type="date" id="admin-use-date" value="' + esc(ymdToday()) + '"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline"><span>数量</span><input class="admin-input" id="admin-use-qty" type="number" step="0.01" min="0" placeholder="0"' + ro + '></label>' +
+        '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="addMaterialUse" data-id="' + id + '"' + act('addMaterialUse') + '>登记消耗</button>' +
+      '</div>';
+
+    // 人材机单价
+    var rates = b.rates || {};
+    var rmat = rates.material || {};
+    h += '<div class="admin-subhead">人材机单价 <span class="admin-count">元</span></div>' +
+      '<div class="admin-form-row">' +
+        '<label class="admin-field admin-field-inline"><span>人工单价</span><input class="admin-input" id="admin-rate-labor" type="number" step="0.01" min="0" value="' + esc(rates.labor == null ? '' : rates.labor) + '"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline"><span>设备单价</span><input class="admin-input" id="admin-rate-equipment" type="number" step="0.01" min="0" value="' + esc(rates.equipment == null ? '' : rates.equipment) + '"' + ro + '></label>' +
+        (b.purchase || []).map(function (x) {
+          return '<label class="admin-field admin-field-inline"><span>' + esc(x.material || x.id) + ' 材料单价</span><input class="admin-input" type="number" step="0.01" min="0" data-rate-purchase="' + esc(x.id) + '" value="' + esc(rmat[x.id] == null ? '' : rmat[x.id]) + '"' + ro + '></label>';
+        }).join('') +
+        '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="setBuildRates" data-id="' + id + '"' + act('setBuildRates') + '>保存单价</button>' +
+      '</div>';
+
+    // 施工日志
+    var journal = st.journal || [];
+    h += '<div class="admin-subhead">施工日志 <span class="admin-count" data-journal-count>' + journal.length + '</span></div>' +
+      (journal.length
+        ? '<ul class="admin-mini-list" data-journal-list>' + journal.map(function (j) {
+            return '<li><span><strong>' + esc(fmtTime(j.at)) + '</strong> · ' + esc(j.text || '') + '</span></li>';
+          }).join('') + '</ul>'
+        : '<p class="admin-muted">还没有施工日志。</p>') +
+      '<div class="admin-form-row">' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>日志内容（≤200 字）</span><input class="admin-input" id="admin-journal-text" maxlength="200" placeholder="例：水电开槽完成，已拍照留存"' + ro + '></label>' +
+        '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="addJournal" data-id="' + id + '"' + act('addJournal') + '>记录日志</button>' +
+      '</div>';
+    return h;
+  }
+
+  // ---------- v1.10：流程阶段（按实际状态派生，客户系统 / 管理端同一份 state） ----------
+  function stageLabel(st) {
+    var b = st.build || null;
+    var c = st.contract || null;
+    if (b && b.acceptedAt) return '已验收';
+    if (b && b.finishedAt) return '已完工 · 待验收';
+    if (c && c.status === 'signed') return '施工中';
+    if (c) return '合同待签';
+    if (st.onsiteConfirmed) return '待生成合同';
+    if (st.onsiteReport) return '已出具 · 待双方确认';
+    if (st.appointment && st.appointment.status === 'confirmed') return '待现场核查';
+    if (st.appointment) return '预约待确认';
+    if (st.order) return '已下单 · 待预约';
+    return STEP_LABEL[st.step] || st.step || '—';
+  }
+
+  // 详情页头的 4 步条：现场核查 → 合同签订 → 采购施工 → 竣工验收（is-done / is-current / is-todo）
+  function flowHtml(st) {
+    var b = st.build || null;
+    var c = st.contract || null;
+    var signed = !!(c && c.status === 'signed');
+    var done1 = st.onsiteConfirmed === true;
+    var done2 = signed;
+    var done3 = !!(b && (b.finishedAt || b.acceptedAt));
+    var done4 = !!(b && b.acceptedAt);
+    function li(key, name, done, cur) {
+      var cls = done ? 'is-done' : (cur ? 'is-current' : 'is-todo');
+      return '<li data-flow-step="' + key + '" class="' + cls + '"><span class="admin-flow-idx">' + (done ? '✓' : '') + '</span><span>' + name + '</span></li>';
+    }
+    return '<ol class="admin-flow" data-admin-flow>' +
+      li('onsite', '现场核查', done1, !done1) +
+      li('contract', '合同签订', done2, done1 && !done2) +
+      li('build', '采购施工', done3, signed && !done3) +
+      li('accept', '竣工验收', done4, !!(b && b.finishedAt && !b.acceptedAt)) +
+      '</ol>';
+  }
+
   function detailHtml() {
     var back = '<a class="admin-back" href="#/sites">← 返回工地进度</a>';
     if (S.detailError) return '<section class="admin-card">' + back + '<p class="admin-notice is-error">' + esc(S.detailError) + '</p></section>';
@@ -818,11 +1143,20 @@
     var unlocked = !!(c && c.status === 'signed');
     var LOCK = '合同双方签署生效后解锁';
 
+    // v1.10：流程阶段按实际状态派生 + 4 步进度条 + 「↺ 回退上一步」（/api/actions 的 undo，前后端共用同一份 undo 栈）
+    var stage = stageLabel(st);
+    var undo = d.undo || null;
+    var undoDepth = undo && Number(undo.depth) > 0 ? Number(undo.depth) : 0;
+    var undoText = undoDepth ? ('（' + esc(String(undo.label || '').slice(0, 20)) + '）') : '';
+    var undoAttr = !undoDepth ? ' disabled title="没有可回退的操作"' : (can('undo') ? '' : ' disabled title="' + esc(why('undo')) + '"');
     var head = '<div class="admin-detail-head"><div>' +
       '<h1>' + esc(name) + ' <span class="admin-detail-code" data-detail-code>' + esc((st.order && st.order.code) || '未下单') + '</span></h1>' +
-      '<p>流程阶段：' + esc(STEP_LABEL[st.step] || st.step || '—') + (st.onsiteReport && !st.onsiteConfirmed ? ' · 已出具 · 待双方确认' : '') + ' · 下单金额：' + fmtMoney(st.order ? st.order.total : 0) +
+      '<p>流程阶段：<strong data-detail-stage>' + esc(stage) + '</strong> · 下单金额：' + fmtMoney(st.order ? st.order.total : 0) +
       (build ? ' · 施工进度：' + (o.build ? o.build.pct : 0) + '%' : '') + '</p>' +
-      '</div></div>';
+      flowHtml(st) +
+      '</div>' +
+      '<div class="admin-detail-ops"><button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="undo" data-id="' + id + '"' + undoAttr + '>↺ 回退上一步' + undoText + '</button></div>' +
+      '</div>';
 
     // ① 现场核查（v1.9：未出具 → 已出具 · 待双方确认 → 双方确认并更新报价）
     var onsite = onsiteCardHtml(st, id);
@@ -912,6 +1246,20 @@
             '<div class="admin-node-bar"><i style="width:' + pct + '%"></i></div>' +
             '<div class="admin-work-items">' + itemsHtml + '<span class="admin-work-count">' + doneItemsCount + ' / ' + items.length + '</span></div>' +
             (reason ? '<p class="admin-reason">还不能开始：' + esc(reason) + '</p>' : '') +
+            (unlocked && n.status === 'doing'
+              ? '<div class="admin-node-form" data-node-progress-form="' + esc(n.id) + '">' +
+                  '<label class="admin-field admin-field-inline"><span>进度 %（1–99）</span><input class="admin-input" type="number" min="1" max="99" step="1" data-node-progress="' + esc(n.id) + '" placeholder="例：40"></label>' +
+                  '<label class="admin-field admin-field-inline admin-grow"><span>进度说明</span><input class="admin-input" data-node-progress-note="' + esc(n.id) + '" maxlength="120" placeholder="选填"></label>' +
+                  '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="reportNodeProgress" data-id="' + id + '" data-node="' + esc(n.id) + '">填报进度</button>' +
+                '</div>'
+              : '') +
+            (unlocked
+              ? '<details class="admin-node-plan-edit"><summary>调整节点计划</summary><div class="admin-form-row">' +
+                  '<label class="admin-field admin-field-inline"><span>计划开始</span><input class="admin-input" type="date" data-node-plan-start="' + esc(n.id) + '" value="' + esc(n.planStart || '') + '"></label>' +
+                  '<label class="admin-field admin-field-inline"><span>计划结束</span><input class="admin-input" type="date" data-node-plan-end="' + esc(n.id) + '" value="' + esc(n.planEnd || '') + '"></label>' +
+                  '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="setNodePlan" data-id="' + id + '" data-node="' + esc(n.id) + '">保存计划</button>' +
+                '</div></details>'
+              : '') +
             '</li>';
         }).join('') + '</ol>';
     }
@@ -966,6 +1314,7 @@
         '<section class="admin-card" data-card="contract"><h3>② 合同签订</h3>' + contractHtml + '</section>' +
       '</div>' +
       '<section class="admin-card" data-card="nodes">' + nodesHtml + '</section>' +
+      (build ? '<section class="admin-card" data-card="records">' + recordsHtml(st, id, unlocked) + '</section>' : '') +
       (build
         ? '<div class="admin-detail-grid">' +
             '<section class="admin-card" data-card="purchase">' + purchaseHtml + '</section>' +
@@ -1011,26 +1360,58 @@
     if (btn.hasAttribute('data-action')) onAction(btn);
   });
 
-  // v1.9：核查单的双方确认字段（业主 / 委托人、现场核查人、已说明）—— change 时写 setOnsiteSign（服务端复核角色）。
-  root.addEventListener('change', function (ev) {
-    var el = ev.target;
-    if (!el || !el.getAttribute) return;
-    var key = el.getAttribute('data-onsite-sign');
-    if (!key) return;
+  // 表单 change 提交（服务端 /api/actions 复核角色）：v1.9 的双方确认字段；v1.10 的现场信息 / 核查表结论 / 核查表备注。
+  function sendAction(action, args, okMsg) {
     if (!S.user || S.busy || !S.detailId) return;
-    var patch = {};
-    if (key === 'agreed') patch.agreed = el.checked === true; else patch[key] = el.value;
     S.busy = true;
-    call('POST', '/api/actions', { id: S.detailId, action: 'setOnsiteSign', args: [patch] }).then(function (r) {
+    call('POST', '/api/actions', { id: S.detailId, action: action, args: args || [] }).then(function (r) {
       S.busy = false;
       if (r.status === 401) { handleExpired(); return; }
       if (!r.body || r.body.ok !== true) {
-        toast((r.body && r.body.error) || '保存双方确认失败。', 'error');
+        toast((r.body && r.body.error) || '保存失败。', 'error');
         if (S.user) render();
         return;
       }
+      if (okMsg) toast(okMsg, 'ok');
       refresh();
     });
+  }
+
+  // 官方样例的修补预览：纯前端计算，不写状态、不发请求（出具核查单时才带给 issueOnsiteReport）。
+  function updateRepairPreview() {
+    var q = document.getElementById('admin-repair-qty');
+    var pr = document.getElementById('admin-repair-price');
+    var out = document.getElementById('admin-repair-preview');
+    if (!q || !pr || !out) return;
+    var qty = Number(q.value), price = Number(pr.value);
+    if (!isFinite(qty) || qty <= 0 || !isFinite(price) || price <= 0) { out.textContent = '修补面积与单价需要是大于 0 的数字'; return; }
+    out.textContent = '¥' + qty + ' × ' + price + ' = ' + fmtMoney(Math.round(qty * price * 100) / 100) + '（出具后进核查单，双方确认才改价）';
+  }
+
+  root.addEventListener('change', function (ev) {
+    var el = ev.target;
+    if (!el || !el.getAttribute) return;
+    if (!S.user || !S.detailId) return;
+    if (el.id === 'admin-repair-qty' || el.id === 'admin-repair-price') { updateRepairPreview(); return; }
+    if (S.busy) return;
+    var signKey = el.getAttribute('data-onsite-sign');
+    if (signKey) {
+      var patch = {};
+      if (signKey === 'agreed') patch.agreed = el.checked === true; else patch[signKey] = el.value;
+      sendAction('setOnsiteSign', [patch], '');
+      return;
+    }
+    var infoKey = el.getAttribute('data-onsite-info');
+    if (infoKey) {
+      var p2 = {};
+      p2[infoKey] = el.value;
+      sendAction('setOnsiteInfo', [p2], '');
+      return;
+    }
+    var checkId = el.getAttribute('data-onsite-check');
+    if (checkId) { sendAction('setOnsiteCheck', [checkId, { status: el.value }], ''); return; }
+    var noteId = el.getAttribute('data-onsite-check-note');
+    if (noteId) { sendAction('setOnsiteCheck', [noteId, { note: el.value }], ''); return; }
   });
 
   window.addEventListener('hashchange', function () {

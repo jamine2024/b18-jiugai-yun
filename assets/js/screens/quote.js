@@ -252,9 +252,20 @@
       } else {
         primaryAction = '<button class="b18-btn b18-btn-primary b18-btn-block" type="button" id="quote-go-appointment">' + (officialMode ? '确认下单 →' : '确认下单并预约 →') + '</button>';
       }
-      var orderNote = order
-        ? '<p class="b18-note quote-order-note" data-quote-order><span>订单 <strong>' + esc(order.code) + '</strong></span><span>下单金额 <strong class="b18-num">' + esc(ui.money(order.total)) + '</strong></span></p>'
-        : '';
+      // v1.10：0 元订单（扩展模板单价留空就下了单）在这里补价：填好单价后可把下单金额更新为当前暂估。
+      var orderNote;
+      if (order) {
+        var orderZero = !(Number(order.total) > 0);
+        orderNote = '<p class="b18-note quote-order-note" data-quote-order><span>订单 <strong>' + esc(order.code) + '</strong></span><span>下单金额 <strong class="b18-num">' + esc(ui.money(order.total)) + '</strong></span>' +
+          (orderZero
+            ? (totals.total > 0
+              ? '<span>当前暂估 <strong class="b18-num">' + esc(ui.money(totals.total)) + '</strong></span><button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-refresh-order>更新下单金额</button>'
+              : '<span>下单金额是 ¥0：给下面的项目填上单价后，可在这里更新下单金额。</span>')
+            : '') +
+          '</p>';
+      } else {
+        orderNote = '';
+      }
 
       // 官方样例被全部清空时也不能显示 ¥0：未核价项目按「待核查」口径展示。
       var officialBlank = officialMode && !(totals.officialTotal > 0);
@@ -466,9 +477,25 @@
       var errorBox = root.querySelector('#quote-error');
 
       function showInlineError(message) {
-        if (!errorBox) return;
-        errorBox.textContent = message || '请先完成上一步。';
-        errorBox.hidden = false;
+        // v1.10：generateEstimate / placeOrder 可能触发整屏重绘，这里每次重新取当前的 #quote-error（旧引用已脱离 DOM）
+        var box = document.getElementById('quote-error') || errorBox;
+        if (!box) return;
+        box.textContent = message || '请先完成上一步。';
+        box.hidden = false;
+      }
+
+      var refreshOrderBtn = root.querySelector('[data-refresh-order]');
+      if (refreshOrderBtn) {
+        refreshOrderBtn.addEventListener('click', function () {
+          var refreshed = api.actions.refreshOrder();
+          if (refreshed && refreshed.ok === false) {
+            showInlineError(refreshed.error || '更新下单金额失败。');
+            api.ui.toast(refreshed.error || '更新下单金额失败。', 'error');
+            return;
+          }
+          api.ui.toast('下单金额已更新为 ' + ui.money(refreshed.total), 'ok');
+          tabQuoteRerender();
+        });
       }
 
       if (appointmentBtn) {

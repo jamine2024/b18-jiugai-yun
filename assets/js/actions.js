@@ -371,7 +371,10 @@
     var probe = Object.assign({}, s, patch, { onsiteConfirmed: true });
     var order = s.order;
     if (!order) {
-      order = { code: B18.quote.build.newCode('DD'), at: Date.now(), total: Math.round(B18.quote.totals(probe).total * 100) / 100 };
+      // v1.10：还没下单、暂估合计又是 ¥0（扩展模板单价没填）→ 不自动补 0 元订单，先回去填单价。
+      var probeTotal = Math.round(B18.quote.totals(probe).total * 100) / 100;
+      if (!(probeTotal > 0)) return { ok: false, error: '暂估合计为 ¥0：请先在暂估单给项目填单价（或先确认下单），再做「双方确认并更新报价」。' };
+      order = { code: B18.quote.build.newCode('DD'), at: Date.now(), total: probeTotal };
       patch.order = order;
     }
     patch.build = B18.quote.build.makeBuild(probe, { orderCode: order.code });
@@ -398,10 +401,29 @@
     var s = B18.store.get();
     if (s.order) return { ok: true, code: s.order.code };
     var t = B18.quote.totals(s);
+    // v1.10：合计为 ¥0 时不许下单 —— 否则 order.total 冻结成 0，合同金额 / 付款节点 / 采购项全是 0。
+    if (!(Number(t.total) > 0)) return { ok: false, error: '暂估合计为 ¥0：请先在暂估单给项目填单价（或加一个已定价的项目），再确认下单。' };
     var code = B18.quote.build.newCode('DD');
     var order = { code: code, at: Date.now(), total: Math.round(t.total * 100) / 100 };
     commit({ order: order }, makeEvent('order_placed', '确认下单：' + code + ' · 暂估 ' + order.total + ' 元'));
     return { ok: true, code: code };
+  }
+
+  // v1.10：0 元订单补价。下单时合计为 ¥0（扩展模板的单价留空）的订单，客户在暂估单把单价填好之后，
+  // 由客户把下单金额更新为当前暂估；只对「还没有合同、下单金额 ≤ 0」的订单开放，
+  // 官方样例「下单 960 冻结、确认后 1,080 不回写」的口径不动。
+  function refreshOrder() {
+    var s = B18.store.get();
+    if (!s.order) return { ok: false, error: '还没有下单，直接点「确认下单」即可。' };
+    if (s.contract) return { ok: false, error: '合同已生成，下单金额已冻结，不能再改。' };
+    var was = Number(s.order.total) || 0;
+    if (was > 0) return { ok: true, code: s.order.code, total: was, unchanged: true };
+    var t = B18.quote.totals(s);
+    var now = Math.round(Number(t.total) * 100) / 100;
+    if (!(now > 0)) return { ok: false, error: '暂估合计还是 ¥0：先在暂估单给项目填单价。' };
+    var order = { code: s.order.code, at: s.order.at || Date.now(), total: now };
+    commit({ order: order }, makeEvent('order_refreshed', '更新下单金额：¥' + was + ' → ¥' + now + ' · ' + order.code));
+    return { ok: true, code: order.code, total: now, from: was };
   }
 
   function findPurchase(b, id) {
@@ -1036,6 +1058,8 @@
     var s = B18.store.get();
     if (!s.onsiteConfirmed || !s.build) return { ok: false, error: '现场核查确认后才能生成合同。' };
     if (s.contract) return { ok: true, code: s.contract.code };
+    // v1.10：合同价款 = 下单冻结金额；下单金额还是 ¥0（老数据）时不能生成 0 元合同，先让客户「更新下单金额」。
+    if (!(Number(s.order && s.order.total) > 0)) return { ok: false, error: '下单金额为 ¥0，合同价款不能为 0：请先在客户系统暂估单「更新下单金额」，再生成合同。' };
     var view = B18.quote.build.view(s);
     var nodes = view ? view.nodes : [];
     var days = 0;
@@ -1085,7 +1109,8 @@
       if (!name) name = c.partyA || '业主';
       c.signA = { name: name, at: Date.now() };
     } else if (side === 'sales') {
-      if (B18.session.role !== 'sales') return { ok: false, error: '乙方签字需由装修业务员完成（当前角色：' + B18.roles.currentLabel() + '）。' };
+      // v1.10：管理员可代行乙方签字（管理员 = 可代行全部员工动作）。
+      if (B18.session.role !== 'sales' && B18.session.role !== 'admin') return { ok: false, error: '乙方签字需由装修业务员完成（当前角色：' + B18.roles.currentLabel() + '）。' };
       if (!name) name = B18.session.name || '装修业务员';
       c.signB = { name: name, at: Date.now() };
     } else {
@@ -1346,6 +1371,7 @@
     revokeOnsiteReport: guard('revokeOnsiteReport', revokeOnsiteReport),
     markOnsiteChecksOk: guard('markOnsiteChecksOk', markOnsiteChecksOk),
     placeOrder: guard('placeOrder', placeOrder),
+    refreshOrder: guard('refreshOrder', refreshOrder),
     orderPurchase: guard('orderPurchase', orderPurchase),
     receivePurchase: guard('receivePurchase', receivePurchase),
     acceptPurchase: guard('acceptPurchase', acceptPurchase),

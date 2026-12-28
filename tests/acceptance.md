@@ -539,3 +539,51 @@
 - GitHub Pages 已上线：`assets/js/contract.js` 返回 `B18.version = '1.9.1'`，`assets/js/screens/onsite.js` 含 `onsite-flowcard` 与 `data-onsite-confirmed-meta`，`admin.html` HTTP 200（首次轮询约 50 秒后生效，前 3 次仍为 1.9.0 缓存）。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **509 checks, 0 failed**（静态托管无后端 → 本地演示模式；含 v1.9.1 首屏流程卡 / 双方确认清单 / 确认摘要 / 旧记录断言；无站外请求、控制台零错误）。
 - 收尾提交：本验收记录紧随 `d78704e`。
+
+---
+
+# v1.10 验收记录（2026-12-29）
+
+## 需求
+
+用户反馈「现场核查还是不能运行，出出具核查单」，并要求：出具核查单后才是合同签订、才有后面的内容；先梳理后面的流程与执行计划，写一份实施手册。
+
+## 诊断（截图 + 线上实测）
+
+- 8787 端口上跑的是 12-28 23:59:37 启动的 v1.8 旧进程（PID 55884）：`server/engine.js` 启动时把 7 个前端脚本编译进 `vm.Script` 缓存，`server/api.js` 的 `/api/health` 版本也是启动时的字符串 → `/api/health` 返回 1.8.0，而磁盘静态文件已是 1.9.1。旧引擎没有 `issueOnsiteReport / revokeOnsiteReport / markOnsiteChecksOk`，`/api/actions` 403「没有这个动作：issueOnsiteReport」—— 任何账号都发不出核查单。
+- 截图登录的是「管理员」：`roles.js` 与 `admin.js` 的 CAN 里现场核查类动作只给 `manager`，两个按钮 disabled，页面写「仅『工程管家』可操作。」。
+- 管理端工地详情 ① 卡没有录核查内容的界面（`setOnsiteInfo / setOnsiteCheck / addSiteMeasure / addSiteIssue` 在 admin.js 里既无渲染也无 handler）；联机模式客户系统是共用访客（customer），也调不了这些 manager 动作 → 只剩「未记录项全部标为正常」。
+- 该订单 `DD-20261228-1053` 的 `templateId = scope`（整屋全改 · 深度 · 全包），5 个 customItems 的 `price` 都是 null → 合计 0；`placeOrder()` 不校验金额就冻结 `order.total = 0` → 合同 0 元、付款节点 0、采购项 0 条。
+
+## 改动范围
+
+- server/engine.js：`ensureFresh()` 按 7 个脚本的 mtimeMs + size 重编译 `vm.Script` 并清空 rolesRef / actionNames（热重载）；导出 `version()`、`loadedAt()`。
+- server/api.js：`/api/health` → `{ ok, name, version: engine.version(), engineAt: engine.loadedAt() }`。
+- assets/js/roles.js：`can()` 对「列表含 sales 或 manager」的动作给 admin 放行（`staffAction`）；新增 `refreshOrder: ['customer']`。
+- assets/js/actions.js：`signContract('sales')` 接受 admin；`placeOrder` 合计 ≤ 0 拒绝；`confirmOnsite` 无订单且合计 ¥0 不再自动补单；`createContract` 下单金额 ¥0 拒绝；新增 `refreshOrder()`（0 元订单补价，单号不变，事件 `order_refreshed`）。
+- assets/js/admin.js：CAN 员工动作全部带 admin + 新动作（setOnsiteInfo / setOnsiteCheck / 实测 / 待整改 / 进度 / 计划 / 日报 / 消耗 / 单价 / 日志 / undo）；MATRIX 管理员列改 ✓ + 说明；`onsiteEditorHtml()` 现场核查录入区（现场信息 4 字段、核查表 8 / 4 行三态 + 备注、实测、待整改、官方修补预览、核查单备注）；`sendAction()` change 委托；`issueOnsiteReport` 带 repairQty / repairPrice / note；`onAction` 新分支；`recordsHtml()` ⑥ 施工记录区；节点进度填报 / 节点计划；详情页头 `stageLabel()` / `flowHtml()` 4 步条 / 「↺ 回退上一步」；`loadDetail` 带 undo；`ACTION_LABEL.refreshOrder`。
+- assets/js/screens/quote.js：0 元订单提示条 + `[data-refresh-order]`「更新下单金额」；`showInlineError` 每次重新取 `#quote-error`。
+- assets/css/admin.css：流程条 / 现场核查录入 / 施工记录 / 回退按钮样式 + 760 断点。
+- assets/js/contract.js、package.json：版本 1.10.0；README.md、docs/backend.md、docs/one-page.html 补 v1.10；新增 docs/flow-manual.html（单文件实施手册：10 节、目录高亮、打印隐藏目录）。
+- tests：calc 89 组 / 2048 条；api 12 组 / 616 条；e2e 517 条；admin.e2e 134 条。
+
+## 验收点
+
+- [x] 重启后 `/api/health` = `1.10.0`；touch actions.js 后不重启 `engineAt` 变化（热重载生效）
+- [x] admin 代行：开始施工 / 采购下单按钮可点；写施工日志；「↺ 回退上一步」撤销；业务员仍被拒（仅「工程管家 / 管理员」可操作）
+- [x] 管理端现场核查录入：8 行核查表三态（点「需处理」落库 setOnsiteCheck）、备注、实测 1 / 12、待整改 1 / 10 并可标已整改、官方修补预览 ¥3 × 40 = ¥120.00
+- [x] 出具核查单后录入区锁定；摘要含「实测 1 条 · 待整改 1 条」「¥960.00 → ¥1,080.00」+ HC 单号
+- [x] 流程阶段派生与 4 步条：待现场核查 →（确认后）待生成合同，onsite ✓ / contract 进行中
+- [x] 0 元订单：placeOrder 拒、填单价后可下单、refreshOrder 0 → 合计（单号不变、幂等）、confirmOnsite 不补 0 元单、createContract 拒 0 元合同；客户系统暂估单「更新下单金额」按钮出现 → 点击成功 → 消失
+- [x] 暂估 ¥0 点「确认下单并预约」留在暂估单并显示「暂估合计为 ¥0…」原因
+- [x] `/api/health` 的 version = contract.js 的 B18.version = package.json.version
+- [x] 手册 docs/flow-manual.html：10 节、目录 10 条链接全通、滚动高亮跟随、15.5px 正文、1440 / 375 无横向溢出、打印 PDF 生成 + 打印隐藏目录
+- [x] 375px 管理端详情无横向溢出；控制台无错误、无外部请求
+
+## 自动化结果
+
+- node tests/calc.test.js → 89 test groups passed, 2048 assertions.
+- node tests/api.test.js → 12 api test groups passed, 616 assertions.
+- node tests/e2e.mjs（本地 file://）→ 517 checks, 0 failed.
+- node tests/admin.e2e.mjs（真后端 + Chrome headless）→ 134 checks, 0 failed.
+- 手册检查（Chrome headless + CDP）→ 14 项通过：标题 / 10 节 / 目录 10 条链接零坏链 / 正文 15.5px / 1440 与 375 无横向溢出 / 滚动到第 4 节目录高亮跟随 / 打印 PDF 899 KB / 打印时隐藏目录。

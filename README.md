@@ -1,14 +1,28 @@
 # 旧改云 · 免拆翻新在线估价
 
-B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v1.9.1 把「出具核查单 → 双方确认 → 更新报价」的核查流程卡搬到现场核查页首屏（4 步状态 + 当前该点的按钮；没填全时卡里就能「未记录项全部标为正常」或「去填核查表 ↓」），并补全双方确认与确认后的内容（逐方签字时间清单、确认摘要 核查单号 / 施工单号 / 确认人 / 双方确认时间、现场核查单的核查单号与调整前后报价）。v1.9 把现场核查拆成三步：工程管家录入并**出具核查单**（`HC-YYYYMMDD-NNNN`，锁定核查结论 / 实测 / 待整改 / 报价调整）→ **双方确认**（业主 / 委托人与现场核查人留名 + 勾选「已说明」）→ 工程管家**双方确认并更新报价**（官方样例 960 → 1,080，生成施工单，才出现「去签合同 →」）。出具只生成预览、不改报价；出具后现场记录锁定，要改须「撤回重出」。v1.8 的预约详情与安排上门人员、v1.7 的局部改跳过风格配色 / 暂估单对齐 / 预约时间合并 / 员工账号与共用访客、v1.6 的合同签订屏与 12 道标准工序 / 角色权限 / Node 后端与管理系统、v1.5 的「← 上一步 / ↺ 回退」与现场核查 / 施工进度扩展、v1.4 的采购 → 进场 → 节点 → 进度、v1.3 的改造范围、v1.2 的可扩展配色库 / 项目库 / 模板与全行可编辑暂估单全部保留。
+B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v1.10 把「现场核查 → 出具核查单 → 双方确认 → 更新报价 → 合同签订 → 采购 → 施工 → 进度 → 验收」整条链在管理系统里接通：服务端引擎按脚本 mtime 热重载并让 `/api/health` 的版本取自加载中的引擎（修掉「页面是新的、接口是旧的」—— 旧进程里根本没有 `issueOnsiteReport`，任何账号点「出具核查单」都 403）；管理员可代行装修业务员 / 工程管家的全部业务动作（客户动作仍只在客户系统由访客做）；管理端工地详情补上现场核查录入区（现场信息 / 核查表 4 或 8 行三态结论 + 备注 / 实测 / 待整改 / 官方修补预览）与 ⑥ 施工记录区（施工日报 / 材料消耗 / 人材机单价 / 施工日志）、节点进度填报与节点计划、页头 4 步条与「↺ 回退上一步」；¥0 不能下单 / 不能自动补单 / 不能生成 0 元合同，老数据 0 元订单由客户在暂估单「更新下单金额」。v1.9.1 把「出具核查单 → 双方确认 → 更新报价」的核查流程卡搬到现场核查页首屏（4 步状态 + 当前该点的按钮；没填全时卡里就能「未记录项全部标为正常」或「去填核查表 ↓」），并补全双方确认与确认后的内容（逐方签字时间清单、确认摘要 核查单号 / 施工单号 / 确认人 / 双方确认时间、现场核查单的核查单号与调整前后报价）。v1.9 把现场核查拆成三步：工程管家录入并**出具核查单**（`HC-YYYYMMDD-NNNN`，锁定核查结论 / 实测 / 待整改 / 报价调整）→ **双方确认**（业主 / 委托人与现场核查人留名 + 勾选「已说明」）→ 工程管家**双方确认并更新报价**（官方样例 960 → 1,080，生成施工单，才出现「去签合同 →」）。出具只生成预览、不改报价；出具后现场记录锁定，要改须「撤回重出」。v1.8 的预约详情与安排上门人员、v1.7 的局部改跳过风格配色 / 暂估单对齐 / 预约时间合并 / 员工账号与共用访客、v1.6 的合同签订屏与 12 道标准工序 / 角色权限 / Node 后端与管理系统、v1.5 的「← 上一步 / ↺ 回退」与现场核查 / 施工进度扩展、v1.4 的采购 → 进场 → 节点 → 进度、v1.3 的改造范围、v1.2 的可扩展配色库 / 项目库 / 模板与全行可编辑暂估单全部保留。
 
 **在线体验：** https://jamine2024.github.io/b18-jiugai-yun/  
 **仓库：** https://github.com/jamine2024/b18-jiugai-yun  
 **一页落地说明：** [`docs/one-page.html`](docs/one-page.html)  
+**流程实施手册（v1.10）：** [`docs/flow-manual.html`](docs/flow-manual.html)  
 **3 分钟备份视频：** [`deliverables/b18-demo-3min.mp4`](deliverables/b18-demo-3min.mp4)  
-**版本标签：** `v1.9.1`（`v1.8` / `v1.7` / `v1.6` / `v1.5` / `v1.4` / `v1.3` / `v1.2` / `v1.1` / `v1.0` 保留历史版本）
+**版本标签：** `v1.10.0`（`v1.9.1` / `v1.8` / `v1.7` / `v1.6` / `v1.5` / `v1.4` / `v1.3` / `v1.2` / `v1.1` / `v1.0` 保留历史版本）
 
 > 官方样例之外的颜色、项目、模板均为演示选项，不是企业真实报价或服务清单。
+
+## v1.10 有什么
+
+- **让现场核查真的能跑（服务端热重载）**：`server/engine.js` 不再在启动时一次性编译前端 7 个脚本，而是每次进引擎前按 mtimeMs + size 比对，改过就重编译（`ensureFresh()`，7 次 stat，微秒级）；`/api/health` 的 `version` 改为取自加载中的引擎 `B18.version`、并带 `engineAt`（最近一次重编译的时间戳）。原来 8787 上跑着 12-28 23:59 启动的 v1.8 旧进程：静态页面每次读磁盘是 1.9.1、接口逻辑是启动时的 1.8 —— `issueOnsiteReport` 在旧引擎里不存在，`/api/actions` 只会返回 403「没有这个动作：issueOnsiteReport」，**任何账号点「出具核查单」都发不出去**。重启后 `/api/health` 应为 `1.10.0`。
+- **管理员可代行员工动作**：`roles.js` 的 `can()` 对「动作列表里含 sales 或 manager」的项给 admin 放行；`admin.js` 的 `CAN` 每个员工动作都带 `admin`；`signContract('sales')` 内部校验也接受管理员代签乙方。客户专属动作（配色 / 范围 / 暂估 / 下单 / 预约 / `refreshOrder` / 合同甲方）仍只有 `customer`。权限矩阵与说明同步：管理员 = 代行装修业务员 + 工程管家的全部业务动作 + 账号管理（v1.7–v1.9 的「管理员只读」口径作废）。
+- **管理端现场核查录入区**（工地详情 ① 卡，未出具前可编辑、出具后锁定为快照）：现场信息（核查日期 / 天气 / 在场人员 / 可施工日期 → `setOnsiteInfo`）；核查表本模板行（官方 8 / 扩展 4）每行三态「正常 / 需处理 / 不涉及」+ 备注 → `setOnsiteCheck`；现场实测（增 / 删，≤12）；待整改（增 / 状态切换 / 删，≤10）；官方样例修补面积 / 单价（默认 3 / 40，预览 `¥3 × 40 = ¥120.00`，出具时随 `issueOnsiteReport({ repairQty, repairPrice, note, by })` 进快照）；核查单备注。表单 change 即保存，走同一个 `/api/actions`。
+- **管理端施工记录 + 节点进度**：③ 每个节点（合同生效后）加「进度填报」（1–99 + 说明 → `reportNodeProgress`）与「调整节点计划」（计划起止 → `setNodePlan`）；新增 ⑥ 施工记录区：施工日报（`addDailyReport / removeDailyReport`）、材料消耗（已进场采购项 + 日期 + 数量 → `addMaterialUse / removeMaterialUse`）、人材机单价（`setBuildRates`）、施工日志（`addJournal`）。合同未生效前全部只读。
+- **管理端「↺ 回退上一步」**：工地详情页头读 `GET /api/orders/:id` 返回的 `undo: { depth, label }`，有历史时可点 → `POST /api/actions { action:'undo' }`（`undo` 不分角色，前后端共用 `storage_json.undo` 同一份栈）。
+- **流程阶段派生 + 4 步条**：详情页头「流程阶段」不再只读 `step` 字段，按状态派生：预约待确认 → 待现场核查 → 已出具 · 待双方确认 → 待生成合同 → 合同待签 → 施工中 → 已完工 · 待验收 → 已验收；页头 4 步条 `data-admin-flow`（现场核查 → 合同签订 → 采购施工 → 竣工验收）is-done / is-current / is-todo。
+- **0 元订单**：`placeOrder()` 合计 ≤ 0 直接拒绝并写明原因；`confirmOnsite()` 在「还没下单且合计 ¥0」时不自动补 0 元订单；`createContract()` 在下单金额 ¥0 时拒绝；新增 `refreshOrder()`（仅 customer）：`!contract && order.total ≤ 0 && 当前暂估 > 0` 时把 `order.total` 更新为当前暂估（单号不变，事件 `order_refreshed`），客户系统暂估单提示条显示「下单金额 ¥0 · 当前暂估 ¥X · [更新下单金额]」。官方样例「下单 960 冻结、确认后 1,080 不回写」的口径不动；现场确认后、合同前也可补价。
+- **暂估单错误提示修复**：`showInlineError()` 每次重新取 `#quote-error`（`generateEstimate` 会整屏重绘，旧引用已脱离 DOM）。
+- **版本 1.10.0**（contract.js / package.json / `/api/health` 同源）；`state.version` 仍为 5。
+- **测试**：`tests/calc.test.js` 89 组 / 2048 条断言；`tests/api.test.js` 12 组 / 616 条断言；`tests/e2e.mjs` 517 条检查；`tests/admin.e2e.mjs` 134 条检查。
 
 ## v1.9.1 有什么
 
@@ -187,10 +201,11 @@ node server/server.js        # 或 npm start；默认 http://127.0.0.1:8787/
 ```
 
 - 客户系统：<http://127.0.0.1:8787/>（免登录，自动进入共用「访客」）
-- 管理系统：<http://127.0.0.1:8787/admin.html>（独立员工账号：`sales` 装修业务员 · 李顾问 / `manager` 工程管家 · 张工 / `admin` 管理员，密码都是 `b18demo`）
+- 管理系统：<http://127.0.0.1:8787/admin.html>（独立员工账号：`sales` 装修业务员 · 李顾问 / `manager` 工程管家 · 张工 / `admin` 管理员，密码都是 `b18demo`；v1.10 起 `admin` 可代行装修业务员 / 工程管家的全部业务动作，客户动作仍只能由客户系统访客做）
+- 核对版本：<http://127.0.0.1:8787/api/health> 返回 `{ ok, name, version, engineAt }` —— `version` 是引擎里加载的 `B18.version`（应与 `assets/js/contract.js` 一致），`engineAt` 是脚本最近一次重编译的时间戳；改完前端脚本不用重启后端（`server/engine.js` 按 mtimeMs + size 热重载）
 - 环境变量：`PORT`（默认 8787）、`HOST`（默认 127.0.0.1）、`B18_DB`（默认 `server/data/b18.db`，SQLite 文件，已加入 `.gitignore`）。
 
-客户系统打开时先探测 `/api/health`：`file://` 或探测失败 → 本地演示模式（角色条可切换）；同源后端可达 → 联机访客模式：免登录自动载入共用访客订单，写操作经 `/api/guest/sync` 落库，刷新后从 `/api/guest/state` 恢复。员工只在管理系统 `/admin.html` 用独立账号登录，动作走 `/api/actions`。旧 `customer` 账号不再存在；v1.6 的本地库会在启动时自动把 `customer / 王女士` 迁移为共用访客 `guest / 访客`。接口、表结构、角色 × 动作矩阵见 [`docs/backend.md`](docs/backend.md)。
+客户系统打开时先探测 `/api/health`：`file://` 或探测失败 → 本地演示模式（角色条可切换）；同源后端可达 → 联机访客模式：免登录自动载入共用访客订单，写操作经 `/api/guest/sync` 落库，刷新后从 `/api/guest/state` 恢复。员工只在管理系统 `/admin.html` 用独立账号登录，动作走 `/api/actions`（服务端用同一套 roles.js 复核：员工动作管理员可代行、客户动作仍 403）。旧 `customer` 账号不再存在；v1.6 的本地库会在启动时自动把 `customer / 王女士` 迁移为共用访客 `guest / 访客`。接口、表结构、角色 × 动作矩阵见 [`docs/backend.md`](docs/backend.md)。
 
 ## 官方数据口径（唯一来源）
 
@@ -246,17 +261,18 @@ server/server.js              演示后端入口：静态托管仓库根目录 +
 server/db.js                  node:sqlite：users / sessions / orders / events 四张表
 server/auth.js                sha256(salt:密码)、HttpOnly 会话 Cookie（7 天）
 server/seed.js                独立员工账号（sales / manager / admin，密码 b18demo）+ 共用访客 guest（不可登录）+ 访客预置空订单；v1.6 旧客户账号迁移
-server/engine.js              node:vm 同构引擎：加载前端 roles / catalog / contract / data / calc / store / actions；runAction / normalize / analyze / can / deny
+server/engine.js              node:vm 同构引擎：加载前端 roles / catalog / contract / data / calc / store / actions；runAction / normalize / analyze / can / deny；v1.10 按 mtimeMs + size 热重载（ensureFresh）+ version / loadedAt
 server/api.js                 /api/health · /api/guest/{state,sync,actions} · /api/auth/{login,logout,me} · /api/actions · /api/orders[/:id] · /api/summary · /api/staff · /api/accounts · /api/events
 assets/img/room-<id>.webp     16 张配色示意 + room-base.jpg + favicon
 tools/build-colors.py         从底图批量生成 16 张配色 webp
-tests/calc.test.js            纯 Node 数据/状态/角色断言（1778 条 / 82 组）
-tests/api.test.js             纯 Node 后端 API 断言（416 条 / 11 组，临时 SQLite）
-tests/e2e.mjs                 Chrome headless + CDP 客户系统全链路验收（471 条，file:// 本地模式）
-tests/admin.e2e.mjs           Chrome headless + CDP 管理系统（含预约详情 / 派工）+ 客户系统联机模式验收（104 条，真后端 + 临时 SQLite）
+tests/calc.test.js            纯 Node 数据/状态/角色断言（2048 条 / 89 组）
+tests/api.test.js             纯 Node 后端 API 断言（616 条 / 12 组，临时 SQLite）
+tests/e2e.mjs                 Chrome headless + CDP 客户系统全链路验收（517 条，file:// 本地模式）
+tests/admin.e2e.mjs           Chrome headless + CDP 管理系统（含预约详情 / 派工 / 现场核查录入 / 施工记录 / 回退）+ 客户系统联机模式验收（134 条，真后端 + 临时 SQLite）
 tests/acceptance.md           总控验收记录
 docs/one-page.html            一页落地说明（可打印）
 docs/backend.md               演示后端说明：接口 / 表 / 角色矩阵 / 同构引擎 / 双模式
+docs/flow-manual.html         v1.10 实施手册（单文件可打印）：全流程 / 角色 / 门禁 / 操作步骤 / 验收清单
 docs/CREDITS.md               数据与素材来源
 deliverables/b18-demo-3min.mp4 3 分钟演示视频（v1.1 重录）
 ```
@@ -264,12 +280,20 @@ deliverables/b18-demo-3min.mp4 3 分钟演示视频（v1.1 重录）
 ## 测试与验收
 
 ```powershell
-node tests/calc.test.js         # 数据 / 状态 / 角色（82 组 / 1778 条断言）
-node tests/api.test.js          # 演示后端 API（11 组 / 416 条断言）
-node tests/e2e.mjs              # 客户系统全链路（471 条检查，file:// 本地模式）
-node tests/admin.e2e.mjs        # 管理系统（含预约详情 / 派工）+ 客户系统联机模式（104 条检查，真后端 + Chrome headless）
+node tests/calc.test.js         # 数据 / 状态 / 角色（89 组 / 2048 条断言）
+node tests/api.test.js          # 演示后端 API（12 组 / 616 条断言）
+node tests/e2e.mjs              # 客户系统全链路（517 条检查，file:// 本地模式）
+node tests/admin.e2e.mjs        # 管理系统（含现场核查录入 / 施工记录 / 回退）+ 客户系统联机模式（134 条检查，真后端 + Chrome headless）
 # 或：npm test · npm run test:api · npm run test:e2e · npm run test:admin
 ```
+
+2026-12-29 实测（v1.10）：
+
+- `tests/calc.test.js`：**89 组、2048 条断言全部通过**（新增 v1.10 三组：¥0 不能下单 / 填单价后可下单 / refreshOrder 补价与幂等 / 角色白名单；管理员代行（员工动作放行、客户动作不放行、乙方签字接受管理员、甲方仍只能客户）；¥0 不能自动补单、¥0 不能生成合同）。
+- `tests/api.test.js`：**12 组、616 条断言全部通过**（`/api/health` 版本 = contract.js = package.json + engineAt；管理员调工程管家动作不再 403、客户动作仍 403；新组「v1.10 0 元订单与管理员代行」：¥0 下单被拒 → 填单价 → refreshOrder；管理员现场核查录入（信息 / 核查表三态 / 实测 / 待整改）→ 出具 → 双方确认 → 更新报价 → 合同 → 乙方签字 → 开工 / 施工项 / 进度 / 节点计划 / 采购三态 / 材料消耗 / 单价 / 日报 / 日志 → undo 回退）。
+- `tests/e2e.mjs`：**517 条检查全部通过**（v1.7 局部改流程按 v1.10 改写：暂估 ¥0 点下单留在暂估单并写原因 → 填单价后下单；新增 0 元订单暂估单「当前暂估 + 更新下单金额」按钮断言）。
+- `tests/admin.e2e.mjs`：**134 条检查全部通过**（新增 v1.10：页头 4 步条与阶段派生、管理端现场核查录入区 8 行三态 / 实测 / 待整改 / 官方修补预览、出具后录入区锁定、实测 / 待整改条数进摘要、管理员代行（开始施工 / 采购下单按钮可点、写施工日志）、管理端「↺ 回退上一步」撤销日志）。
+- 线上地址同脚本验收：见 `tests/acceptance.md`。
 
 2026-12-28 实测（v1.8）：
 
@@ -316,6 +340,9 @@ node tests/admin.e2e.mjs        # 管理系统（含预约详情 / 派工）+ �
 
 ## 设计决策
 
+- **引擎按 mtime 热重载（v1.10）**：`server/engine.js` 的 `ensureFresh()` 比对 7 个脚本的 mtimeMs + size（没变就返回，7 次 stat），变了重编译 `vm.Script` 并清空 rolesRef / actionNames；`/api/health` 的 `version` 取自 `engine.version()`（B18.version）并带 `engineAt`。旧进程不改代码是对的、但页面从磁盘读是新的 —— 所以那次「前端 1.9.1 / 接口 1.8」的错位就是这样发生的。
+- **管理员代行员工动作（v1.10）**：`roles.can(role, action)` 先看白名单；`admin` 命中「列表含 sales 或 manager」即放行（`staffAction(list)`），客户专属动作不放行；`signContract('sales')` 内部校验同样接受 admin；`/api/guest/actions` 仍只按 `customer` 复核。
+- **0 元订单不进合同（v1.10）**：`placeOrder / confirmOnsite（无订单自动补单）/ createContract` 三处挡住 ¥0；`refreshOrder` 只对「无合同、下单金额 ≤ 0、当前暂估 > 0」的订单开放，填单价不改已冻结的下单金额。
 - **官方基线可恢复**：官方原始 7 条记录作为常量保留；编辑以 `officialEdits` 覆盖层记录，任何官方改写都标「已修改」并提示「非组委会原始数据」，可单行还原或整份恢复；扩展项目单独累计，不与官方原始口径混淆。
 - **零构建**：无 Vite / 框架 / npm 依赖；双击可开、任意静态托管可部署。
 - **一个状态源**：状态全在 `B18.store`；屏只通过 `api.actions` 改状态，`app.js` 订阅重渲染；屏内不存第二份状态。

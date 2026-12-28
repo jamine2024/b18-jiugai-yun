@@ -19,7 +19,33 @@ const SCRIPTS = [
   'assets/js/store.js',
   'assets/js/actions.js'
 ];
-const SOURCES = SCRIPTS.map((rel) => new vm.Script(fs.readFileSync(path.join(ROOT, rel), 'utf8'), { filename: rel }));
+// v1.10：不再在 require 时一次性编译 —— 每次进引擎前按 7 个脚本的 mtimeMs + size 判断是否要重编译，
+// 这样改完前端脚本（actions / roles / calc …）不用重启后端，也不会再出现「页面是新的、接口逻辑是旧的」。
+// 复杂度：每个请求 7 次 stat（微秒级）；只有真的改过文件才重编译。
+let SOURCES = [];
+let loadedSig = '';
+let loadedAtMs = 0;
+let rolesRef = null;
+let actionNames = null;
+
+function scriptsSig() {
+  return SCRIPTS.map((rel) => {
+    try {
+      const st = fs.statSync(path.join(ROOT, rel));
+      return rel + ':' + st.mtimeMs + ':' + st.size;
+    } catch (err) { return rel + ':missing'; }
+  }).join('|');
+}
+
+function ensureFresh() {
+  const sig = scriptsSig();
+  if (SOURCES.length && sig === loadedSig) return;
+  SOURCES = SCRIPTS.map((rel) => new vm.Script(fs.readFileSync(path.join(ROOT, rel), 'utf8'), { filename: rel }));
+  loadedSig = sig;
+  loadedAtMs = Date.now();
+  rolesRef = null;
+  actionNames = null;
+}
 
 function makeStorage(initial) {
   const data = Object.assign({}, initial || {});
@@ -32,6 +58,7 @@ function makeStorage(initial) {
 }
 
 function boot(storage) {
+  ensureFresh();
   const sandbox = { console, localStorage: storage, Date };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
@@ -90,16 +117,16 @@ function normalize(state) {
   return { state: s, code: s.order && s.order.code ? s.order.code : null };
 }
 
-// 角色复核（服务端自己再查一遍，不信任客户端）
-let rolesRef = null;
+// 角色复核（服务端自己再查一遍，不信任客户端）；ensureFresh() 在脚本变更时已把 rolesRef 清空。
 function roles() {
+  ensureFresh();
   if (!rolesRef) { const B18 = boot(makeStorage({})); rolesRef = B18.roles; }
   return rolesRef;
 }
 // 只有 actions.js 里真实导出的动作才放行：roles.can() 对「未列出的动作」默认放行（undo / resetDemo），
 // 接口层不能把未列出的任意字符串（比如拼错的、伪造的 action）当成合法动作记进流水。
-let actionNames = null;
 function knownAction(action) {
+  ensureFresh();
   if (!actionNames) { const B18 = boot(makeStorage({})); actionNames = new Set(Object.keys(B18.actions || {})); }
   return actionNames.has(action);
 }
@@ -169,4 +196,8 @@ function analyze(storageJson) {
   };
 }
 
-module.exports = { STORAGE_KEY, boot, makeStorage, loadStorage, dumpStorage, runAction, normalize, can, deny, analyze };
+// v1.10：/api/health 用 —— 版本取自已加载引擎里的 B18.version（与 contract.js 同一份），不再手写。
+function version() { return boot(makeStorage({})).version || ''; }
+function loadedAt() { ensureFresh(); return loadedAtMs; }
+
+module.exports = { STORAGE_KEY, boot, makeStorage, loadStorage, dumpStorage, runAction, normalize, can, deny, analyze, version, loadedAt };

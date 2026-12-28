@@ -1448,10 +1448,31 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await shot('51-v17-part-quote-mobile');
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
   await role('customer');
-  await click('#quote-go-appointment', 'v17 没选配色：确认下单并预约');
+  // v1.10：暂估合计 ¥0 不能下单（局部改清单的单价留空）→ 留在暂估单并写明原因；填上单价后下单成功
+  await click('#quote-go-appointment', 'v17 没选配色：合计 ¥0 点确认下单');
+  await sleep(350);
+  ok(await evaluate("location.hash === '#/quote'"), 'v1.10：暂估合计 ¥0 时不下单、留在暂估单');
+  ok(await evaluate('!B18.store.get().order'), 'v1.10：合计 ¥0 没有生成订单');
+  ok((await evaluate('document.getElementById("quote-error").innerText')).includes('暂估合计为 ¥0'), 'v1.10：暂估单写明「暂估合计为 ¥0」原因');
+  const fItem = await evaluate('B18.store.get().customItems.filter(function(x){return Number(x.qty)>0})[0].id');
+  await setValue('[data-price="' + fItem + '"]', '80'); await sleep(350);
+  const fTotal = await evaluate('B18.quote.totals(B18.store.get()).total');
+  ok(fTotal > 0, 'v1.10：给清单第一项填单价 80 后暂估合计 > 0（' + fTotal + '）');
+  await click('#quote-go-appointment', 'v17 没选配色：填价后确认下单并预约');
   await waitFor("location.hash==='#/appointment'", 'v17 fresh partial → appointment');
-  ok((await evaluate('!!B18.store.get().order && B18.store.get().order.total === 0')) && (await evaluate('B18.store.get().step')) === 'estimate', 'v1.7 局部改（全新）：没选配色也能生成暂估单、下单并进预约');
+  ok((await evaluate('!!B18.store.get().order && B18.store.get().order.total === ' + fTotal)) && (await evaluate('B18.store.get().step')) === 'estimate', 'v1.7 局部改（全新）：没选配色也能生成暂估单、填价下单并进预约');
   ok((await evaluate('B18.store.get().appointment')) === null, 'v1.7 局部改（全新）：页面已到预约屏');
+  // v1.10：0 元订单（老数据）在暂估单显示「当前暂估 + 更新下单金额」按钮；点一下把下单金额 0 → 当前暂估，单号不变
+  await evaluate("B18.store.patch({ order: { code: 'DD-20261228-1053', at: Date.now(), total: 0 } })");
+  await goto('#/quote');
+  await waitFor("!!document.querySelector('[data-refresh-order]')", 'v1.10 zero order refresh button');
+  const zeroNote = await evaluate('document.querySelector("[data-quote-order]").innerText');
+  ok(zeroNote.includes('¥0') && zeroNote.includes('当前暂估') && zeroNote.includes('更新下单金额'), 'v1.10：0 元订单提示条：下单金额 ¥0 + 当前暂估 + [更新下单金额]', zeroNote);
+  await click('[data-refresh-order]', 'v1.10 更新下单金额');
+  await waitFor('B18.store.get().order.total === ' + fTotal, 'v1.10 order total refreshed');
+  ok(true, 'v1.10：点「更新下单金额」→ 下单金额 0 → ' + fTotal);
+  ok((await evaluate('B18.store.get().order.code')) === 'DD-20261228-1053', 'v1.10：更新下单金额不改单号');
+  ok(await evaluate("!document.querySelector('[data-refresh-order]')"), 'v1.10：补价后按钮消失（只对 0 元订单开放）');
   // 整屋全改仍走 8 步（含风格配色）
   await evaluate('B18.actions.resetDemo()');
   await role('customer');

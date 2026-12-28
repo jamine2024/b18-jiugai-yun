@@ -5,6 +5,8 @@
 
   // v1.6：角色与权限。客户只做前端流程（咨询 → … → 预约提交）；正式预约之后由装修业务员确认预约、
   // 生成合同并乙方签字；工程管家做现场核查与施工；合同的甲方签字由客户完成。
+  // v1.10：系统里的「管理员」账号（admin，只在管理系统存在）可代行装修业务员 / 工程管家的全部业务动作；
+  //        客户专属动作仍只有 customer。
   var ROLES = [
     { id: 'customer', name: '客户', desc: '咨询 / 范围 / 暂估 / 下单 / 预约提交 / 合同甲方签字（整屋全改才选风格配色）' },
     { id: 'sales', name: '装修业务员', desc: '确定预约 / 生成合同 / 合同乙方签字' },
@@ -12,12 +14,13 @@
   ];
 
   // 动作 → 允许的角色。未列出的动作（undo / resetDemo）所有角色可用。
+  // admin 不逐个写进列表：can() 里对「含 sales 或 manager 的动作」统一放行。
   var ACTIONS = {
     selectScheme: ['customer'], setPrimaryColor: ['customer'], toggleCompareColor: ['customer'], toggleFavorite: ['customer'],
     selectStyle: ['customer'], applyScope: ['customer'], saveConsult: ['customer'], markLearned: ['customer'], generateEstimate: ['customer'],
     switchTemplate: ['customer'], restoreOfficialSample: ['customer'], addLibraryItem: ['customer'],
     updateItem: ['customer'], updateCustomItem: ['customer'], resetOfficialItem: ['customer'], removeCustomItem: ['customer'],
-    placeOrder: ['customer'], bookAppointment: ['customer'], cancelAppointment: ['customer'], toggleApptPrep: ['customer'],
+    placeOrder: ['customer'], refreshOrder: ['customer'], bookAppointment: ['customer'], cancelAppointment: ['customer'], toggleApptPrep: ['customer'],
     confirmAppointment: ['sales', 'admin'], createContract: ['sales'],
     signContract: ['customer', 'sales'],
     confirmOnsite: ['manager'], setOnsiteInfo: ['manager'], setOnsiteCheck: ['manager'],
@@ -39,10 +42,13 @@
 
   function label(role) { if (role === 'admin') return '管理员'; return ROLE_BY_ID[role] ? ROLE_BY_ID[role].name : String(role || ''); }
 
+  // v1.10：员工动作（列表里含 sales 或 manager）→ 管理员可代行；客户动作不含这两个角色 → 管理员也不能代做。
+  function staffAction(list) { return list.indexOf('sales') >= 0 || list.indexOf('manager') >= 0; }
   function can(role, action) {
     var list = ACTIONS[action];
     if (!list) return true;
-    return list.indexOf(role) >= 0;
+    if (list.indexOf(role) >= 0) return true;
+    return role === 'admin' && staffAction(list);
   }
 
   // 越权提示里「需由谁完成」
