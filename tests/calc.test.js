@@ -95,6 +95,48 @@ function officialReady() {
   B18.actions.bookAppointment({ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示地址', contact: '王女士', note: '保留木地板' });
 }
 
+// v1.9：现场核查要三步走——填全核查表结论 → 工程管家出具核查单（只出预览，不改报价）→
+// 双方确认（客户系统访客签业主并勾选已说明，工程管家签现场核查人）→ 工程管家「双方确认并更新报价」。
+function fillOnsiteChecks() {
+  const s = B18.store.get();
+  const official = B18.quote.isOfficialTemplate(s);
+  const rows = (B18.catalog.ONSITE_CHECKS || []).filter((c) => official || !c.officialOnly);
+  const cur = B18.store.get().onsiteChecks || {};
+  rows.forEach((c) => {
+    if (!(cur[c.id] && cur[c.id].status)) B18.actions.setOnsiteCheck(c.id, { status: 'ok' });
+  });
+}
+function signOnsiteBoth() {
+  const s = B18.store.get();
+  const prev = B18.session.role;
+  B18.session.role = 'customer';
+  B18.actions.setOnsiteSign({ owner: (s.appointment && s.appointment.contact) || '王女士', agreed: true });
+  B18.session.role = 'manager';
+  B18.actions.setOnsiteSign({ inspector: '张工' });
+  B18.session.role = prev;
+}
+function issueOnsiteFlow(opts) {
+  fillOnsiteChecks();
+  const prev = B18.session.role;
+  B18.session.role = 'manager';
+  const issued = B18.actions.issueOnsiteReport(opts || {});
+  B18.session.role = prev;
+  if (!issued || issued.ok === false) return issued;
+  signOnsiteBoth();
+  return issued;
+}
+function confirmOnsiteFlow(opts) {
+  const s = B18.store.get();
+  if (s.onsiteConfirmed) return B18.actions.confirmOnsite();
+  const issued = issueOnsiteFlow(opts);
+  if (!issued || issued.ok === false) return issued;
+  const prev = B18.session.role;
+  B18.session.role = 'manager';
+  const res = B18.actions.confirmOnsite();
+  B18.session.role = prev;
+  return res;
+}
+
 // v1.6：依次「开始 → 完成」标准工序；遇到采购未进场的门禁先全部验收入场。
 function acceptAllPurchases() {
   const s = B18.store.get();
@@ -268,7 +310,7 @@ test('无施工单时：采购 / 节点 / 日志动作全部被拒绝', () => {
 
 test('官方现场确认：1,080 元、3 项待核查、2 行采购、1 条历史、12 道标准工序', () => {
   officialReady();
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   const s = B18.store.get();
   eq(s.onsiteConfirmed, true);
   eq(s.step, 'onsite');
@@ -307,10 +349,10 @@ test('官方现场确认：1,080 元、3 项待核查、2 行采购、1 条历�
 
 test('重复确认幂等：金额、订单、施工单只生成一次', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const first = JSON.stringify({ build: B18.store.get().build, order: B18.store.get().order });
-  B18.actions.confirmOnsite();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
+  confirmOnsiteFlow();
   const s = B18.store.get();
   eq(B18.quote.totals(s).officialTotal, 1080);
   eq(JSON.stringify({ build: s.build, order: s.order }), first, '重复确认不改单号、节点或采购状态');
@@ -320,7 +362,7 @@ test('重复确认幂等：金额、订单、施工单只生成一次', () => {
 
 test('step 只前进不回退，现场确认不回退', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   B18.store.patch({ step: 'design' });
   eq(B18.store.get().step, 'onsite');
   B18.store.patch({ step: 'not-a-step' });
@@ -387,7 +429,7 @@ test('官方已计价行/现场行/日期行可编辑规则；采购按改后数
   eq(B18.actions.updateItem('repair', { price: 50 }).ok, false, '未确认现场不可编辑基层修补');
   officialReady();
   B18.actions.updateItem('paint', { qty: 40 });
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   s = B18.store.get();
   eq(B18.quote.totals(s).officialTotal, 1320);
   let list = B18.quote.procurement(s);
@@ -405,7 +447,7 @@ test('官方已计价行/现场行/日期行可编辑规则；采购按改后数
 
 test('官方样例加项：默认待核价，不改官方小计', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const before = B18.quote.totals(B18.store.get());
   eq(before.officialTotal, 1080);
   const res = B18.actions.addLibraryItem('grout', { from: 'quote' });
@@ -423,7 +465,7 @@ test('官方样例加项：默认待核价，不改官方小计', () => {
 
 test('扩展项填写：数量和单价同时为正才进演示小计；非法值被拒绝', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const id = B18.actions.addLibraryItem('grout').id;
   eq(B18.actions.updateCustomItem(id, { qty: -1 }).ok, false);
   eq(B18.actions.updateCustomItem(id, { qty: 'abc' }).ok, false);
@@ -451,7 +493,7 @@ test('扩展项填写：数量和单价同时为正才进演示小计；非法�
 
 test('切换扩展模板：清空流程、模板项全部待核、官方小计为 0', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   eq(B18.actions.switchTemplate('kitchen').ok, true);
   let s = B18.store.get();
   eq(s.templateId, 'kitchen');
@@ -481,7 +523,7 @@ test('扩展模板：填价进入演示小计；确认不自动注入官方 3㎡
   let t = B18.quote.totals(s);
   eq(t.officialTotal, 0); eq(t.customTotal, 900); eq(t.total, 900);
   eq(t.pendingCount, 7); eq(t.hasPriced, true);
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   s = B18.store.get();
   eq(s.customItems.length, 8, '确认不应自动添加官方修补行');
   t = B18.quote.totals(s);
@@ -663,7 +705,7 @@ test('预约：上门前准备清单勾选、取消预约清空', () => {
 });
 
 test('现场核查：实测面积 4㎡ × 50 元 → 1,160 元，写入官方改写并保留补充备注', () => {
-  eq(B18.actions.confirmOnsite({ repairQty: '4', repairPrice: '50', note: '窗边受潮，先铲除再修补' }).ok, true);
+  eq(confirmOnsiteFlow({ repairQty: '4', repairPrice: '50', note: '窗边受潮，先铲除再修补' }).ok, true);
   let s = B18.store.get();
   eq(B18.quote.totals(s).officialTotal, 1160); // 960 + 4×50
   eq(B18.quote.totals(s).officialPending, 3);
@@ -676,11 +718,11 @@ test('现场核查：实测面积 4㎡ × 50 元 → 1,160 元，写入官方改
   eq(s.build.purchase[1].qty, 4, '施工单采购量跟随现场实测面积');
   eq(s.order.total, 1160);
   // 幂等：再次确认不改数字
-  eq(B18.actions.confirmOnsite({ repairQty: '9', repairPrice: '9' }).ok, true);
+  eq(confirmOnsiteFlow({ repairQty: '9', repairPrice: '9' }).ok, true);
   eq(B18.quote.totals(B18.store.get()).officialTotal, 1160);
   // 还原官方样例后回到 3×40 的 1,080 默认口径
   B18.actions.restoreOfficialSample();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   s = B18.store.get();
   eq(B18.quote.totals(s).officialTotal, 1080);
   eq(s.officialEdits.repair, undefined);
@@ -688,9 +730,9 @@ test('现场核查：实测面积 4㎡ × 50 元 → 1,160 元，写入官方改
 });
 
 test('现场核查：实测输入非法时拒绝且不写状态', () => {
-  eq(B18.actions.confirmOnsite({ repairQty: '0', repairPrice: '40' }).ok, false);
-  eq(B18.actions.confirmOnsite({ repairQty: '3', repairPrice: '-1' }).ok, false);
-  eq(B18.actions.confirmOnsite({ repairQty: 'abc', repairPrice: '40' }).ok, false);
+  eq(confirmOnsiteFlow({ repairQty: '0', repairPrice: '40' }).ok, false);
+  eq(confirmOnsiteFlow({ repairQty: '3', repairPrice: '-1' }).ok, false);
+  eq(confirmOnsiteFlow({ repairQty: 'abc', repairPrice: '40' }).ok, false);
   const s = B18.store.get();
   eq(s.onsiteConfirmed, false);
   eq(B18.quote.totals(s).officialTotal, 960);
@@ -698,7 +740,7 @@ test('现场核查：实测输入非法时拒绝且不写状态', () => {
 
 test('v1.4 采购项：待采购 → 已下单 → 已到货 → 已进场，越级与非法数量被拒绝', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const id = 'mat-paint';
   let v = buildView(B18.store.get());
   eq(purchaseById(v, id).status, 'todo');
@@ -732,7 +774,7 @@ test('v1.4 采购项：待采购 → 已下单 → 已到货 → 已进场，越
 
 test('v1.4 到货短少：标缺料并拒绝验收，补登记到货补足后才能进场', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const id = 'mat-repair';
   eq(B18.actions.orderPurchase(id).ok, true);
   eq(B18.actions.receivePurchase(id, 2).ok, true);
@@ -756,7 +798,7 @@ test('v1.4 到货短少：标缺料并拒绝验收，补登记到货补足后才
 
 test('v1.4 节点门禁：前序完成 + 本节点采购项全部进场才可开工；完成节点推进进度直到 100% 完工', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   let v = buildView(B18.store.get());
   eq(v.done, 0); eq(v.total, 12); eq(v.pct, 0);
   eq(B18.actions.finishNode('kickoff').ok, false, '未开始不能完成');
@@ -832,7 +874,7 @@ test('v1.4 节点门禁：前序完成 + 本节点采购项全部进场才可开
 test('v1.4 施工日志：必须现场确认，去掉首尾空白、≤200 字、最多 20 条', () => {
   eq(B18.actions.addJournal('还没确认现场').ok, false);
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   eq(B18.actions.addJournal('   ').ok, false);
   eq(B18.actions.addJournal('墙面基层清理完成').ok, true);
   eq(B18.actions.addJournal('明天开始涂刷').ok, true);
@@ -888,7 +930,7 @@ test('新增字段随重置清空；切换扩展模板保留咨询 / 收藏 / �
   B18.actions.toggleFavorite('sage');
   B18.actions.bookAppointment({ date: '2026-12-29', slot: '上午 9:00–12:00', address: '地址', contact: '王女士' });
   B18.actions.toggleApptPrep('floor');
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   B18.actions.addJournal('日志');
   B18.actions.orderPurchase('mat-paint');
   B18.actions.startNode('protect');
@@ -950,7 +992,7 @@ test('v1.6 八屏顺序：咨询 → 范围 → 风格配色 → 暂估 → 预�
   eq(B18.SCREEN_LIST[2].title, '风格与配色');
   deep(B18.STEP_ORDER, ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'contract', 'updated']);
   eq(B18.STEP_LABELS.scope, '已定范围');
-  eq(B18.version, '1.8.0');
+  eq(B18.version, '1.9.0');
   eq(B18.SCREEN_LIST[6].label, '合同');
   eq(B18.SCREEN_LIST[6].title, '合同签订');
   eq(B18.SCREEN_LIST[7].label, '施工');
@@ -1128,7 +1170,7 @@ test('v1.3 改造范围：非法选择被拒绝且不改状态', () => {
 
 test('v1.3 改造范围：切范围清空流程与官方改写；官方入口回到 960 并仍可 1,080', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   eq(B18.quote.totals(B18.store.get()).officialTotal, 1080);
   ok(B18.actions.selectStyle('official').ok);
   ok(B18.actions.applyScope({ kind: 'whole', level: 'light', pack: 'half' }).ok);
@@ -1158,7 +1200,7 @@ test('v1.3 改造范围：切范围清空流程与官方改写；官方入口回
   ok(B18.actions.selectStyle('official').ok);
   officialReady();
   eq(B18.quote.totals(B18.store.get()).officialTotal, 960);
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   eq(B18.quote.totals(B18.store.get()).officialTotal, 1080);
   eq(B18.quote.totals(B18.store.get()).officialPending, 3);
 });
@@ -1274,7 +1316,7 @@ test('v1.4 下单：冻结单号与金额，幂等；下单本身不生成施工
   eq(B18.store.get().order.total, 960);
   eq(B18.store.get().history.filter((e) => e.type === 'order_placed').length, 1);
   // 现场确认：订单已在，不改单号；施工单按确认时的报价行生成（采购量 40 平方米）
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   let s = B18.store.get();
   eq(s.order.code, first.code);
   eq(s.order.total, 960);
@@ -1284,7 +1326,7 @@ test('v1.4 下单：冻结单号与金额，幂等；下单本身不生成施工
   // 没有下单直接现场确认：自动补一张 DD 单，金额为确认后的合计
   B18.actions.resetDemo();
   officialReady();
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   s = B18.store.get();
   ok(/^DD-\d{8}-\d{4}$/.test(s.order.code));
   eq(s.order.total, 1080);
@@ -1322,7 +1364,7 @@ test('v1.4 扩展范围：只有已定价行生成采购项；施工单固定 12
   const floor = s.customItems.find((x) => x.itemId === 'floor_protection');
   eq(B18.actions.updateCustomItem(wall.id, { price: 50 }).ok, true);
   eq(B18.actions.updateCustomItem(floor.id, { price: 20 }).ok, true);
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   s = B18.store.get();
   deep(s.build.nodes.map((n) => n.id), ORDER);
   deep(s.build.purchase.map((p) => p.nodeId), ['paint', 'protect']);
@@ -1333,7 +1375,7 @@ test('v1.4 扩展范围：只有已定价行生成采购项；施工单固定 12
   ok(B18.actions.applyScope({ kind: 'whole', level: 'standard', pack: 'half' }).ok);
   s = B18.store.get();
   for (const it of s.customItems) eq(B18.actions.updateCustomItem(it.id, { price: 10 }).ok, true);
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   s = B18.store.get();
   deep(s.build.nodes.map((n) => n.id), ORDER);
   eq(s.build.purchase.length, 10);
@@ -1346,7 +1388,7 @@ test('v1.4 扩展范围：只有已定价行生成采购项；施工单固定 12
   ok(B18.actions.applyScope({ kind: 'whole', level: 'deep', pack: 'half' }).ok);
   s = B18.store.get();
   for (const it of s.customItems) eq(B18.actions.updateCustomItem(it.id, { price: 10 }).ok, true);
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   s = B18.store.get();
   deep(s.build.nodes.map((n) => n.id), ORDER);
   ok(s.build.purchase.some((p) => p.material && p.nodeId === 'mep' && p.qty === 1), '水电全改 1 项进水电改造节点');
@@ -1355,7 +1397,7 @@ test('v1.4 扩展范围：只有已定价行生成采购项；施工单固定 12
   ok(B18.actions.applyScope({ kind: 'partial', room: 'kitchen', extent: 'part', parts: ['wall_paint', 'grout'] }).ok);
   s = B18.store.get();
   for (const it of s.customItems) eq(B18.actions.updateCustomItem(it.id, { price: 10 }).ok, true);
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   s = B18.store.get();
   deep(s.build.nodes.map((n) => n.id), ORDER);
   deep(s.build.purchase.map((p) => p.nodeId), ['paint', 'masonry']);
@@ -1452,7 +1494,7 @@ test('v1.4 存储清洗：订单与施工单按白名单重建，未知节点 / 
 /* ================= v1.5：全屏上一步 / 多步回退 + 现场核查扩展 + 施工进度扩展 ================= */
 
 test('v1.6 版本与默认状态：version=5，新增 contract；12 道标准工序目录', () => {
-  eq(B18.version, '1.8.0');
+  eq(B18.version, '1.9.0');
   eq(B18.DEFAULT_STATE.version, 5);
   const s = B18.store.get();
   eq(s.version, 5);
@@ -1461,7 +1503,7 @@ test('v1.6 版本与默认状态：version=5，新增 contract；12 道标准工
   deep(s.onsiteChecks, {});
   deep(s.onsiteMeasures, []);
   deep(s.onsiteIssues, []);
-  deep(s.onsiteSign, { owner: '', inspector: '', agreed: false });
+  deep(s.onsiteSign, { owner: '', inspector: '', agreed: false, ownerAt: 0, inspectorAt: 0 });
   eq(B18.catalog.ONSITE_CHECKS.length, 8);
   eq(B18.catalog.ONSITE_CHECKS.filter((c) => c.officialOnly).length, 4);
   deep(B18.catalog.ONSITE_CHECKS.map((c) => c.id), ['paint', 'repair', 'edge', 'floor', 'door', 'window', 'plumbing', 'electric']);
@@ -1552,7 +1594,7 @@ test('v1.5 回退：刷新（重新启动）后回退栈保留；reset 清空', 
 
 test('v1.5 回退：现场确认、应用范围、切换方案都能整步回退', () => {
   officialReady();
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   let s = B18.store.get();
   eq(s.onsiteConfirmed, true);
   ok(s.build);
@@ -1565,7 +1607,7 @@ test('v1.5 回退：现场确认、应用范围、切换方案都能整步回退
   eq(s.build, null);
   eq(s.order, null);
   eq(s.step, 'appointment', 'step 随快照一起回退');
-  eq(B18.actions.confirmOnsite().ok, true, '回退后可重新现场确认');
+  eq(confirmOnsiteFlow().ok, true, '回退后可重新现场确认');
   ok(B18.store.get().build);
 
   B18.actions.resetDemo();
@@ -1648,9 +1690,16 @@ test('v1.5 现场核查：现场信息 / 核查表 / 实测 / 待整改 / 双方
   eq(B18.actions.removeSiteIssue(iid).ok, true);
   eq(B18.store.get().onsiteIssues.length, 1);
 
+  // v1.9：未出具核查单时不能签字（先出具 → 再双方确认）
+  eq(B18.actions.setOnsiteSign({ owner: ' 王女士 ' }).ok, false, '未出具核查单不能签字');
+  fillOnsiteChecks();
+  eq(B18.actions.issueOnsiteReport().ok, true, '填全核查表后由工程管家出具核查单');
   eq(B18.actions.setOnsiteSign({ owner: ' 王女士 ', inspector: '李工', agreed: 'yes' }).ok, true);
   s = B18.store.get();
-  deep(s.onsiteSign, { owner: '王女士', inspector: '李工', agreed: false }, 'agreed 只认布尔 true');
+  eq(s.onsiteSign.owner, '王女士');
+  eq(s.onsiteSign.inspector, '李工');
+  eq(s.onsiteSign.agreed, false, 'agreed 只认布尔 true');
+  ok(s.onsiteSign.ownerAt > 0 && s.onsiteSign.inspectorAt > 0, '签字时间写入');
   eq(B18.actions.setOnsiteSign({ agreed: true }).ok, true);
   eq(B18.store.get().onsiteSign.agreed, true);
 });
@@ -1682,16 +1731,16 @@ test('v1.5 现场核查：切范围清空扩展；现场确认后保留并决定
   deep(s.onsiteChecks, {});
   eq(s.onsiteMeasures.length, 0);
   eq(s.onsiteIssues.length, 0);
-  deep(s.onsiteSign, { owner: '', inspector: '', agreed: false });
+  deep(s.onsiteSign, { owner: '', inspector: '', agreed: false, ownerAt: 0, inspectorAt: 0 });
 
   B18.actions.resetDemo();
   B18.actions.setOnsiteInfo({ people: '王女士', startDate: '2027-01-04' });
   B18.actions.setOnsiteCheck('paint', { status: 'ok' });
   B18.actions.addSiteMeasure({ name: '墙面', qty: 32, unit: '平方米' });
   B18.actions.addSiteIssue({ title: '窗边起皮', level: 'important' });
-  B18.actions.setOnsiteSign({ owner: '王女士', agreed: true });
+  eq(B18.actions.setOnsiteSign({ owner: '王女士', agreed: true }).ok, false, '未出具核查单时签字被拒');
   officialReady();
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   s = B18.store.get();
   eq(s.onsiteInfo.people, '王女士');
   eq(s.onsiteInfo.startDate, '2027-01-04');
@@ -1706,7 +1755,7 @@ test('v1.5 现场核查：切范围清空扩展；现场确认后保留并决定
 
 test('v1.5 施工计划：默认按目录工期顺延；调整日期逐项校验', () => {
   officialReady();
-  eq(B18.actions.confirmOnsite().ok, true);
+  eq(confirmOnsiteFlow().ok, true);
   const today = B18.quote.build.ymd();
   const add = B18.quote.build.addDays;
   const order = B18.catalog.BUILD_NODE_ORDER;
@@ -1744,7 +1793,7 @@ test('v1.5 施工计划：默认按目录工期顺延；调整日期逐项校验
 
 test('v1.5 进度填报：只对施工中节点、1–99 整数；总进度 = 各节点 pct 平均', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   eq(B18.actions.reportNodeProgress('kickoff', 50, '').ok, false, '未开工节点不能填报');
   eq(B18.actions.startNode('kickoff').ok, true);
   ok(B18.store.get().build.nodes[0].status === 'doing');
@@ -1796,7 +1845,7 @@ test('v1.5 进度填报：只对施工中节点、1–99 整数；总进度 = �
 
 test('v1.5 节点延期：未完成按今天 vs 计划完成日，完成按完成日 vs 计划完成日', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const today = B18.quote.build.ymd();
   const add = B18.quote.build.addDays;
   eq(B18.actions.setNodePlan('kickoff', add(today, -3), add(today, -1)).ok, true);
@@ -1819,7 +1868,7 @@ test('v1.5 节点延期：未完成按今天 vs 计划完成日，完成按完�
 
 test('v1.5 甘特与 S 曲线：范围含今日、计划线性累计、实际只算今天及以前', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const today = B18.quote.build.ymd();
   const add = B18.quote.build.addDays;
   let v = B18.quote.build.view(B18.store.get());
@@ -1865,7 +1914,7 @@ test('v1.5 甘特与 S 曲线：范围含今日、计划线性累计、实际只
 
 test('v1.5 施工日报：日期/人数/完成内容必填，累计人工工日与设备台班，可删除', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const today = B18.quote.build.ymd();
   eq(B18.actions.addDailyReport({ date: '', weather: 'sunny', workers: 2, work: 'x' }).ok, false);
   eq(B18.actions.addDailyReport({ date: today, weather: 'sunny', workers: '', work: 'x' }).ok, false);
@@ -1899,7 +1948,7 @@ test('v1.5 施工日报：日期/人数/完成内容必填，累计人工工日�
 
 test('v1.5 材料消耗：必须已验收入场，累计不能超过采购量，删除后余量恢复', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const today = B18.quote.build.ymd();
   eq(B18.actions.addMaterialUse({ purchaseId: 'mat-paint', qty: 5, date: today }).ok, false, '未进场不能登记消耗');
   eq(B18.actions.orderPurchase('mat-paint').ok, true);
@@ -1929,7 +1978,7 @@ test('v1.5 材料消耗：必须已验收入场，累计不能超过采购量，
 
 test('v1.5 人材机成本：单价可空，未填单价不计成本并列出；成本、余额、占预算比', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   const today = B18.quote.build.ymd();
   for (const id of ['mat-paint', 'mat-repair']) { B18.actions.orderPurchase(id); B18.actions.receivePurchase(id); B18.actions.acceptPurchase(id); }
   B18.actions.addDailyReport({ date: today, weather: 'sunny', workers: 2, equipment: 1, work: '成品保护' });
@@ -1969,7 +2018,7 @@ test('v1.5 人材机成本：单价可空，未填单价不计成本并列出；
 
 test('v1.5 竣工验收：必须全部节点完成，验收人必填；登记后写入验收人/时间/备注', () => {
   officialReady();
-  B18.actions.confirmOnsite();
+  confirmOnsiteFlow();
   eq(B18.actions.acceptBuild({ by: '王女士' }).ok, false, '未完工不能验收');
   for (const id of ['mat-paint', 'mat-repair']) { B18.actions.orderPurchase(id); B18.actions.receivePurchase(id); B18.actions.acceptPurchase(id); }
   const order = B18.catalog.BUILD_NODE_ORDER;
@@ -2064,7 +2113,7 @@ test('v1.5 存储清洗：v3 → v4 补默认计划；进度/日报/消耗/单�
   eq(s.onsiteIssues[0].note.length, 120);
   eq(s.onsiteIssues[1].status, 'fixed');
   eq(s.onsiteIssues[1].fixedAt, 7);
-  deep(s.onsiteSign, { owner: 'o'.repeat(30), inspector: '李工', agreed: false });
+  deep(s.onsiteSign, { owner: 'o'.repeat(30), inspector: '李工', agreed: false, ownerAt: 0, inspectorAt: 0 });
   deep(s.build.nodes.map((n) => n.id), B18.catalog.BUILD_NODE_ORDER, 'v4 未完工旧单补齐 12 道标准工序并按顺序排列');
   deep(s.build.nodes.map((n) => n.planStart), ['2026-12-28', '2026-12-29', '2026-12-30', '2027-01-01', '2027-01-05', '2027-01-08', '2027-01-11', '2026-12-29', '2026-12-31', '2027-01-02', '2027-01-04', '2027-01-05'], '缺失计划从生成日按目录工期顺延；已有计划保留');
   deep(s.build.nodes.map((n) => n.planEnd), ['2026-12-28', '2026-12-29', '2026-12-31', '2027-01-04', '2027-01-07', '2027-01-10', '2027-01-13', '2026-12-30', '2027-01-01', '2027-01-03', '2027-01-04', '2027-01-05']);
@@ -2110,6 +2159,12 @@ test('v1.6 角色矩阵：默认客户，ACTIONS 白名单与越权文案', () =
     eq(B18.roles.can('customer', 'signContract'), true, '合同甲方签字');
     eq(B18.roles.can('customer', 'confirmAppointment'), false);
     eq(B18.roles.can('customer', 'confirmOnsite'), false);
+    eq(B18.roles.can('customer', 'issueOnsiteReport'), false);
+    eq(B18.roles.can('customer', 'setOnsiteSign'), true, 'v1.9：客户系统访客可签业主并勾选已说明');
+    eq(B18.roles.can('manager', 'issueOnsiteReport'), true);
+    eq(B18.roles.can('manager', 'revokeOnsiteReport'), true);
+    eq(B18.roles.can('manager', 'setOnsiteSign'), true);
+    eq(B18.roles.can('sales', 'issueOnsiteReport'), false);
     eq(B18.roles.can('sales', 'confirmAppointment'), true);
     eq(B18.roles.can('sales', 'createContract'), true);
     eq(B18.roles.can('sales', 'signContract'), true, '合同乙方签字');
@@ -2126,6 +2181,7 @@ test('v1.6 角色矩阵：默认客户，ACTIONS 白名单与越权文案', () =
     eq(B18.roles.can('admin', 'confirmOnsite'), false);
     eq(B18.roles.can('customer', 'undo'), true, 'undo 不限角色');
     eq(B18.roles.need('confirmOnsite'), '工程管家');
+    eq(B18.roles.need('issueOnsiteReport'), '工程管家');
     eq(B18.roles.need('confirmAppointment'), '装修业务员 或 管理员');
     eq(B18.roles.label('admin'), '管理员');
     eq(B18.roles.currentLabel(), '客户');
@@ -2134,9 +2190,12 @@ test('v1.6 角色矩阵：默认客户，ACTIONS 白名单与越权文案', () =
     ok(/需由「装修业务员 或 管理员」完成（当前角色：客户）/.test(denied.error), denied.error);
     eq(B18.store.get().appointment, null, '越权不改状态');
     B18.session.role = 'sales';
-    const denied2 = B18.actions.confirmOnsite();
+    const denied2 = B18.actions.issueOnsiteReport();
     eq(denied2.ok, false);
     ok(/需由「工程管家」完成（当前角色：装修业务员）/.test(denied2.error), denied2.error);
+    const denied3 = B18.actions.confirmOnsite();
+    eq(denied3.ok, false);
+    ok(/需由「工程管家」完成（当前角色：装修业务员）/.test(denied3.error), denied3.error);
     B18.session.role = 'manager';
     eq(B18.actions.bookAppointment({ date: '2026-12-29', slot: '上午 9:00–12:00', address: '地址', contact: '王女士' }).ok, false, '工程管家不能替客户提交预约');
     eq(B18.actions.selectScheme('cream').ok, false);
@@ -2197,7 +2256,7 @@ test('v1.6 合同：现场确认后由装修业务员生成；金额冻结、大
     officialReady();
     eq(B18.actions.createContract().ok, false, '现场确认前不能生成合同');
     B18.session.role = 'manager';
-    eq(B18.actions.confirmOnsite().ok, true);
+    eq(confirmOnsiteFlow().ok, true);
     eq(B18.actions.createContract().ok, false, '工程管家不能生成合同');
     ok(/需由「装修业务员」完成/.test(B18.actions.createContract().error));
     B18.session.role = 'sales';
@@ -2258,7 +2317,7 @@ test('v1.6 合同金额冻结：生成后改清单不影响合同金额、大写
     B18.session.role = 'customer';
     officialReady();
     B18.session.role = 'manager';
-    eq(B18.actions.confirmOnsite().ok, true);
+    eq(confirmOnsiteFlow().ok, true);
     B18.session.role = 'sales';
     eq(B18.actions.createContract().ok, true);
     const before = JSON.parse(JSON.stringify(B18.store.get().contract));
@@ -2281,7 +2340,7 @@ test('v1.6 施工项勾选：只能勾施工中节点；节点进度 = max(手�
     B18.session.role = 'customer';
     officialReady();
     B18.session.role = 'manager';
-    eq(B18.actions.confirmOnsite().ok, true);
+    eq(confirmOnsiteFlow().ok, true);
     eq(B18.actions.toggleWorkItem('kickoff', 'site').ok, false, '未开始不能勾');
     eq(B18.actions.startNode('kickoff').ok, true);
     eq(B18.actions.toggleWorkItem('kickoff', 'nope').ok, false, '不存在的施工项被拒绝');
@@ -2411,7 +2470,7 @@ test('v1.6 回退：确定预约 / 生成合同 / 签字 / 勾选施工项都能
     eq(B18.store.get().appointment.status, 'pending', '回退预约确认');
     eq(B18.actions.confirmAppointment().ok, true);
     B18.session.role = 'manager';
-    eq(B18.actions.confirmOnsite().ok, true);
+    eq(confirmOnsiteFlow().ok, true);
     B18.session.role = 'sales';
     eq(B18.actions.createContract().ok, true);
     r = B18.actions.undo();
@@ -2657,6 +2716,227 @@ test('v1.8 管理员一次完成确认 + 安排；工程管家不能派工；cle
     B18.session.role = 'customer';
     B18.session.name = '';
   }
+});
+
+test('v1.9 现场核查 · 出具：未填全结论不能出具；出具生成 HC 单号、只出预览不改报价、签字清空', () => {
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    officialReady();
+    B18.session.role = 'manager';
+    let r = B18.actions.issueOnsiteReport();
+    eq(r.ok, false);
+    ok(/8 项核查表未记录结论/.test(r.error), r.error);
+    eq(B18.store.get().onsiteReport, null, '未填全不出具');
+    const ids = B18.catalog.ONSITE_CHECKS.map((c) => c.id);
+    ids.slice(0, 7).forEach((id) => eq(B18.actions.setOnsiteCheck(id, { status: 'ok' }).ok, true));
+    r = B18.actions.issueOnsiteReport();
+    eq(r.ok, false);
+    ok(/还有 1 项核查表未记录结论/.test(r.error), r.error);
+    eq(B18.actions.markOnsiteChecksOk().ok, true);
+    eq(B18.store.get().onsiteChecks[ids[7]].status, 'ok', '未记录项一键标为正常');
+    eq(B18.actions.markOnsiteChecksOk().filled, 0, '已记录的结论不动');
+    // 客户不能出具核查单
+    B18.session.role = 'customer';
+    eq(B18.actions.issueOnsiteReport().ok, false);
+    B18.session.role = 'manager';
+    r = B18.actions.issueOnsiteReport({ by: '张工' });
+    eq(r.ok, true);
+    ok(/^HC-\d{8}-\d{4}$/.test(r.code), r.code);
+    let s = B18.store.get();
+    eq(s.onsiteReport.code, r.code);
+    eq(s.onsiteReport.issuedBy, '张工');
+    ok(s.onsiteReport.issuedAt > 0);
+    deep(s.onsiteReport.repair, { qty: 3, price: 40, amount: 120 });
+    eq(s.onsiteReport.quoteBefore, 960);
+    eq(s.onsiteReport.quoteAfter, 1080, '官方模板：960 → 1,080');
+    eq(s.onsiteReport.checks.length, 8, '核查结论快照 8 项');
+    eq(s.onsiteConfirmed, false, '出具不等于确认');
+    eq(B18.quote.totals(s).officialTotal, 960, '出具不改报价');
+    eq(s.build, null, '出具不生成施工单');
+    eq(s.onsiteSign.owner, '');
+    eq(B18.actions.issueOnsiteReport().code, r.code, '重复出具幂等');
+    eq(B18.store.get().onsiteReport.code, r.code);
+    eq(B18.actions.undo().ok, true);
+    eq(B18.store.get().onsiteReport, null, '回退撤销出具');
+  } finally {
+    autoRole.on = true;
+    B18.session.role = 'customer';
+  }
+});
+
+test('v1.9 现场核查 · 双方确认：未出具 / 缺任一方 / 未勾选时确认失败并列出缺项；客户只能签业主', () => {
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    officialReady();
+    B18.session.role = 'manager';
+    let r = B18.actions.confirmOnsite();
+    eq(r.ok, false);
+    ok(/请先由工程管家出具核查内容/.test(r.error), r.error);
+    eq(B18.actions.setOnsiteSign({ owner: '王女士' }).ok, false, '未出具核查单不能签字');
+    fillOnsiteChecks();
+    eq(B18.actions.issueOnsiteReport().ok, true);
+    r = B18.actions.confirmOnsite();
+    eq(r.ok, false);
+    ok(/待业主 \/ 委托人确认/.test(r.error) && /待现场核查人确认/.test(r.error) && /未勾选「已说明」/.test(r.error), r.error);
+    eq(B18.store.get().onsiteConfirmed, false, '缺任一方都不更新报价');
+
+    B18.session.role = 'customer';
+    eq(B18.actions.setOnsiteSign({ inspector: '张工' }).ok, false, '客户不能签现场核查人');
+    eq(B18.actions.confirmOnsite().ok, false, '客户不能确认并更新报价');
+    eq(B18.actions.issueOnsiteReport().ok, false, '客户不能出具核查单');
+    eq(B18.actions.setOnsiteSign({ owner: '王女士' }).ok, true);
+    eq(B18.actions.setOnsiteSign({ agreed: true }).ok, true);
+
+    B18.session.role = 'manager';
+    r = B18.actions.confirmOnsite();
+    eq(r.ok, false);
+    ok(/待现场核查人确认/.test(r.error) && !/待业主/.test(r.error) && !/未勾选/.test(r.error), r.error);
+    eq(B18.actions.setOnsiteSign({ inspector: '张工' }).ok, true);
+    eq(B18.actions.confirmOnsite().ok, true);
+    const s = B18.store.get();
+    eq(s.onsiteConfirmed, true);
+    eq(s.onsiteReport.confirmedAt > 0, true);
+    eq(s.onsiteReport.confirmedBy, '工程管家');
+    eq(B18.quote.totals(s).officialTotal, 1080);
+    ok(s.build && /^SG-/.test(s.build.code), '确认后生成施工单');
+    eq(B18.actions.setOnsiteSign({ owner: '别人' }).ok, false, '确认后签字锁定');
+    eq(B18.actions.confirmOnsite().ok, true, '已确认再次调用幂等');
+    eq(B18.quote.totals(B18.store.get()).officialTotal, 1080);
+  } finally {
+    autoRole.on = true;
+    B18.session.role = 'customer';
+  }
+});
+
+test('v1.9 现场核查 · 锁定与撤回：出具后现场记录锁定；撤回清空核查单与签字；官方修补按 report 写 officialEdits', () => {
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    officialReady();
+    B18.session.role = 'manager';
+    fillOnsiteChecks();
+    let r = B18.actions.issueOnsiteReport({ repairQty: '4', repairPrice: '45', note: '窗边受潮，先铲除再修补' });
+    eq(r.ok, true);
+    let s = B18.store.get();
+    deep(s.onsiteReport.repair, { qty: 4, price: 45, amount: 180 });
+    eq(s.onsiteReport.quoteBefore, 960);
+    eq(s.onsiteReport.quoteAfter, 1140, '4㎡ × 45 元 → 1,140');
+    eq(B18.quote.totals(s).officialTotal, 960, '出具后报价仍是 960');
+    eq(B18.actions.setOnsiteCheck('paint', { status: 'fix' }).ok, false, '出具后核查表锁定');
+    ok(/撤回重出/.test(B18.actions.setOnsiteCheck('paint', { status: 'fix' }).error));
+    eq(B18.actions.setOnsiteInfo({ people: 'x' }).ok, false, '出具后现场信息锁定');
+    eq(B18.actions.addSiteMeasure({ name: '墙面', qty: 1 }).ok, false, '出具后实测锁定');
+    eq(B18.actions.addSiteIssue({ title: '起皮' }).ok, false, '出具后待整改锁定');
+    eq(B18.actions.markOnsiteChecksOk().ok, false, '出具后不能一键改结论');
+    // 无效面积 / 单价在出具时就被拒绝，不出单
+    eq(B18.actions.revokeOnsiteReport().ok, true);
+    s = B18.store.get();
+    eq(s.onsiteReport, null);
+    eq(B18.actions.issueOnsiteReport({ repairQty: '0', repairPrice: '40' }).ok, false);
+    eq(B18.actions.issueOnsiteReport({ repairQty: '4', repairPrice: '-1' }).ok, false);
+    eq(B18.actions.issueOnsiteReport({ repairQty: 'abc', repairPrice: '40' }).ok, false);
+    eq(B18.store.get().onsiteReport, null, '非法面积 / 单价不出单');
+    // 重新出具 → 双方确认 → 撤回：核查单与签字一并清空
+    r = B18.actions.issueOnsiteReport({ repairQty: '4', repairPrice: '45', note: '窗边受潮，先铲除再修补' });
+    eq(r.ok, true);
+    signOnsiteBoth();
+    eq(B18.store.get().onsiteSign.owner, '王女士');
+    eq(B18.actions.revokeOnsiteReport().ok, true);
+    s = B18.store.get();
+    eq(s.onsiteReport, null);
+    eq(s.onsiteSign.owner, '', '撤回清空业主签字');
+    eq(s.onsiteSign.inspector, '', '撤回清空核查人签字');
+    eq(s.onsiteSign.agreed, false, '撤回清空已说明勾选');
+    eq(B18.actions.setOnsiteCheck('paint', { status: 'fix' }).ok, true, '撤回后恢复可编辑');
+    eq(B18.actions.setOnsiteCheck('paint', { status: 'ok' }).ok, true);
+    // 再出具 → 双方确认 → 确认并更新报价：officialEdits.repair 来自核查单
+    r = B18.actions.issueOnsiteReport({ repairQty: '4', repairPrice: '45', note: '窗边受潮，先铲除再修补' });
+    eq(r.ok, true);
+    signOnsiteBoth();
+    eq(B18.actions.confirmOnsite().ok, true);
+    s = B18.store.get();
+    eq(s.officialEdits.repair.qty, 4);
+    eq(s.officialEdits.repair.price, 45);
+    eq(s.onsiteNote, '窗边受潮，先铲除再修补');
+    eq(B18.quote.totals(s).officialTotal, 1140);
+    eq(s.build.purchase[1].qty, 4, '施工单采购量跟随核查单面积');
+    eq(s.order.total, 1140);
+    ok(s.history.some((e) => e.type === 'onsite_confirmed' && e.text.includes('4㎡ × 45 元 = 180 元')), '确认记录按核查单口径');
+    eq(B18.actions.revokeOnsiteReport().ok, false, '已确认后不能撤回');
+  } finally {
+    autoRole.on = true;
+    B18.session.role = 'customer';
+  }
+});
+
+test('v1.9 扩展模板：出具不自动加 120（quoteAfter = quoteBefore）；cleanOnsiteReport 白名单', () => {
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    eq(B18.actions.switchTemplate('kitchen').ok, true);
+    eq(B18.actions.selectScheme('cream').ok, true);
+    B18.session.role = 'manager';
+    const before = B18.quote.totals(B18.store.get()).total;
+    fillOnsiteChecks();
+    eq(B18.store.get().onsiteChecks.paint, undefined, '扩展模板不要求 officialOnly 的核查项');
+    ok(B18.store.get().onsiteChecks.electric && B18.store.get().onsiteChecks.electric.status === 'ok', '扩展模板的 4 项常规核查已记录');
+    eq(B18.actions.issueOnsiteReport().ok, true);
+    let s = B18.store.get();
+    eq(s.onsiteReport.repair, null, '扩展模板没有官方修补行');
+    eq(s.onsiteReport.quoteBefore, before);
+    eq(s.onsiteReport.quoteAfter, before, '扩展模板 quoteAfter 不变');
+    signOnsiteBoth();
+    eq(B18.actions.confirmOnsite().ok, true);
+    s = B18.store.get();
+    eq(B18.quote.totals(s).total, before, '扩展模板确认后合计不变');
+    eq(s.onsiteConfirmed, true);
+  } finally {
+    autoRole.on = true;
+    B18.session.role = 'customer';
+  }
+  // 存储清洗：非法字段 / 超长 / 非法枚举都按白名单收敛
+  const dirtyReport = {
+    version: 5, evil: 1,
+    onsiteReport: {
+      code: 'HC-20261229-0001', issuedAt: '7', issuedBy: 'x'.repeat(40), date: '2026-12-29', weather: 'hail',
+      people: 'p'.repeat(50), startDate: 'bad', evil: 1,
+      checks: [{ id: 'paint', status: 'ok', note: 'n'.repeat(90), evil: 1 }, { id: 'nope', status: 'ok' }, { id: 'paint', status: 'fix' }, { id: 'door', status: 'bad' }],
+      measures: [{ name: '墙面', qty: 2.345, unit: '光年', note: 'x'.repeat(70), evil: 1 }, { name: '', qty: 1 }],
+      issues: [{ title: '起皮', level: 'weird', status: 'done', note: 'n'.repeat(130), evil: 1 }],
+      repair: { qty: 4, price: 45, amount: 999, evil: 1 },
+      quoteBefore: '960', quoteAfter: 1140.5, note: 'x'.repeat(230), confirmedAt: 'x', confirmedBy: null, evil: 1
+    }
+  };
+  const B = boot(makeStorage({ [key]: JSON.stringify(dirtyReport) }));
+  const rep = B.store.get().onsiteReport;
+  eq(rep.code, 'HC-20261229-0001');
+  eq(rep.issuedAt, 7);
+  eq(rep.issuedBy.length, 30);
+  eq(rep.weather, '');
+  eq(rep.people.length, 40);
+  eq(rep.startDate, '');
+  eq(rep.checks.length, 1, '只保留已知核查项、合法状态、去重');
+  eq(rep.checks[0].id, 'paint');
+  eq(rep.checks[0].note.length, 80);
+  eq(rep.measures.length, 1);
+  eq(rep.measures[0].qty, 2.35);
+  eq(rep.measures[0].unit, '项');
+  eq(rep.issues.length, 1);
+  eq(rep.issues[0].level, 'normal');
+  eq(rep.issues[0].status, 'open');
+  eq(rep.issues[0].note.length, 120);
+  eq(rep.repair.amount, 180, '金额按 qty × price 重算，不信任传入 amount');
+  eq(rep.quoteBefore, 960);
+  eq(rep.quoteAfter, 1140.5);
+  eq(rep.note.length, 200);
+  eq(rep.confirmedAt, 0);
+  eq(rep.confirmedBy, '');
+  ok(!('evil' in rep) && !('evil' in rep.checks[0]) && !('evil' in rep.measures[0]) && !('evil' in rep.issues[0]) && !('evil' in rep.repair), '未知字段不进核查单');
+  // 单号不合格式的核查单视为没出具
+  const B2 = boot(makeStorage({ [key]: JSON.stringify({ version: 5, onsiteReport: { code: 'HC-bad', checks: [] } }) }));
+  eq(B2.store.get().onsiteReport, null);
 });
 
 console.log('\n' + passed + ' test groups passed, ' + assertions + ' assertions.');

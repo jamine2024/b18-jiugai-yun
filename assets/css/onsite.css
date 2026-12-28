@@ -372,3 +372,13 @@
   .onsite-report { display: block !important; border: 0 !important; padding: 0 !important; box-shadow: none !important; }
   .onsite-report .no-print { display: none !important; }
 }
+
+/* ---------- v1.9：② 出具核查内容 / ③ 双方确认 ---------- */
+.onsite-issue { display: flex; flex-direction: column; gap: 12px; }
+.onsite-issue-facts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 12px; }
+.onsite-issue-facts li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; font-size: 12.5px; color: var(--muted); background: var(--paper-2); }
+.onsite-issue-facts strong { font-size: 14px; color: var(--ink); font-weight: 600; }
+.onsite-issue-why { color: var(--clay); }
+.onsite-block-reasons { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+.onsite-confirm-meta { margin-top: 8px; }
+@media (max-width: 640px) { .onsite-issue-facts { grid-template-columns: 1fr 1fr; } }

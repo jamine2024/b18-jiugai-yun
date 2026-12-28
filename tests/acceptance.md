@@ -429,3 +429,47 @@
 - GitHub Pages 已上线：`assets/js/contract.js` 返回 1.8.0，`assets/js/admin.js` 含 `appointmentDetailHtml`，`admin.html` HTTP 200。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **471 checks, 0 failed**（静态托管无后端 → 本地演示模式；无站外请求、控制台零错误）。
 - 收尾提交：本验收记录紧随 `569a2e6`。
+
+---
+
+# v1.9 验收记录（2026-12-29）
+
+## 需求
+
+现场核查后要有「出具核查的内容」，双方确认后才更新报价；原来的现场页只有一个「确认核查结果并更新报价」按钮，点下去直接改价，没有出具核查单、没有双方确认，后面「去签合同 →」也到不了。
+
+## 改动范围
+
+- assets/js/actions.js：`issueOnsiteReport(options)`（仅工程管家，要求核查表每行有结论；生成 `state.onsiteReport` 快照、HC 单号、报价预览；不改报价、不生成施工单、清空旧签字）；`confirmOnsite()` 改成只认 `onsiteReport` + 双方确认（业主 / 委托人 + 现场核查人 + 已勾选「已说明」），缺项写进 error；`revokeOnsiteReport()`、`markOnsiteChecksOk()`；`setOnsiteSign(patch)` 先要已出具核查单，客户只能写 `owner / agreed`，写 `inspector` 被拒；出具后、确认前现场信息 / 核查表 / 实测 / 待整改锁定（返回「核查单已出具，需先撤回重出才能修改。」），确认后施工阶段的「标记已整改」保留。
+- assets/js/roles.js：新增 `issueOnsiteReport / revokeOnsiteReport / markOnsiteChecksOk`（manager）与 `setOnsiteSign`（manager、customer）；`confirmOnsite` 仍仅 manager；admin 不可操作。
+- assets/js/store.js：`cleanOnsiteReport` 白名单（HC 单号格式、已知核查项、状态枚举、长度截断、`repair.amount` 按 qty × price 重算）；`cleanOnsiteSign` 增 `ownerAt / inspectorAt`；`normalize` 接上 `onsiteReport`。
+- assets/js/contract.js：`B18.version = '1.9.0'`；`DEFAULT_STATE.onsiteReport = null`，`onsiteSign` 增 `ownerAt / inspectorAt`；`state.version` 仍为 5。
+- assets/js/screens/onsite.js（客户系统现场页，官方与扩展模板共用）：未确认时三段——① 现场核查（核查表新增「未记录项全部标为正常」，出具后只读 + 「已出具 · 已锁定」）→ ② 出具核查内容（核查结论 / 实测 / 待整改 / 报价调整预览 + 「出具核查单」；已出具显示 HC 单号 / 出具人 / 时间 / 「已出具 · 待双方确认」+「撤回重出」）→ ③ 双方确认（业主 / 委托人、现场核查人、已说明 + 「双方确认并更新报价」，不可点时按钮下列出原因）；确认后出现「去签合同 →」。出具前的修补面积 / 单价 / 补充备注按「预约编号 + 模板」记草稿，点核查结论重渲染不丢。
+- assets/js/screens/appointment.js：预约确认后显示上门人员，并提示「现场核查由工程管家出具核查单，双方确认后更新报价」。
+- assets/js/admin.js：工地详情「① 现场核查」卡——未出具（「未出具核查单」+ 核查结论 x / y + [出具核查单] 缺结论禁用并写原因 + [未记录项全部标为正常]）→ 已出具 · 待双方确认（HC 单号 + 摘要 + 业主 / 委托人、现场核查人、已说明字段 change 走 `setOnsiteSign` + [双方确认并更新报价] + [撤回重出]）→ 已确认（确认人 / 时间 / 金额）；顶部流程阶段增「已出具 · 待双方确认」；CAN / ACTION_LABEL / 权限矩阵同步。
+- server/engine.js：`summary.onsite = { reportCode, issued, ownerSigned, inspectorSigned, agreed, ready, confirmed }`。
+- server/api.js：`/api/health` 1.9.0（`/api/actions` 自动支持新动作；`/api/guest/actions` 只放行访客可用的 `setOnsiteSign`）。
+- assets/css/onsite.css：v1.9 三段里 ② / ③ 的列表与原因提示样式。
+- README.md、docs/backend.md、docs/one-page.html：v1.9 说明、`issueOnsiteReport / revokeOnsiteReport / setOnsiteSign / confirmOnsite` 口径、`onsite` 摘要、版本 1.9.0。
+
+## 验收点
+
+- [x] 未填全核查表结论不能出具核查单（官方 8 行 / 扩展 4 行），按钮禁用并在下方写出还差几项、哪些项
+- [x] 出具核查单：HC-YYYYMMDD-NNNN、核查结论 / 实测 / 待整改 / 报价调整快照；官方 960 → 1,080（3㎡ × 40 元，可改）、扩展模板 quoteAfter = quoteBefore；出具后报价仍 960、不生成施工单、旧签字清空；重复出具幂等
+- [x] 出具后现场信息 / 核查表 / 实测 / 待整改锁定（返回「需先撤回重出」）；`revokeOnsiteReport` 清空核查单与双方签字并恢复可编辑；已确认后不能撤回
+- [x] 未出具不能签字；缺业主 / 缺核查人 / 未勾选「已说明」时 `confirmOnsite` 返回 ok:false 并逐条列出缺项；客户（访客）只能签 `owner` 与 `agreed`，写 `inspector` 返回「现场核查人由工程管家填写」；客户不能出具 / 确认；管理员不能操作（403）
+- [x] 双方齐全后「双方确认并更新报价」：写 `officialEdits.repair`（4㎡ × 45 → 1,140）、`onsiteNote`、`onsiteConfirmed:true`、`onsiteReport.confirmedAt / confirmedBy`、生成施工单；事件「双方确认 · 更新报价：… · 施工单 SG-…」；已确认再次调用幂等
+- [x] 客户系统现场页：三段（② 出具核查内容 / ③ 双方确认）、HC 单号、「已出具 · 待双方确认」、原因清单、出具后现场输入禁用；确认后出现「去签合同 →」；扩展模板流程同样通过
+- [x] 管理系统工地详情：未出具 → [出具核查单] / [未记录项全部标为正常] → 已出具 · 待双方确认（摘要 + 三个签字字段 + [双方确认并更新报价] / [撤回重出]）→ 已确认；管理员、业务员只读并给原因
+- [x] `/api/summary` 每条订单 `onsite` 摘要（reportCode / issued / ownerSigned / inspectorSigned / agreed / ready / confirmed）；访客 `/api/guest/actions` 调 issueOnsiteReport / revokeOnsiteReport / confirmOnsite 403，调 setOnsiteSign 成功
+- [x] `cleanOnsiteReport` 白名单：非法单号视为未出具；未知核查项 / 状态 / 字段丢弃；超长截断；repair.amount 重算（4 × 45 = 180）
+- [x] 回退：出具 / 撤回 / 签字 / 确认都可整步回退（undo 快照）
+- [x] 旧数据 `onsiteConfirmed:true` 且无 `onsiteReport` 按已完成处理；`state.version` 仍为 5
+- [x] 375px 现场页无横向溢出；e2e / admin e2e 控制台零错误、无外部请求
+
+## 自动化结果
+
+- node tests/calc.test.js → 86 test groups passed, 1921 assertions.
+- node tests/api.test.js → 11 api test groups passed, 481 assertions.
+- node tests/e2e.mjs（本地 file://）→ 489 checks, 0 failed.
+- node tests/admin.e2e.mjs（真后端 + Chrome headless）→ 110 checks, 0 failed.

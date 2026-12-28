@@ -70,7 +70,7 @@ async function guestAct(action, args) {
 
 test('健康检查 + 登录：只有 3 个独立员工账号（密码 b18demo）；旧 customer 与访客不能登录；未登录 401', async () => {
   const h = await api('GET', '/api/health');
-  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.8.0');
+  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.9.0');
   eq((await api('POST', '/api/auth/login', { username: 'customer', password: 'b18demo' })).status, 401, 'v1.6 的 customer 账号已不存在');
   eq((await api('POST', '/api/auth/login', { username: 'guest', password: 'b18demo' })).status, 401, '访客不能登录管理系统');
   eq((await api('POST', '/api/auth/login', { username: 'sales', password: 'wrong' })).status, 401);
@@ -262,17 +262,78 @@ test('管理系统 · 预约确认：确定预约 + 安排 / 改派上门人员�
   eq(ev.body.events[0].role, 'sales');
 });
 
-test('管理系统 · 现场核查：工程管家确认后施工单有 12 道标准工序 + 2 个采购项', async () => {
+test('管理系统 · 现场核查：出具核查单 → 双方确认 → 更新报价；施工单有 12 道标准工序 + 2 个采购项', async () => {
   const deny = await api('POST', '/api/actions', { id: ctx.id, action: 'confirmAppointment', args: [] }, ctx.manager);
   eq(deny.status, 403);
   ok(/需由「装修业务员 或 管理员」完成（当前角色：工程管家）/.test(deny.body.error));
   eq((await api('POST', '/api/actions', { id: ctx.id, action: 'createContract', args: [] }, ctx.manager)).status, 403);
 
-  const r = await act(ctx.manager, ctx.id, 'confirmOnsite', []);
+  // v1.9：未填全核查表结论不能出具核查单
+  let r = await act(ctx.manager, ctx.id, 'issueOnsiteReport', [{ by: '张工' }]);
+  eq(r.body.ok, false);
+  ok(/8 项核查表未记录结论/.test(r.body.error), r.body.error);
+  eq(r.body.state.onsiteReport, null, '未填全不出具');
+  // 客户系统访客不能出具核查单 / 确认并更新报价（403）
+  eq((await api('POST', '/api/guest/actions', { action: 'issueOnsiteReport', args: [] })).status, 403);
+  eq((await api('POST', '/api/guest/actions', { action: 'confirmOnsite', args: [] })).status, 403);
+  // 工程管家逐项记录核查结论（8 行全部给出结论）
+  for (const id of ['paint', 'repair', 'edge', 'floor', 'door', 'window', 'plumbing', 'electric']) {
+    eq((await act(ctx.manager, ctx.id, 'setOnsiteCheck', [id, { status: 'ok' }])).body.ok, true, 'setOnsiteCheck ' + id);
+  }
+  // 第②步：出具核查单 → HC 单号、报价预览 960 → 1,080，但报价未变、不生成施工单
+  r = await act(ctx.manager, ctx.id, 'issueOnsiteReport', [{ by: '张工' }]);
+  eq(r.body.ok, true);
+  state = r.body.state;
+  ok(/^HC-\d{8}-\d{4}$/.test(state.onsiteReport.code), 'HC 单号 HC-YYYYMMDD-NNNN');
+  eq(state.onsiteReport.issuedBy, '张工');
+  eq(state.onsiteReport.quoteBefore, 960);
+  eq(state.onsiteReport.quoteAfter, 1080);
+  eq(state.onsiteConfirmed, false, '出具不等于确认');
+  eq(state.build, null, '出具不生成施工单');
+  eq(state.onsiteReport.checks.length, 8);
+  let sumIssued = await api('GET', '/api/summary', undefined, ctx.manager);
+  eq(sumIssued.body.orders[0].onsite.issued, true, '摘要：已出具核查单');
+  eq(sumIssued.body.orders[0].onsite.reportCode, state.onsiteReport.code);
+  eq(sumIssued.body.orders[0].onsite.ready, false, '摘要：还没双方确认完');
+  // 未双方确认不能更新报价
+  r = await act(ctx.manager, ctx.id, 'confirmOnsite', []);
+  eq(r.body.ok, false);
+  ok(/双方确认未完成/.test(r.body.error) && /待业主/.test(r.body.error), r.body.error);
+  // 第③步：客户系统访客只能签业主与已说明，不能签现场核查人
+  let g = await guestAct('setOnsiteSign', [{ inspector: '张工' }]);
+  eq(g.body.ok, false, '访客不能签现场核查人');
+  ok(/现场核查人由工程管家填写/.test(g.body.error), g.body.error);
+  g = await guestAct('setOnsiteSign', [{ owner: '王女士', agreed: true }]);
+  eq(g.body.ok, true);
+  eq(g.body.state.onsiteSign.owner, '王女士');
+  eq(g.body.state.onsiteSign.agreed, true);
+  eq(g.body.state.onsiteSign.inspector, '', '访客签字不改核查人');
+  // 还缺现场核查人 → 不能确认
+  r = await act(ctx.manager, ctx.id, 'confirmOnsite', []);
+  eq(r.body.ok, false);
+  ok(/待现场核查人确认/.test(r.body.error), r.body.error);
+  eq((await guestState()).body.state.onsiteConfirmed, false, '缺一方不改报价');
+  // 工程管家签现场核查人
+  r = await act(ctx.manager, ctx.id, 'setOnsiteSign', [{ inspector: '张工' }]);
+  eq(r.body.ok, true);
+  sumIssued = await api('GET', '/api/summary', undefined, ctx.manager);
+  eq(sumIssued.body.orders[0].onsite.ownerSigned, true);
+  eq(sumIssued.body.orders[0].onsite.inspectorSigned, true);
+  eq(sumIssued.body.orders[0].onsite.agreed, true);
+  eq(sumIssued.body.orders[0].onsite.ready, true, '摘要：双方确认已齐');
+  eq(sumIssued.body.orders[0].onsite.confirmed, false);
+  // 管理员只读：不能出具 / 撤回 / 确认（403）
+  eq((await api('POST', '/api/actions', { id: ctx.id, action: 'issueOnsiteReport', args: [] }, ctx.admin)).status, 403);
+  eq((await api('POST', '/api/actions', { id: ctx.id, action: 'revokeOnsiteReport', args: [] }, ctx.admin)).status, 403);
+  eq((await api('POST', '/api/actions', { id: ctx.id, action: 'confirmOnsite', args: [] }, ctx.admin)).status, 403);
+  // 工程管家：双方确认并更新报价
+  r = await act(ctx.manager, ctx.id, 'confirmOnsite', []);
   eq(r.body.ok, true);
   state = r.body.state;
   eq(state.onsiteConfirmed, true);
   eq(state.step, 'onsite');
+  eq(state.onsiteReport.confirmedAt > 0, true);
+  eq(state.onsiteReport.confirmedBy, '工程管家');
   eq(state.build.nodes.length, 12);
   deep(state.build.nodes.map((n) => n.id), ['kickoff', 'protect', 'demolish', 'mep', 'waterproof', 'masonry', 'wood', 'paint', 'cabinet', 'install', 'clean', 'final']);
   deep(state.build.nodes.map((n) => n.name), ['开工交底', '成品保护', '主体拆改', '水电改造', '防水工程', '泥瓦铺贴', '木工工程', '墙面施工', '定制安装', '主材安装', '开荒保洁', '竣工验收']);
@@ -280,8 +341,11 @@ test('管理系统 · 现场核查：工程管家确认后施工单有 12 道标
   deep(state.build.purchase.map((p) => p.id), ['mat-paint', 'mat-repair']);
   eq(state.order.total, 960, '已下单金额冻结，不回写');
   eq(state.contract, null, '现场确认后还没有合同');
+  deep(state.onsiteSign, { owner: '王女士', inspector: '张工', agreed: true, ownerAt: state.onsiteSign.ownerAt, inspectorAt: state.onsiteSign.inspectorAt }, '双方签字留在状态里');
 
   const sum = await api('GET', '/api/summary', undefined, ctx.manager);
+  eq(sum.body.orders[0].onsite.confirmed, true, '摘要：已确认并更新报价');
+  eq(sum.body.orders[0].onsite.ready, true);
   eq(sum.body.summary.pendingContracts, 1, '现场确认后待签合同 1');
   eq(sum.body.summary.inProgress, 0, '合同未生效不算在建');
   const detail = await api('GET', '/api/orders/' + ctx.id, undefined, ctx.manager);
@@ -308,7 +372,7 @@ test('管理系统 · 合同：业务员生成并签乙方 → 客户在客户�
   ok(/^HT-\d{8}-\d{4}$/.test(c.code), '合同号 HT-YYYYMMDD-NNNN');
   eq(c.amount, 960, '合同金额 = 下单冻结金额 960');
   eq(c.amountUpper, '玖佰陆拾元整');
-  eq(c.partyA, '访客');
+  eq(c.partyA, '王女士', '甲方 = 现场核查单上的业主 / 委托人签字');
   eq(c.partyB, '旧改云南家居科技有限公司');
   eq(c.pendingCount, 3, '3 项待核查随合同提示');
   eq(c.status, 'draft');

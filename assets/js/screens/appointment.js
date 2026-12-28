@@ -440,9 +440,12 @@
       : (confirmed
         ? '<button class="b18-btn b18-btn-primary" type="button" id="appt-to-onsite"' + (canManager ? '' : ' disabled') + '>开始现场核查 →</button>'
         : '<button class="b18-btn b18-btn-primary" type="button" id="appt-confirm"' + (canSales ? '' : ' disabled') + '>确定预约</button>');
+    var assigneeText = appt.assignee ? (appt.assignee + (appt.assigneeRole ? '（' + (appt.assigneeRole === 'manager' ? '工程管家' : '装修业务员') + '）' : '')) : '待安排';
     var roleLine = done
       ? ''
-      : '<p class="b18-hint appointment-role-hint">当前角色：' + esc(api.config.roles.currentLabel()) + ' · ' + (confirmed ? '「开始现场核查」由工程管家操作' : '「确定预约」由装修业务员操作') + '（本地演示可在页头切换角色）。</p>';
+      : '<p class="b18-hint appointment-role-hint">当前角色：' + esc(api.config.roles.currentLabel()) + ' · ' + (confirmed
+          ? '上门人员：' + esc(assigneeText) + ' · 现场核查由工程管家出具核查单，双方确认后更新报价'
+          : '「确定预约」由装修业务员或管理员操作') + '（本地演示可在页头切换角色）。</p>';
 
     return '' +
       '<div class="appointment-layout">' +

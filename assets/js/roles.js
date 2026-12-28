@@ -21,7 +21,10 @@
     confirmAppointment: ['sales', 'admin'], createContract: ['sales'],
     signContract: ['customer', 'sales'],
     confirmOnsite: ['manager'], setOnsiteInfo: ['manager'], setOnsiteCheck: ['manager'],
-    addSiteMeasure: ['manager'], removeSiteMeasure: ['manager'], addSiteIssue: ['manager'], setSiteIssueStatus: ['manager'], removeSiteIssue: ['manager'], setOnsiteSign: ['manager'],
+    addSiteMeasure: ['manager'], removeSiteMeasure: ['manager'], addSiteIssue: ['manager'], setSiteIssueStatus: ['manager'], removeSiteIssue: ['manager'],
+    // v1.9：工程管家出具 / 撤回核查单；双方签字业主（客户系统访客）与工程管家都能填（访客只能填业主与已说明）。
+    issueOnsiteReport: ['manager'], revokeOnsiteReport: ['manager'], markOnsiteChecksOk: ['manager'],
+    setOnsiteSign: ['manager', 'customer'],
     orderPurchase: ['manager'], receivePurchase: ['manager'], acceptPurchase: ['manager'],
     startNode: ['manager'], finishNode: ['manager'], toggleWorkItem: ['manager'], addJournal: ['manager'],
     reportNodeProgress: ['manager'], setNodePlan: ['manager'], addDailyReport: ['manager'], removeDailyReport: ['manager'],

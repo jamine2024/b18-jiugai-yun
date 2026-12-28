@@ -145,6 +145,19 @@ function analyze(storageJson) {
       } : null,
       contract: s.contract ? { code: s.contract.code, status: s.contract.status, amount: s.contract.amount, days: s.contract.days, hasA: !!s.contract.signA, hasB: !!s.contract.signB } : null,
       onsiteConfirmed: s.onsiteConfirmed === true,
+      onsite: (() => {
+        const r = s.onsiteReport || null;
+        const g = s.onsiteSign || {};
+        const owner = !!(g.owner && String(g.owner).trim());
+        const inspector = !!(g.inspector && String(g.inspector).trim());
+        const agreed = g.agreed === true;
+        return {
+          reportCode: r ? r.code : '', issued: !!r,
+          ownerSigned: owner, inspectorSigned: inspector, agreed: agreed,
+          ready: !!(r && owner && inspector && agreed),
+          confirmed: s.onsiteConfirmed === true
+        };
+      })(),
       build: view ? {
         code: view.code, pct: progress, done: view.done, total: view.total,
         current: current, late: late, finishedAt: view.finishedAt || 0, acceptedAt: view.acceptedAt || 0,

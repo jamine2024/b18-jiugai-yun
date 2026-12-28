@@ -479,11 +479,69 @@
   }
 
   function cleanOnsiteSign(o) {
-    var out = { owner: '', inspector: '', agreed: false };
+    var out = { owner: '', inspector: '', agreed: false, ownerAt: 0, inspectorAt: 0 };
     if (!o || typeof o !== 'object') return out;
     out.owner = text(o.owner, 30);
     out.inspector = text(o.inspector, 30);
     out.agreed = o.agreed === true;
+    out.ownerAt = out.owner ? (Number(o.ownerAt) || 0) : 0;
+    out.inspectorAt = out.inspector ? (Number(o.inspectorAt) || 0) : 0;
+    return out;
+  }
+
+  // v1.9：已出具的现场核查单快照（HC 单号 / 核查结论 / 实测 / 待整改 / 报价调整 / 双方确认时间）。
+  // 只认白名单字段与枚举；单号不合格式或没有单号就视为没出具（null）。
+  function cleanOnsiteReport(r) {
+    if (!r || typeof r !== 'object') return null;
+    var code = text(r.code, 24);
+    if (!/^HC-\d{8}-\d{4}$/.test(code)) return null;
+    var out = {
+      code: code, issuedAt: Number(r.issuedAt) || 0, issuedBy: text(r.issuedBy, 30),
+      date: dateOrEmpty(r.date),
+      weather: ONSITE_WEATHER_IDS.indexOf(r.weather) >= 0 ? r.weather : '',
+      people: text(r.people, 40), startDate: dateOrEmpty(r.startDate),
+      checks: [], measures: [], issues: [], repair: null,
+      quoteBefore: 0, quoteAfter: 0, note: text(r.note, 200),
+      confirmedAt: 0, confirmedBy: ''
+    };
+    var checkIds = ((B18.catalog && B18.catalog.ONSITE_CHECKS) || []).map(function (c) { return c.id; });
+    (Array.isArray(r.checks) ? r.checks : []).forEach(function (c) {
+      if (!c || typeof c !== 'object' || out.checks.length >= checkIds.length) return;
+      if (checkIds.indexOf(c.id) < 0 || ONSITE_CHECK_STATUS.indexOf(c.status) <= 0) return;
+      if (out.checks.some(function (x) { return x.id === c.id; })) return;
+      out.checks.push({ id: c.id, status: c.status, note: text(c.note, 80) });
+    });
+    (Array.isArray(r.measures) ? r.measures : []).forEach(function (m) {
+      if (!m || typeof m !== 'object' || out.measures.length >= 12) return;
+      var qty = Number(m.qty);
+      var name = text(m.name, 20);
+      if (!name || !isFinite(qty) || qty <= 0 || qty > 1000000) return;
+      var unit = text(m.unit, 8);
+      if (B18.catalog.UNITS.indexOf(unit) < 0) unit = '项';
+      out.measures.push({ name: name, qty: Math.round(qty * 100) / 100, unit: unit, note: text(m.note, 60) });
+    });
+    (Array.isArray(r.issues) ? r.issues : []).forEach(function (i) {
+      if (!i || typeof i !== 'object' || out.issues.length >= 10) return;
+      var title = text(i.title, 40);
+      if (!title) return;
+      out.issues.push({
+        title: title, place: text(i.place, 30),
+        level: ISSUE_LEVELS.indexOf(i.level) >= 0 ? i.level : 'normal',
+        status: i.status === 'fixed' ? 'fixed' : 'open', note: text(i.note, 120)
+      });
+    });
+    if (r.repair && typeof r.repair === 'object') {
+      var q = Number(r.repair.qty), p = Number(r.repair.price);
+      if (isFinite(q) && q > 0 && q <= 100000 && isFinite(p) && p > 0 && p <= 1000000) {
+        q = Math.round(q * 100) / 100; p = Math.round(p * 100) / 100;
+        out.repair = { qty: q, price: p, amount: Math.round(q * p * 100) / 100 };
+      }
+    }
+    var qb = Number(r.quoteBefore), qa = Number(r.quoteAfter);
+    out.quoteBefore = isFinite(qb) && qb >= 0 ? Math.round(qb * 100) / 100 : 0;
+    out.quoteAfter = isFinite(qa) && qa >= 0 ? Math.round(qa * 100) / 100 : out.quoteBefore;
+    out.confirmedAt = Number(r.confirmedAt) || 0;
+    out.confirmedBy = text(r.confirmedBy, 30);
     return out;
   }
 
@@ -597,6 +655,7 @@
     out.onsiteMeasures = cleanOnsiteMeasures(state.onsiteMeasures);
     out.onsiteIssues = cleanOnsiteIssues(state.onsiteIssues);
     out.onsiteSign = cleanOnsiteSign(state.onsiteSign);
+    out.onsiteReport = cleanOnsiteReport(state.onsiteReport);
     // 非官方模板不继承 v1 旧版的现场确认状态（v1 只有官方样例字段）。
     if (templateId !== 'official' && fromVersion < 2) out.onsiteConfirmed = false;
     out.journal = cleanJournal(state.journal);

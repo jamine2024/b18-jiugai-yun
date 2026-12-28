@@ -208,6 +208,7 @@
       onsiteMeasures: [],
       onsiteIssues: [],
       onsiteSign: { owner: '', inspector: '', agreed: false },
+      onsiteReport: null,
       journal: [],
       order: null,
       build: null,
@@ -329,37 +330,44 @@
     return { ok: true, checked: i < 0 };
   }
 
-  // options（可省略）：{ repairQty, repairPrice, note }。
-  // 官方模板默认 3 平方米 × 40 元；改成别的数字会写入 officialEdits.repair 并标「已修改」，
-  // 这样 1,080 的默认口径不变，而现场实测面积可以按真实记录调整。
-  function confirmOnsite(options) {
+  // v1.9：现场核查三步——① 工程管家录入并出具核查单（issueOnsiteReport，只生成预览，不改报价）
+  // → ② 双方确认（setOnsiteSign：业主 / 委托人与现场核查人留名 + 勾选已说明）→ ③ 工程管家确认并更新报价
+  // （confirmOnsite：写 officialEdits.repair、生成施工单、报价才变）。缺任何一步都返回 ok:false 并写明缺什么。
+  function confirmOnsite() {
     var s = B18.store.get();
     if (s.onsiteConfirmed) return { ok: true };
+    var report = s.onsiteReport;
+    if (!report) return { ok: false, error: '请先由工程管家出具核查内容，双方确认后再更新报价。' };
+    var sign = s.onsiteSign || {};
+    var missing = [];
+    if (!sign.owner) missing.push('待业主 / 委托人确认');
+    if (!sign.inspector) missing.push('待现场核查人确认');
+    if (sign.agreed !== true) missing.push('未勾选「已说明」');
+    if (missing.length) return { ok: false, error: '双方确认未完成：' + missing.join('、') };
+
     var official = B18.quote.isOfficialTemplate(s);
-    var opts = options && typeof options === 'object' ? options : {};
-    var note = String(opts.note == null ? '' : opts.note).trim().slice(0, 200);
     var patch = { onsiteConfirmed: true, step: maxStep(s.step, 'onsite') };
     var historyText;
     if (official) {
-      var qty = Object.prototype.hasOwnProperty.call(opts, 'repairQty') && opts.repairQty !== '' && opts.repairQty != null ? Number(opts.repairQty) : 3;
-      var price = Object.prototype.hasOwnProperty.call(opts, 'repairPrice') && opts.repairPrice !== '' && opts.repairPrice != null ? Number(opts.repairPrice) : 40;
+      var repair = report.repair || { qty: 3, price: 40, amount: 120 };
+      var qty = Number(repair.qty), price = Number(repair.price);
       if (!isFinite(qty) || qty <= 0) return { ok: false, error: '修补面积需要是大于 0 的数字。' };
       if (!isFinite(price) || price <= 0) return { ok: false, error: '修补单价需要是大于 0 的数字。' };
       qty = Math.round(qty * 100) / 100;
       price = Math.round(price * 100) / 100;
+      var amount = Math.round(qty * price * 100) / 100;
       if (qty !== 3 || price !== 40) {
         var edits = Object.assign({}, s.officialEdits || {});
         edits.repair = Object.assign({}, edits.repair || {}, { qty: qty, price: price });
         patch.officialEdits = edits;
       }
-      var amount = Math.round(qty * price * 100) / 100;
-      historyText = '现场核查确认：新增基层局部修补 ' + qty + '㎡ × ' + price + ' 元 = ' + amount + ' 元';
+      historyText = '双方确认 · 更新报价：' + report.quoteBefore + ' → ' + report.quoteAfter + ' · ' + qty + '㎡ × ' + price + ' 元 = ' + amount + ' 元';
     } else {
-      historyText = '现场核查确认（扩展模板 · 演示）';
+      historyText = '双方确认 · 更新报价：' + report.quoteBefore + ' → ' + report.quoteAfter + '（扩展模板不自动加价）';
     }
-    if (note) patch.onsiteNote = note;
+    if (report.note) patch.onsiteNote = report.note;
 
-    // 现场确认 → 施工单：订单缺省时自动补一张；采购项由已定价的清单行派生。
+    // 双方确认 → 施工单：订单缺省时自动补一张；采购项由已定价的清单行派生。
     var probe = Object.assign({}, s, patch, { onsiteConfirmed: true });
     var order = s.order;
     if (!order) {
@@ -367,10 +375,14 @@
       patch.order = order;
     }
     patch.build = B18.quote.build.makeBuild(probe, { orderCode: order.code });
+    patch.onsiteReport = Object.assign({}, report, {
+      confirmedAt: Date.now(),
+      confirmedBy: (B18.session && B18.session.name) || '工程管家'
+    });
 
     commit(
       patch,
-      makeEvent('onsite_confirmed', historyText)
+      makeEvent('onsite_confirmed', historyText + ' · 施工单 ' + patch.build.code)
     );
     return { ok: true };
   }
@@ -542,9 +554,15 @@
 
   var ONSITE_INFO_LABEL = { date: '核查日期', weather: '天气', people: '在场人员', startDate: '可施工日期' };
 
+  // v1.9：核查单出具后现场记录锁定，改了会使已出具的核查单失真——必须先撤回重出。
+  var ONSITE_LOCK_MSG = '核查单已出具，需先撤回重出才能修改。';
+  // 出具后、确认前锁定；确认后施工阶段仍可把待整改问题标为已整改（进度页签的原有能力）。
+  function onsiteLocked(s) { return !!(s && s.onsiteReport && !s.onsiteConfirmed); }
+
   function setOnsiteInfo(patch) {
     var p = patch || {};
     var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
     var cur = s.onsiteInfo || { date: '', weather: '', people: '', startDate: '' };
     var next = { date: cur.date, weather: cur.weather, people: cur.people, startDate: cur.startDate };
     var touched = [];
@@ -574,6 +592,7 @@
   function setOnsiteCheck(id, patch) {
     if (!CHECK_NAMES[id]) return { ok: false, error: '没有这个核查项。' };
     var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
     var cur = (s.onsiteChecks && s.onsiteChecks[id]) || { status: '', note: '' };
     var next = { status: cur.status, note: cur.note };
     var p = patch || {};
@@ -597,6 +616,7 @@
   function addSiteMeasure(payload) {
     var p = payload || {};
     var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
     var list = (s.onsiteMeasures || []).slice();
     if (list.length >= 12) return { ok: false, error: '现场实测最多记录 12 条。' };
     var name = String(p.name == null ? '' : p.name).trim();
@@ -613,6 +633,7 @@
 
   function removeSiteMeasure(id) {
     var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
     var target = null;
     var list = (s.onsiteMeasures || []).filter(function (x) { if (x.id === id) { target = x; return false; } return true; });
     if (!target) return { ok: false, error: '没有找到这条实测记录。' };
@@ -623,6 +644,7 @@
   function addSiteIssue(payload) {
     var p = payload || {};
     var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
     var list = (s.onsiteIssues || []).slice();
     if (list.length >= 10) return { ok: false, error: '待整改问题最多记录 10 条。' };
     var title = String(p.title == null ? '' : p.title).trim();
@@ -642,6 +664,7 @@
   function setSiteIssueStatus(id, status) {
     if (status !== 'open' && status !== 'fixed') return { ok: false, error: '状态只能是待整改或已整改。' };
     var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
     var list = (s.onsiteIssues || []).map(function (x) { return Object.assign({}, x); });
     var target = null;
     list.forEach(function (x) { if (x.id === id) target = x; });
@@ -655,6 +678,7 @@
 
   function removeSiteIssue(id) {
     var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
     var target = null;
     var list = (s.onsiteIssues || []).filter(function (x) { if (x.id === id) { target = x; return false; } return true; });
     if (!target) return { ok: false, error: '没有找到这条现场问题。' };
@@ -664,17 +688,125 @@
 
   var ONSITE_SIGN_LABEL = { owner: '业主 / 委托人', inspector: '现场核查人', agreed: '已说明' };
 
+  function emptyOnsiteSign() {
+    return { owner: '', inspector: '', agreed: false, ownerAt: 0, inspectorAt: 0 };
+  }
+
+  // 当前模板要填的核查表行：官方样例 8 行（含 officialOnly），扩展模板 4 行。
+  function onsiteCheckRows(official) {
+    return (B18.catalog.ONSITE_CHECKS || []).filter(function (c) { return official || !c.officialOnly; });
+  }
+
+  // 官方修补面积 / 单价：优先用官方改写里已保存的值，否则用默认 3㎡ × 40 元。
+  function officialRepairDefaults(s) {
+    var e = (s.officialEdits && s.officialEdits.repair) || {};
+    var qty = e.qty != null && isFinite(Number(e.qty)) && Number(e.qty) > 0 ? Number(e.qty) : 3;
+    var price = e.price != null && isFinite(Number(e.price)) && Number(e.price) > 0 ? Number(e.price) : 40;
+    return { qty: qty, price: price };
+  }
+
+  // v1.9 第②步：工程管家出具核查单。快照锁定当前核查结论 / 实测 / 待整改 / 报价调整，
+  // 只生成预览与 HC 单号，不改报价、不生成施工单；旧签字清空等待双方重新确认。
+  // options：{ repairQty, repairPrice, note, by } 均可省略。
+  function issueOnsiteReport(options) {
+    var s = B18.store.get();
+    if (s.onsiteConfirmed) return { ok: false, error: '现场核查已确认，不能再修改核查单。' };
+    if (s.onsiteReport) return { ok: true, code: s.onsiteReport.code, already: true };
+    var official = B18.quote.isOfficialTemplate(s);
+    var opts = options && typeof options === 'object' ? options : {};
+    var rows = onsiteCheckRows(official);
+    var missing = [];
+    rows.forEach(function (c) {
+      var v = (s.onsiteChecks && s.onsiteChecks[c.id]) || {};
+      if (!v.status) missing.push(c.name);
+    });
+    if (missing.length) {
+      return { ok: false, error: '还有 ' + missing.length + ' 项核查表未记录结论：' + missing.slice(0, 4).join('、') + (missing.length > 4 ? ' 等' : '') };
+    }
+    var repair = null;
+    var amount = 0;
+    if (official) {
+      var defs = officialRepairDefaults(s);
+      var qty = opts.repairQty != null && opts.repairQty !== '' ? Number(opts.repairQty) : defs.qty;
+      var price = opts.repairPrice != null && opts.repairPrice !== '' ? Number(opts.repairPrice) : defs.price;
+      if (!isFinite(qty) || qty <= 0) return { ok: false, error: '修补面积需要是大于 0 的数字。' };
+      if (!isFinite(price) || price <= 0) return { ok: false, error: '修补单价需要是大于 0 的数字。' };
+      qty = Math.round(qty * 100) / 100;
+      price = Math.round(price * 100) / 100;
+      amount = Math.round(qty * price * 100) / 100;
+      repair = { qty: qty, price: price, amount: amount };
+    }
+    var totals = B18.quote.totals(s);
+    var quoteBefore = Math.round(totals.total * 100) / 100;
+    var quoteAfter = official ? Math.round((quoteBefore + amount) * 100) / 100 : quoteBefore;
+    var info = s.onsiteInfo || {};
+    var appt = s.appointment || {};
+    var note = String(opts.note == null ? '' : opts.note).trim().slice(0, 200);
+    var by = String(opts.by == null ? '' : opts.by).trim().slice(0, 30) || (B18.session && B18.session.name) || (B18.roles ? B18.roles.currentLabel() : '工程管家');
+    var checks = rows.map(function (c) {
+      var v = (s.onsiteChecks && s.onsiteChecks[c.id]) || { status: '', note: '' };
+      return { id: c.id, status: v.status, note: v.note || '' };
+    });
+    var measures = (s.onsiteMeasures || []).map(function (m) { return { name: m.name, qty: m.qty, unit: m.unit, note: m.note || '' }; });
+    var issues = (s.onsiteIssues || []).map(function (i) { return { title: i.title, place: i.place || '', level: i.level, status: i.status === 'fixed' ? 'fixed' : 'open', note: i.note || '' }; });
+    var report = {
+      code: B18.quote.build.newCode('HC'),
+      issuedAt: Date.now(), issuedBy: by,
+      date: info.date || appt.date || '', weather: info.weather || '', people: info.people || '', startDate: info.startDate || '',
+      checks: checks, measures: measures, issues: issues, repair: repair,
+      quoteBefore: quoteBefore, quoteAfter: quoteAfter, note: note,
+      confirmedAt: 0, confirmedBy: ''
+    };
+    var text = '出具现场核查单：' + report.code + ' · ' + quoteBefore + ' → ' + quoteAfter + (official ? '（待双方确认）' : '（扩展模板 · 不改变演示合计 · 待双方确认）');
+    commit({ onsiteReport: report, onsiteSign: emptyOnsiteSign() }, makeEvent('onsite_report_issued', text));
+    return { ok: true, code: report.code };
+  }
+
+  // 撤回重出：清空已出具的核查单与双方签字，现场记录恢复可编辑（已确认后不允许撤回）。
+  function revokeOnsiteReport() {
+    var s = B18.store.get();
+    if (s.onsiteConfirmed) return { ok: false, error: '现场核查已确认，不能撤回。' };
+    if (!s.onsiteReport) return { ok: true };
+    commit({ onsiteReport: null, onsiteSign: emptyOnsiteSign() }, makeEvent('onsite_report_revoked', '撤回现场核查单：' + s.onsiteReport.code));
+    return { ok: true };
+  }
+
+  // 核查表辅助：只给「待记录」的行补「正常」，已填的结论与备注不动。
+  function markOnsiteChecksOk() {
+    var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
+    var official = B18.quote.isOfficialTemplate(s);
+    var rows = onsiteCheckRows(official);
+    var all = Object.assign({}, s.onsiteChecks || {});
+    var n = 0;
+    rows.forEach(function (c) {
+      var cur = all[c.id] || { status: '', note: '' };
+      if (!cur.status) { all[c.id] = { status: 'ok', note: cur.note || '' }; n += 1; }
+    });
+    if (!n) return { ok: true, filled: 0 };
+    B18.store.patch({ onsiteChecks: all }, { label: '未记录项全部标为正常（' + n + ' 项）' });
+    return { ok: true, filled: n };
+  }
+
   function setOnsiteSign(patch) {
     var p = patch || {};
     var s = B18.store.get();
-    var cur = s.onsiteSign || { owner: '', inspector: '', agreed: false };
-    var next = { owner: cur.owner, inspector: cur.inspector, agreed: cur.agreed };
+    if (s.onsiteConfirmed) return { ok: false, error: '现场核查已确认，双方签字已锁定。' };
+    if (!s.onsiteReport) return { ok: false, error: '请先由工程管家出具核查内容，再双方确认。' };
+    var cur = s.onsiteSign || emptyOnsiteSign();
+    var next = { owner: cur.owner || '', inspector: cur.inspector || '', agreed: cur.agreed === true, ownerAt: cur.ownerAt || 0, inspectorAt: cur.inspectorAt || 0 };
     var touched = [];
+    var role = B18.session ? B18.session.role : '';
     if (Object.prototype.hasOwnProperty.call(p, 'owner')) { next.owner = String(p.owner == null ? '' : p.owner).trim().slice(0, 30); touched.push('owner'); }
-    if (Object.prototype.hasOwnProperty.call(p, 'inspector')) { next.inspector = String(p.inspector == null ? '' : p.inspector).trim().slice(0, 30); touched.push('inspector'); }
+    if (Object.prototype.hasOwnProperty.call(p, 'inspector')) {
+      if (role === 'customer') return { ok: false, error: '现场核查人由工程管家填写。' };
+      next.inspector = String(p.inspector == null ? '' : p.inspector).trim().slice(0, 30); touched.push('inspector');
+    }
     if (Object.prototype.hasOwnProperty.call(p, 'agreed')) { next.agreed = p.agreed === true; touched.push('agreed'); }
     if (!touched.length) return { ok: true };
     if (next.owner === cur.owner && next.inspector === cur.inspector && next.agreed === cur.agreed) return { ok: true };
+    if (next.owner) next.ownerAt = cur.owner === next.owner && cur.ownerAt ? cur.ownerAt : Date.now();
+    if (next.inspector) next.inspectorAt = cur.inspector === next.inspector && cur.inspectorAt ? cur.inspectorAt : Date.now();
     B18.store.patch({ onsiteSign: next }, { label: '双方确认：' + touched.map(function (k) { return ONSITE_SIGN_LABEL[k]; }).join('、'), coalesce: 'onsite-sign:' + touched.join(',') });
     return { ok: true };
   }
@@ -1035,6 +1167,7 @@
       onsiteMeasures: [],
       onsiteIssues: [],
       onsiteSign: { owner: '', inspector: '', agreed: false },
+      onsiteReport: null,
       journal: [],
       order: null,
       build: null,
@@ -1209,6 +1342,9 @@
     toggleApptPrep: guard('toggleApptPrep', toggleApptPrep),
     confirmAppointment: guard('confirmAppointment', confirmAppointment),
     confirmOnsite: guard('confirmOnsite', confirmOnsite),
+    issueOnsiteReport: guard('issueOnsiteReport', issueOnsiteReport),
+    revokeOnsiteReport: guard('revokeOnsiteReport', revokeOnsiteReport),
+    markOnsiteChecksOk: guard('markOnsiteChecksOk', markOnsiteChecksOk),
     placeOrder: guard('placeOrder', placeOrder),
     orderPurchase: guard('orderPurchase', orderPurchase),
     receivePurchase: guard('receivePurchase', receivePurchase),

@@ -169,6 +169,40 @@ async function role(name) {
   await evaluate('B18.setRole(' + JSON.stringify(name) + ')');
   await sleep(180);
 }
+
+// v1.9 现场核查三步（页面点击）：
+//   ① 未记录项「未记录项全部标为正常」→ ② 工程管家「出具核查单」→
+//   ③ 客户签业主 + 勾选已说明 → 工程管家签现场核查人 → 「双方确认并更新报价」。
+async function issueOnsiteByUi(prefix) {
+  const canFill = await evaluate("!!document.querySelector('[data-action=\"mark-checks-ok\"]') && !document.querySelector('[data-action=\"mark-checks-ok\"]').disabled");
+  if (canFill) await click('[data-action="mark-checks-ok"]', prefix + ' 未记录项全部标为正常');
+  await waitFor("!!document.querySelector('[data-action=\"issue-onsite-report\"]') && !document.querySelector('[data-action=\"issue-onsite-report\"]').disabled", prefix + ' 可出具核查单');
+  await click('[data-action="issue-onsite-report"]', prefix + ' 出具核查单');
+  await waitFor('!!B18.store.get().onsiteReport', prefix + ' 已出具核查单');
+  await sleep(150);
+}
+async function signAndConfirmOnsiteByUi(prefix, ownerName) {
+  if (await evaluate("B18.session.role !== 'customer'")) await role('customer');
+  await waitFor("!!document.querySelector('#sign-owner') && !document.querySelector('#sign-owner').disabled", prefix + ' 客户可签业主');
+  await setValue('#sign-owner', ownerName || '王女士');
+  await sleep(160);
+  if (!(await evaluate('B18.store.get().onsiteSign.agreed === true'))) {
+    await click('#sign-agreed', prefix + ' 勾选已说明');
+    await sleep(140);
+  }
+  await role('manager');
+  await waitFor("!!document.querySelector('#sign-inspector') && !document.querySelector('#sign-inspector').disabled", prefix + ' 管家可签核查人');
+  await setValue('#sign-inspector', '张工');
+  await sleep(160);
+  await waitFor("!!document.querySelector('[data-action=\"confirm-onsite\"]') && !document.querySelector('[data-action=\"confirm-onsite\"]').disabled", prefix + ' 可双方确认并更新报价');
+  await click('[data-action="confirm-onsite"]', prefix + ' 双方确认并更新报价');
+  await waitFor('B18.store.get().onsiteConfirmed===true', prefix + ' 已确认并更新报价');
+  await sleep(150);
+}
+async function confirmOnsiteByUi(prefix, ownerName) {
+  await issueOnsiteByUi(prefix);
+  await signAndConfirmOnsiteByUi(prefix, ownerName);
+}
 const ALL_NODES = ['kickoff', 'protect', 'demolish', 'mep', 'waterproof', 'masonry', 'wood', 'paint', 'cabinet', 'install', 'clean', 'final'];
 
 // 依次点「开始施工 → 完成节点」推完一组工序（需当前角色是工程管家，且停在施工节点页签）
@@ -298,9 +332,20 @@ async function main() {
   await waitFor("document.querySelector('[data-action=\"confirm-onsite\"]')", 'onsite pre-confirm');
   await shot('06-onsite-pre');
 
-  // 现场确认（工程管家）
-  await click('[data-action="confirm-onsite"]', '确认核查结果');
-  await waitFor('B18.store.get().onsiteConfirmed===true', 'onsiteConfirmed');
+  // v1.9 现场核查三步：① 核查表填全 → ② 出具核查内容 → ③ 双方确认 → 更新报价
+  ok(await evaluate("document.querySelector('[data-action=\"confirm-onsite\"]').disabled === true"), '未出具核查单：双方确认并更新报价禁用');
+  ok(await evaluate("!!document.querySelector('[data-action=\"issue-onsite-report\"]') && !!document.querySelector('[data-action=\"mark-checks-ok\"]')"), '现场页有「出具核查单」与一键标正常入口');
+  ok((await evaluate('document.body.innerText')).includes('② 出具核查内容') && (await evaluate('document.body.innerText')).includes('③ 双方确认'), '现场页显示 ② 出具核查内容 / ③ 双方确认 两段');
+  await issueOnsiteByUi('主流程');
+  ok(/^HC-\d{8}-\d{4}$/.test(await evaluate('B18.store.get().onsiteReport.code')), '出具核查单：HC-YYYYMMDD-NNNN');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 960, '出具后报价仍是 960');
+  ok((await evaluate('B18.store.get().onsiteReport.quoteAfter')) === 1080, '核查单预览：960 → 1,080');
+  ok((await evaluate('document.body.innerText')).includes('已出具 · 待双方确认'), '页面显示已出具 · 待双方确认');
+  ok(await evaluate("document.querySelector('[data-action=\"confirm-onsite\"]').disabled === true"), '还没双方确认：更新报价按钮仍禁用');
+  ok((await evaluate('document.body.innerText')).includes('待业主 / 委托人确认') && (await evaluate('document.body.innerText')).includes('待现场核查人确认'), '按钮下逐条列出缺项原因');
+  ok(await evaluate('document.querySelector("#sign-owner").disabled === false'), '已出具后客户可填写业主签字');
+  await shot('06b-onsite-report-issued');
+  await signAndConfirmOnsiteByUi('主流程');
   ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 1080, '确认后 1080');
   ok((await evaluate('B18.quote.totals(B18.store.get()).pendingCount')) === 3, '确认后仍 3 项待核查');
   ok((await evaluate('document.body.innerText')).includes('1,080'), '现场页显示 1,080');
@@ -498,8 +543,10 @@ async function main() {
   await waitFor("document.querySelector('[data-action=\"confirm-onsite\"]')", 'kitchen onsite');
   ok((await evaluate('document.body.innerText')).includes('扩展'), '现场页标识扩展模板');
   await role('manager');
-  await click('[data-action="confirm-onsite"]', '确认扩展现场');
+  ok((await evaluate('B18.store.get().onsiteReport')) == null, '扩展模板：还没出具核查单');
+  await confirmOnsiteByUi('扩展模板');
   await waitFor("B18.store.get().onsiteConfirmed===true", 'kitchen onsiteConfirmed');
+  ok((await evaluate('B18.store.get().onsiteReport.quoteAfter')) === (await evaluate('B18.store.get().onsiteReport.quoteBefore')), '扩展模板：出具不自动加 120（quoteAfter = quoteBefore）');
   ok((await evaluate('B18.store.get().customItems.length')) === 8, '扩展模板确认不自动加行');
   ok((await evaluate('B18.quote.totals(B18.store.get()).total')) === 900, '确认后演示合计仍 900');
   ok((await evaluate('B18.store.get().order.total')) === 900, '扩展模板现场确认自动补单：下单金额 900');
@@ -610,7 +657,7 @@ async function main() {
   await evaluate('B18.actions.restoreOfficialSample()');
   await shot('11-mobile-quote-empty');
   // 375 视图：完成态
-await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18.actions.selectScheme('grey'); B18.actions.generateEstimate(); B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''}); B18.session.role='manager'; B18.actions.confirmOnsite(); B18.session.role='sales'; B18.actions.createContract(); B18.session.role='customer'; B18.actions.signContract('owner',{name:'王女士',agree:true}); B18.session.role='sales'; B18.actions.signContract('sales',{name:'李顾问'}); B18.setRole('manager'); ['mat-paint','mat-repair'].forEach(function(id){B18.actions.orderPurchase(id);B18.actions.receivePurchase(id);B18.actions.acceptPurchase(id);}); ['kickoff','protect','demolish','mep','waterproof','masonry','wood','paint','cabinet','install','clean','final'].forEach(function(id){B18.actions.startNode(id);B18.actions.finishNode(id);}); })()");
+await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18.actions.selectScheme('grey'); B18.actions.generateEstimate(); B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''}); (function(){var B=window.B18;if(B.store.get().onsiteConfirmed)return true;var s=B.store.get();var official=B.quote.isOfficialTemplate(s);B.session.role='manager';B.catalog.ONSITE_CHECKS.forEach(function(c){if(!official&&c.officialOnly)return;var v=(B.store.get().onsiteChecks&&B.store.get().onsiteChecks[c.id])||{};if(!v.status)B.actions.setOnsiteCheck(c.id,{status:'ok'});});B.actions.issueOnsiteReport();B.session.role='customer';B.actions.setOnsiteSign({owner:'王女士',agreed:true});B.session.role='manager';B.actions.setOnsiteSign({inspector:'张工'});B.actions.confirmOnsite();return B.store.get().onsiteConfirmed===true;})(); B18.session.role='sales'; B18.actions.createContract(); B18.session.role='customer'; B18.actions.signContract('owner',{name:'王女士',agree:true}); B18.session.role='sales'; B18.actions.signContract('sales',{name:'李顾问'}); B18.setRole('manager'); ['mat-paint','mat-repair'].forEach(function(id){B18.actions.orderPurchase(id);B18.actions.receivePurchase(id);B18.actions.acceptPurchase(id);}); ['kickoff','protect','demolish','mep','waterproof','masonry','wood','paint','cabinet','install','clean','final'].forEach(function(id){B18.actions.startNode(id);B18.actions.finishNode(id);}); })()");
   await sleep(150);
   for (const id of ['scope', 'design', 'quote', 'appointment', 'onsite', 'contract', 'build']) {
     await goto('#/' + id);
@@ -790,7 +837,12 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await setValue('#onsite-repair-price', '50');
   await setValue('#onsite-note-input', '窗边受潮，先铲除再修补');
   await shot('24-onsite-measure');
-  await click('[data-action="confirm-onsite"]', '现场：按实测确认');
+  // v1.9：出具核查单（带 4㎡ × 50 与备注）→ 双方确认 → 更新报价
+  await issueOnsiteByUi('v1.2 现场');
+  ok((await evaluate('B18.store.get().onsiteReport.repair.qty')) === 4 && (await evaluate('B18.store.get().onsiteReport.repair.price')) === 50, '核查单快照记录 4㎡ × 50 元');
+  ok((await evaluate('B18.store.get().onsiteReport.quoteBefore')) === 960 && (await evaluate('B18.store.get().onsiteReport.quoteAfter')) === 1160, '核查单预览：960 → 1,160');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 960, '出具后报价仍 960');
+  await signAndConfirmOnsiteByUi('v1.2 现场');
   await waitFor("B18.store.get().onsiteConfirmed===true", 'onsite confirmed v12');
   ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 1160, '现场：4㎡ × 50 → 1,160');
   ok((await evaluate('B18.store.get().officialEdits.repair.qty')) === 4, '现场：改写写入 officialEdits.repair');
@@ -808,7 +860,7 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await evaluate('B18.actions.resetDemo()');
 
   // v1.4 施工：采购项逐级（待采购 → 已下单 → 已到货 → 已进场）→ 节点门禁 → 进度 → 完工 → 日志 → 刷新
-  await evaluate("(function(){B18.actions.resetDemo();B18.actions.selectScheme('cream');B18.actions.generateEstimate();B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''});B18.session.role='manager';B18.actions.confirmOnsite();B18.session.role='sales';B18.actions.createContract();B18.session.role='customer';B18.actions.signContract('owner',{name:'王女士',agree:true});B18.session.role='sales';B18.actions.signContract('sales',{name:'李顾问'});B18.setRole('manager');})()");
+  await evaluate("(function(){B18.actions.resetDemo();B18.actions.selectScheme('cream');B18.actions.generateEstimate();B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''});(function(){var B=window.B18;if(B.store.get().onsiteConfirmed)return true;var s=B.store.get();var official=B.quote.isOfficialTemplate(s);B.session.role='manager';B.catalog.ONSITE_CHECKS.forEach(function(c){if(!official&&c.officialOnly)return;var v=(B.store.get().onsiteChecks&&B.store.get().onsiteChecks[c.id])||{};if(!v.status)B.actions.setOnsiteCheck(c.id,{status:'ok'});});B.actions.issueOnsiteReport();B.session.role='customer';B.actions.setOnsiteSign({owner:'王女士',agreed:true});B.session.role='manager';B.actions.setOnsiteSign({inspector:'张工'});B.actions.confirmOnsite();return B.store.get().onsiteConfirmed===true;})();B18.session.role='sales';B18.actions.createContract();B18.session.role='customer';B18.actions.signContract('owner',{name:'王女士',agree:true});B18.session.role='sales';B18.actions.signContract('sales',{name:'李顾问'});B18.setRole('manager');})()");
   await sleep(150);
   await goto('#/build');
   await waitFor("document.querySelectorAll('[data-buy-row]').length===2", 'build v14 purchase');
@@ -1176,11 +1228,10 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await click('[data-onsite-issues] [data-issue-toggle]', 'v1.5 现场：重新打开');
   await waitFor("B18.store.get().onsiteIssues[0].status==='open'", 'v15 issue reopened');
 
-  await setValue('#sign-owner', '王女士');
-  await setValue('#sign-inspector', '李工');
-  await evaluate('document.getElementById("sign-agreed").click()');
-  await waitFor("B18.store.get().onsiteSign.agreed===true && B18.store.get().onsiteSign.owner==='王女士' && B18.store.get().onsiteSign.inspector==='李工'", 'v15 sign saved');
-  ok((await evaluate('document.querySelector("[data-onsite-sign] .onsite-block-head .b18-badge").innerText')).includes('已确认'), 'v1.5 现场：双方确认徽标已确认');
+  // v1.9：还没出具核查单 → 不能签字、出具核查单按钮禁用（还差 6 项结论）
+  ok(await evaluate('document.getElementById("sign-owner").disabled === true && document.getElementById("sign-inspector").disabled === true'), 'v1.5 现场：未出具核查单前签字字段禁用');
+  ok(await evaluate('document.querySelector("[data-action=\\"issue-onsite-report\\"]").disabled === true'), 'v1.5 现场：核查表还差 6 项，出具核查单禁用');
+  ok((await evaluate('document.body.innerText')).includes('还有 6 项核查表未记录结论'), 'v1.5 现场：写出还差几项结论');
   ok(await evaluate('!!document.querySelector("[data-print-onsite]") && !!document.querySelector("[data-onsite-report]")'), 'v1.5 现场：可打印核查单存在');
   const onsitePdf = await send('Page.printToPDF', { printBackground: true });
   ok(!!(onsitePdf && onsitePdf.data && onsitePdf.data.length > 10000), 'v1.5 现场：核查单可打印（printToPDF 成功）');
@@ -1191,7 +1242,9 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await goto('#/onsite');
   await waitFor("!!document.querySelector('[data-action=\"confirm-onsite\"]')", 'v15 onsite confirm ready');
   ok((await evaluate('document.querySelectorAll("[data-onsite-checks] .onsite-check.is-set").length')) === 2, 'v1.5 现场：核查结论在确认前保留');
-  await click('[data-action="confirm-onsite"]', 'v1.5 现场：确认');
+  await issueOnsiteByUi('v1.5 现场');
+  ok((await evaluate('B18.store.get().onsiteReport.checks.length')) === 8, 'v1.5 现场：核查单快照 8 项结论（2 项原记录 + 6 项一键正常）');
+  await signAndConfirmOnsiteByUi('v1.5 现场');
   await waitFor("B18.store.get().onsiteConfirmed===true && !!B18.store.get().build", 'v15 onsite confirmed');
   ok((await evaluate('B18.store.get().build.nodes[0].planStart')) === '2027-01-04', 'v1.5 现场：可施工日期决定施工单默认计划起点');
   ok((await evaluate('B18.store.get().onsiteMeasures.length')) === 1 && (await evaluate('B18.store.get().onsiteIssues.length')) === 1, 'v1.5 现场：确认后实测与待整改保留');

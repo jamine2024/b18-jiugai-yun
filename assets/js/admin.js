@@ -24,6 +24,10 @@
     createContract: ['sales'],
     signContract: ['sales'],
     confirmOnsite: ['manager'],
+    issueOnsiteReport: ['manager'],
+    revokeOnsiteReport: ['manager'],
+    markOnsiteChecksOk: ['manager'],
+    setOnsiteSign: ['manager'],
     orderPurchase: ['manager'],
     receivePurchase: ['manager'],
     acceptPurchase: ['manager'],
@@ -38,7 +42,8 @@
     generateEstimate: '生成暂估单', switchTemplate: '切换模板', restoreOfficialSample: '恢复官方样例',
     addLibraryItem: '添加项目', updateItem: '调整明细', updateCustomItem: '调整自定义项', resetOfficialItem: '还原官方行',
     removeCustomItem: '删除自定义项', placeOrder: '提交订单', bookAppointment: '提交预约', cancelAppointment: '取消预约',
-    toggleApptPrep: '预约准备', confirmAppointment: '确定预约', confirmOnsite: '现场核查确认', createContract: '生成合同',
+    toggleApptPrep: '预约准备', confirmAppointment: '确定预约', confirmOnsite: '双方确认并更新报价', createContract: '生成合同',
+    issueOnsiteReport: '出具核查单', revokeOnsiteReport: '撤回核查单', markOnsiteChecksOk: '核查表一键标正常',
     signContract: '签署合同', orderPurchase: '采购下单', receivePurchase: '登记到货', acceptPurchase: '验收入场',
     startNode: '开始工序', finishNode: '完成工序', toggleWorkItem: '勾选施工项', addJournal: '施工日志',
     setOnsiteInfo: '现场信息', setOnsiteCheck: '现场核查项', addSiteMeasure: '现场实测', removeSiteMeasure: '删除实测',
@@ -63,7 +68,8 @@
     ['提交 / 取消预约、预约准备', '✓', '—', '—', '—'],
     ['确定预约（再次确认）', '—', '✓', '—', '✓'],
     ['安排 / 改派上门人员', '—', '✓', '—', '✓'],
-    ['现场核查确认（信息 / 核查表 / 实测 / 整改 / 双方签字）', '—', '—', '✓', '—'],
+    ['现场核查记录（信息 / 核查表 / 实测 / 整改）', '—', '—', '✓', '—'],
+    ['出具 / 撤回核查单、双方确认并更新报价', '—', '—', '✓', '—'],
     ['合同甲方签字', '✓', '—', '—', '—'],
     ['生成合同、合同乙方签字', '—', '✓', '—', '—'],
     ['采购下单 / 登记到货 / 验收入场', '—', '—', '✓', '—'],
@@ -317,7 +323,10 @@
     }
     if (action === 'createContract') { runAction(id, 'createContract', [], '合同已生成。'); return; }
     if (action === 'signContract') { runAction(id, 'signContract', ['sales', { name: S.user.name }], '乙方已签字。'); return; }
-    if (action === 'confirmOnsite') { runAction(id, 'confirmOnsite', [], '现场核查已确认，可生成合同。'); return; }
+    if (action === 'issueOnsiteReport') { runAction(id, 'issueOnsiteReport', [{ by: S.user.name || S.user.username }], '已出具核查单，等待双方确认。'); return; }
+    if (action === 'revokeOnsiteReport') { runAction(id, 'revokeOnsiteReport', [], '已撤回核查单，可修改后重新出具。'); return; }
+    if (action === 'markOnsiteChecksOk') { runAction(id, 'markOnsiteChecksOk', [], '未记录项已标为「正常」。'); return; }
+    if (action === 'confirmOnsite') { runAction(id, 'confirmOnsite', [], '双方确认完成：已更新报价并生成施工单。'); return; }
     if (action === 'startNode') { runAction(id, 'startNode', [nodeId], '已开始施工：' + nodeName(nodeId)); return; }
     if (action === 'finishNode') { runAction(id, 'finishNode', [nodeId], '已完成节点：' + nodeName(nodeId)); return; }
     if (action === 'toggleWorkItem') { runAction(id, 'toggleWorkItem', [nodeId, itemId], '已更新施工项。'); return; }
@@ -724,6 +733,75 @@
     return '';
   }
 
+  /* ---------- v1.9：现场核查单（出具 → 双方确认 → 更新报价） ---------- */
+  function onsiteCheckStats(st) {
+    var rows = (window.B18 && window.B18.catalog && window.B18.catalog.ONSITE_CHECKS) || [];
+    var official = !st.templateId || st.templateId === 'official';
+    var list = rows.filter(function (c) { return official || !c.officialOnly; });
+    var done = 0;
+    var missing = [];
+    list.forEach(function (c) {
+      var v = st.onsiteChecks && st.onsiteChecks[c.id];
+      if (v && v.status) done += 1; else missing.push(c.name);
+    });
+    return { done: done, total: list.length, missing: missing };
+  }
+
+  function onsiteCardHtml(st, id) {
+    var build = st.build || null;
+    if (st.onsiteConfirmed) {
+      var sign = st.onsiteSign || {};
+      var doneReport = st.onsiteReport || null;
+      return '<p class="admin-okline"><span class="admin-badge is-ok">已确认</span> 现场核查已确认' +
+        (sign.owner ? ' · 业主签字：' + esc(sign.owner) : '') + (sign.inspector ? ' · 核查人：' + esc(sign.inspector) : '') + '</p>' +
+        (doneReport ? '<p class="admin-muted">核查单 ' + esc(doneReport.code) + ' · 报价 ' + fmtMoney(doneReport.quoteBefore) + ' → ' + fmtMoney(doneReport.quoteAfter) +
+          (doneReport.confirmedAt ? ' · 双方确认 ' + esc(doneReport.confirmedBy || '工程管家') + ' ' + esc(fmtTime(doneReport.confirmedAt)) : '') + '</p>' : '') +
+        '<p class="admin-muted">现场核查后已生成施工单' + (build ? ' ' + esc(build.code) + ' · ' + (build.nodes || []).length + ' 道标准工序' : '') + '。</p>';
+    }
+    var appt = st.appointment;
+    var hint;
+    if (!appt) hint = '客户还没有提交预约，无法进行现场核查。';
+    else if (appt.status !== 'confirmed') hint = '预约已提交但还未由装修业务员确定（' + (appt.date || '') + ' ' + (appt.slot || '') + '）。确定预约后再上门核查。';
+    else hint = '预约已确定（' + (appt.date || '') + ' ' + (appt.slot || '') + (appt.assignee ? ' · 上门人员：' + appt.assignee + (appt.assigneeRole ? '（' + roleName(appt.assigneeRole) + '）' : '') : ' · 上门人员待安排') + '），请工程管家上门核查、出具核查单，双方确认后更新报价并生成施工单。';
+
+    var report = st.onsiteReport || null;
+    var sign2 = st.onsiteSign || {};
+    var stats = onsiteCheckStats(st);
+    var html = '<p class="admin-muted">' + esc(hint) + '</p>';
+    if (!report) {
+      html += '<p class="admin-okline"><span class="admin-badge" data-onsite-stage="draft">未出具核查单</span> 核查结论 ' + esc(stats.done) + ' / ' + esc(stats.total) + ' 项 · 实测 ' + esc((st.onsiteMeasures || []).length) + ' 条 · 待整改 ' + esc((st.onsiteIssues || []).length) + ' 条</p>';
+      if (stats.missing.length) html += '<p class="admin-muted">待记录结论：' + esc(stats.missing.slice(0, 4).join('、')) + (stats.missing.length > 4 ? ' 等' : '') + '</p>';
+      var issueReason = stats.missing.length ? ('还有 ' + stats.missing.length + ' 项核查表待记录结论：' + stats.missing.slice(0, 3).join('、')) : '';
+      html += '<div class="admin-form-row">' +
+        '<button type="button" class="admin-btn admin-btn-primary" data-action="issueOnsiteReport" data-id="' + id + '"' + dis('issueOnsiteReport', issueReason) + '>出具核查单</button>' +
+        (stats.missing.length ? '<button type="button" class="admin-btn" data-action="markOnsiteChecksOk" data-id="' + id + '"' + dis('markOnsiteChecksOk') + '>未记录项全部标为正常</button>' : '') +
+      '</div>';
+      if (issueReason) html += '<p class="admin-reason">' + esc(issueReason) + '</p>';
+      if (!can('issueOnsiteReport')) html += '<p class="admin-muted">' + esc(why('issueOnsiteReport')) + '。</p>';
+      return html;
+    }
+    html += '<p class="admin-okline"><span class="admin-badge is-brand" data-onsite-stage="issued">已出具 · 待双方确认</span> 核查单 <span class="admin-mono" data-onsite-report-code>' + esc(report.code) + '</span></p>' +
+      '<p class="admin-muted">核查结论 ' + esc(stats.done + ' / ' + stats.total) + ' 项 · 实测 ' + esc((report.measures || []).length) + ' 条 · 待整改 ' + esc((report.issues || []).length) + ' 条 · 报价 ' +
+      fmtMoney(report.quoteBefore) + ' → ' + fmtMoney(report.quoteAfter) + ' · 出具人 ' + esc(report.issuedBy || '工程管家') + ' · ' + esc(fmtTime(report.issuedAt)) + '</p>';
+    var signDisabled = !can('setOnsiteSign');
+    html += '<div class="admin-form-row">' +
+      '<label class="admin-field admin-field-inline"><span>业主 / 委托人</span><input class="admin-input" data-onsite-sign="owner" maxlength="30" value="' + esc(sign2.owner || '') + '" placeholder="' + esc((appt && appt.contact) || '姓名') + '"' + (signDisabled ? ' disabled' : '') + '></label>' +
+      '<label class="admin-field admin-field-inline"><span>现场核查人</span><input class="admin-input" data-onsite-sign="inspector" maxlength="30" value="' + esc(sign2.inspector || '') + '" placeholder="' + esc(S.user && S.user.role === 'manager' ? (S.user.name || '张工') : '例如：张工') + '"' + (signDisabled ? ' disabled' : '') + '></label>' +
+      '<label class="admin-field admin-field-inline"><input type="checkbox" data-onsite-sign="agreed"' + (sign2.agreed === true ? ' checked' : '') + (signDisabled ? ' disabled' : '') + '><span>已说明</span></label>' +
+    '</div>';
+    var reasons = [];
+    if (!sign2.owner) reasons.push('待业主 / 委托人确认');
+    if (!sign2.inspector) reasons.push('待现场核查人确认');
+    if (sign2.agreed !== true) reasons.push('未勾选「已说明」');
+    html += '<div class="admin-form-row">' +
+      '<button type="button" class="admin-btn admin-btn-primary" data-action="confirmOnsite" data-id="' + id + '"' + dis('confirmOnsite', reasons.length ? ('双方确认未完成：' + reasons.join('、')) : '') + '>双方确认并更新报价</button>' +
+      '<button type="button" class="admin-btn admin-btn-ghost" data-action="revokeOnsiteReport" data-id="' + id + '"' + dis('revokeOnsiteReport') + '>撤回重出</button>' +
+    '</div>';
+    if (reasons.length) html += '<p class="admin-reason">双方确认未完成：' + esc(reasons.join('、')) + '</p>';
+    if (signDisabled) html += '<p class="admin-muted">' + esc(why('setOnsiteSign')) + '填写双方确认。</p>';
+    return html;
+  }
+
   function detailHtml() {
     var back = '<a class="admin-back" href="#/sites">← 返回工地进度</a>';
     if (S.detailError) return '<section class="admin-card">' + back + '<p class="admin-notice is-error">' + esc(S.detailError) + '</p></section>';
@@ -742,26 +820,12 @@
 
     var head = '<div class="admin-detail-head"><div>' +
       '<h1>' + esc(name) + ' <span class="admin-detail-code" data-detail-code>' + esc((st.order && st.order.code) || '未下单') + '</span></h1>' +
-      '<p>流程阶段：' + esc(STEP_LABEL[st.step] || st.step || '—') + ' · 下单金额：' + fmtMoney(st.order ? st.order.total : 0) +
+      '<p>流程阶段：' + esc(STEP_LABEL[st.step] || st.step || '—') + (st.onsiteReport && !st.onsiteConfirmed ? ' · 已出具 · 待双方确认' : '') + ' · 下单金额：' + fmtMoney(st.order ? st.order.total : 0) +
       (build ? ' · 施工进度：' + (o.build ? o.build.pct : 0) + '%' : '') + '</p>' +
       '</div></div>';
 
-    // ① 现场核查
-    var onsite;
-    if (st.onsiteConfirmed) {
-      var sign = st.onsiteSign || {};
-      onsite = '<p class="admin-okline"><span class="admin-badge is-ok">已确认</span> 现场核查已确认' +
-        (sign.owner ? ' · 业主签字：' + esc(sign.owner) : '') + (sign.inspector ? ' · 核查人：' + esc(sign.inspector) : '') + '</p>' +
-        '<p class="admin-muted">现场核查后已生成施工单' + (build ? ' ' + esc(build.code) + ' · ' + (build.nodes || []).length + ' 道标准工序' : '') + '。</p>';
-    } else {
-      var appt = st.appointment;
-      var hint;
-      if (!appt) hint = '客户还没有提交预约，无法进行现场核查。';
-      else if (appt.status !== 'confirmed') hint = '预约已提交但还未由装修业务员确定（' + (appt.date || '') + ' ' + (appt.slot || '') + '）。确定预约后再上门核查。';
-      else hint = '预约已确定（' + (appt.date || '') + ' ' + (appt.slot || '') + (appt.assignee ? ' · 上门人员：' + appt.assignee + (appt.assigneeRole ? '（' + roleName(appt.assigneeRole) + '）' : '') : ' · 上门人员待安排') + '），请工程管家上门核查后确认。现场核查确认后才会生成施工单与合同。';
-      onsite = '<p class="admin-muted">' + esc(hint) + '</p>' +
-        '<button type="button" class="admin-btn admin-btn-primary" data-action="confirmOnsite" data-id="' + id + '"' + dis('confirmOnsite') + '>确认现场核查</button>';
-    }
+    // ① 现场核查（v1.9：未出具 → 已出具 · 待双方确认 → 双方确认并更新报价）
+    var onsite = onsiteCardHtml(st, id);
 
     // ② 合同
     var contractHtml;
@@ -945,6 +1009,28 @@
     if (btn.hasAttribute('data-logout')) { logout(); return; }
     if (btn.hasAttribute('data-admin-user')) { doLogin(btn.getAttribute('data-admin-user'), 'b18demo'); return; }
     if (btn.hasAttribute('data-action')) onAction(btn);
+  });
+
+  // v1.9：核查单的双方确认字段（业主 / 委托人、现场核查人、已说明）—— change 时写 setOnsiteSign（服务端复核角色）。
+  root.addEventListener('change', function (ev) {
+    var el = ev.target;
+    if (!el || !el.getAttribute) return;
+    var key = el.getAttribute('data-onsite-sign');
+    if (!key) return;
+    if (!S.user || S.busy || !S.detailId) return;
+    var patch = {};
+    if (key === 'agreed') patch.agreed = el.checked === true; else patch[key] = el.value;
+    S.busy = true;
+    call('POST', '/api/actions', { id: S.detailId, action: 'setOnsiteSign', args: [patch] }).then(function (r) {
+      S.busy = false;
+      if (r.status === 401) { handleExpired(); return; }
+      if (!r.body || r.body.ok !== true) {
+        toast((r.body && r.body.error) || '保存双方确认失败。', 'error');
+        if (S.user) render();
+        return;
+      }
+      refresh();
+    });
   });
 
   window.addEventListener('hashchange', function () {

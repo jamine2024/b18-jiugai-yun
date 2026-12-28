@@ -285,9 +285,29 @@ async function main() {
   await waitFor('!!' + q('[data-card="onsite"]'), 'site detail rendered');
   ok((await text('[data-detail-code]')).includes('DD-'), '详情页显示订单号');
   ok((await text('[data-card="nodes"]')).includes('现场核查确认后生成施工单'), '现场确认前：施工工序未生成');
-  ok(await evaluate(q('[data-card="onsite"] [data-action="confirmOnsite"]') + '.disabled === false'), '工程管家可确认现场核查');
+  // v1.9 现场核查三步：未出具 → 出具核查单 → 双方确认 → 更新报价
+  ok((await text('[data-card="onsite"]')).includes('未出具核查单'), '现场核查卡：阶段未出具核查单');
+  ok(await evaluate(q('[data-card="onsite"] [data-action="issueOnsiteReport"]') + '.disabled === true'), '未填全核查表：出具核查单禁用');
+  ok(await evaluate('!document.querySelector(\'[data-card="onsite"] [data-action="confirmOnsite"]\')'), '未出具核查单：还没有「双方确认并更新报价」按钮');
   await shot('a04-admin-site-pre-onsite');
-  await click('[data-action="confirmOnsite"]', '确认现场核查');
+  await click('[data-card="onsite"] [data-action="markOnsiteChecksOk"]', '未记录项全部标为正常');
+  await waitFor(q('[data-card="onsite"]') + '.innerText.indexOf("核查结论 8 / 8 项") >= 0', '8 checks recorded');
+  await click('[data-card="onsite"] [data-action="issueOnsiteReport"]', '出具核查单');
+  await waitFor('!!document.querySelector(\'[data-onsite-stage="issued"]\')', 'onsite report issued');
+  const issuedTxt = await text('[data-card="onsite"]');
+  ok(issuedTxt.includes('已出具 · 待双方确认') && /HC-\d{8}-\d{4}/.test(issuedTxt), '已出具核查单：HC 单号 + 待双方确认');
+  ok(issuedTxt.includes('¥960.00 → ¥1,080.00'), '核查单摘要：报价 960 → 1,080');
+  ok(await evaluate(q('[data-card="onsite"] [data-action="confirmOnsite"]') + '.disabled === true'), '缺双方确认：更新报价仍禁用');
+  ok((await text('[data-card="onsite"]')).includes('待业主 / 委托人确认') && (await text('[data-card="onsite"]')).includes('待现场核查人确认'), '禁用原因逐条列出');
+  await shot('a04b-admin-site-report-issued');
+  // 业主 / 委托人 + 现场核查人 + 已说明：字段 change 时走 setOnsiteSign（服务端复核角色）
+  await evaluate('(function(){var el=document.querySelector(\'[data-onsite-sign="owner"]\'); el.value="王女士"; el.dispatchEvent(new Event("change",{bubbles:true})); return true;})()');
+  await waitFor(q('[data-card="onsite"]') + '.innerText.indexOf("待业主 / 委托人确认") < 0', 'owner signed');
+  await evaluate('(function(){var el=document.querySelector(\'[data-onsite-sign="inspector"]\'); el.value="张工"; el.dispatchEvent(new Event("change",{bubbles:true})); return true;})()');
+  await waitFor(q('[data-card="onsite"]') + '.innerText.indexOf("待现场核查人确认") < 0', 'inspector signed');
+  await evaluate('(function(){var el=document.querySelector(\'[data-onsite-sign="agreed"]\'); el.click(); return true;})()');
+  await waitFor(q('[data-card="onsite"] [data-action="confirmOnsite"]') + '.disabled === false', 'onsite confirm enabled after both signed');
+  await click('[data-action="confirmOnsite"]', '双方确认并更新报价');
   await waitFor(q('[data-card="onsite"]') + '.innerText.indexOf("现场核查已确认") >= 0', 'onsite confirmed');
   await waitFor("!!document.querySelector('[data-node-count]')", 'nodes after onsite');
   ok((await evaluate('document.querySelectorAll(".admin-node[data-node]").length')) === 12, '施工单 12 道标准工序');

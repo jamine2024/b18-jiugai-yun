@@ -1,4 +1,4 @@
-# 旧改云 v1.8 · 演示后端与管理系统说明
+# 旧改云 v1.9 · 演示后端与管理系统说明
 
 演示后端在 `server/`，零 npm 依赖，需要 **Node ≥ 22.5**（`node:sqlite`）。它同时托管仓库根目录的静态文件和 `/api/*`：
 
@@ -61,7 +61,7 @@ events  (id, order_id, actor, role, action, at)
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/health` | 匿名：`{ ok:true, name:'b18-jiugai-yun', version:'1.8.0' }`；客户系统 `api.js` 用它判断是否联机 |
+| GET | `/api/health` | 匿名：`{ ok:true, name:'b18-jiugai-yun', version:'1.9.0' }`；客户系统 `api.js` 用它判断是否联机 |
 | GET | `/api/guest/state` | 返回访客共用订单 `{ ok, id, owner:true, code, state, undo:{depth,label} }`；没有订单就建 |
 | POST | `/api/guest/sync` | `{ action, state, undo? }`：客户端本地先算好的完整 state，不需要 `id`（固定写访客订单）。服务端先 `engine.can('customer', action)`（403 + 越权文案），再 `normalize(state)` 后落库并记事件（`guest / customer`）；`undo` 原样保存；返回 `{ ok:true, code }` |
 | POST | `/api/guest/actions` | `{ action, args }`：服务端以 `customer` 角色在访客订单上 `engine.runAction`（服务端权威执行）。角色不允许 403；业务校验失败 HTTP 200 + `{ ok:false, error }`；成功返回 `{ ok:true, result, state, undo, id }` 并写 events |
@@ -93,11 +93,13 @@ code, step, amount, updatedAt
 appointment: { code, status, date, slot, address, contact } | null
 contract:    { code, status, amount, days, hasA, hasB } | null
 onsiteConfirmed: boolean
+onsite: { reportCode, issued, ownerSigned, inspectorSigned, agreed, ready, confirmed }   // v1.9
 build: { code, pct, done, total, current, late, finishedAt, acceptedAt, purchaseAccepted, purchaseTotal } | null
 cost:  { budget, totalCost, materialCost, laborCost, equipmentCost } | null
 ```
 
 `appointment` 摘要 v1.8 起另带 `assignee` / `assigneeRole`（上门人员姓名与角色，未安排为空串）。
+`onsite` 摘要 v1.9 起：`reportCode`（HC 单号，未出具为空串）、`issued`（是否已出具核查单）、`ownerSigned / inspectorSigned / agreed`（双方确认三项）、`ready`（已出具且三项齐全，可以「双方确认并更新报价」）、`confirmed`（已确认并更新报价）。
 
 工作台 KPI 口径：`pendingAppointments` = 已提交预约且未确认且未现场确认；`pendingContracts` = 已现场确认且合同未生效；`inProgress` = 合同生效、有施工单、未验收；`accepted` = 已竣工验收；`lateNodes` = 各订单逾期节点数之和；`totalAmount` = 各订单下单金额之和。
 
@@ -124,14 +126,25 @@ assets/js/catalog.js → contract.js → roles.js → data.js → calc.js → st
 | `confirmAppointment`（确定预约 + 安排 / 改派上门人员） | — | ✓ | — | ✓ |
 | `createContract`（生成合同） | — | ✓ | — | — |
 | `signContract`（`side='owner'` 仅客户且必须 `agree:true`；`side='sales'` 仅业务员） | ✓ | ✓ | — | — |
-| `confirmOnsite` `setOnsiteInfo` `setOnsiteCheck` `addSiteMeasure` `removeSiteMeasure` `addSiteIssue` `setSiteIssueStatus` `removeSiteIssue` `setOnsiteSign` `orderPurchase` `receivePurchase` `acceptPurchase` `startNode` `finishNode` `toggleWorkItem` `addJournal` `reportNodeProgress` `setNodePlan` `addDailyReport` `removeDailyReport` `addMaterialUse` `removeMaterialUse` `setBuildRates` `acceptBuild` | — | — | ✓ | — |
+| `setOnsiteSign`（v1.9：业主 / 委托人与已说明） | ✓ | — | ✓ | — |
+| `confirmOnsite` `issueOnsiteReport` `revokeOnsiteReport` `markOnsiteChecksOk` `setOnsiteInfo` `setOnsiteCheck` `addSiteMeasure` `removeSiteMeasure` `addSiteIssue` `setSiteIssueStatus` `removeSiteIssue` `orderPurchase` `receivePurchase` `acceptPurchase` `startNode` `finishNode` `toggleWorkItem` `addJournal` `reportNodeProgress` `setNodePlan` `addDailyReport` `removeDailyReport` `addMaterialUse` `removeMaterialUse` `setBuildRates` `acceptBuild` | — | — | ✓ | — |
 | `undo` `resetDemo`（未列入 `ACTIONS`，所有角色可用） | ✓ | ✓ | ✓ | ✓ |
 
 v1.8 调整：`confirmAppointment` 允许「装修业务员 或 管理员」（管理员因此可确定预约并安排 / 改派上门人员），其余业务动作管理员仍不在允许列表里（只读）。
 
+v1.9 调整：现场核查拆成三步，全部走同一个 `actions.js`（前端与后端同构）：
+
+1. `issueOnsiteReport({ repairQty?, repairPrice?, note?, by? })`（仅工程管家）：要求当前模板的核查表每一行都有结论（官方 8 行 / 扩展 4 行）；官方模板读取修补面积 × 单价（省略时用 `officialEdits.repair` 或默认 3㎡ × 40 元，必须 >0）。生成 `state.onsiteReport` 快照（`code` HC-YYYYMMDD-NNNN、`issuedAt / issuedBy`、核查日期 / 天气 / 在场人员 / 可施工日期、`checks[]`、`measures[]`、`issues[]`、`repair {qty,price,amount}|null`、`quoteBefore / quoteAfter`、`note`、`confirmedAt / confirmedBy`），清空 `onsiteSign`；**不改报价、不生成施工单**。重复出具幂等。
+2. `setOnsiteSign(patch)`（客户系统访客与工程管家）：必须先有 `onsiteReport`；访客只能写 `owner` 与 `agreed`（写 `inspector` 返回「现场核查人由工程管家填写」）；工程管家三项可写；写 `owner / inspector` 时记 `ownerAt / inspectorAt`；已确认后返回「现场核查已确认，双方签字已锁定」。
+3. `confirmOnsite()`（仅工程管家，不再接收旧的可选参数）：未出具 → 「请先由工程管家出具核查内容，双方确认后再更新报价。」；缺业主 / 核查人 / 已说明 → 「双方确认未完成：…」；齐全后写 `officialEdits.repair`（官方）、`onsiteNote = report.note`、`onsiteConfirmed:true`、`onsiteReport.confirmedAt / confirmedBy`、补订单、生成施工单，事件「双方确认 · 更新报价：960 → 1,080 · 3㎡ × 40 元 = 120 元 · 施工单 SG-…」。已确认再次调用幂等。
+4. `markOnsiteChecksOk()`（仅工程管家）：把「待记录」的核查项补成「正常」，已填的不动。`revokeOnsiteReport()`（仅工程管家，确认前）撤回核查单并清空双方签字。
+5. 出具后、确认前：`setOnsiteInfo / setOnsiteCheck / addSiteMeasure / removeSiteMeasure / addSiteIssue / setSiteIssueStatus / removeSiteIssue` 返回「核查单已出具，需先撤回重出才能修改。」；确认后施工阶段的待整改「标记已整改」不受影响。
+
+`store.cleanOnsiteReport` 白名单清洗 `state.onsiteReport`（单号格式、已知核查项 id、状态枚举、长度截断、`repair.amount` 按 qty × price 重算）；`cleanOnsiteSign` 增 `ownerAt / inspectorAt`。`state.version` 仍为 5；旧数据 `onsiteConfirmed:true` 且无 `onsiteReport` 的按已完成处理（不补造核查单）。
+
 `confirmAppointment(payload)`（`assets/js/actions.js`）：`payload = { name?, assignee?, assigneeRole? }`。未确认时写 `status:'confirmed' / confirmedAt / confirmedBy`（`name` 优先，否则会话姓名，否则回落「装修业务员」）；传入 `assignee` 时必须非空 ≤30 字且 `assigneeRole` 为 `manager` / `sales`，写入 `assignee / assigneeRole / assignedAt / assignedBy`（非法入参 `{ ok:false, error }` 且不改状态）；已确认后再次调用可改派，重复同一安排幂等；无参调用只确认、不改上门人员（旧数据「待安排」，可后补）。`state.appointment` 新增字段由 `store.cleanAppointment` 白名单清洗（非法角色清空、安排人截断 30 字）。
 
-越权文案：`此操作需由「<need>」完成（当前角色：<label>）`（`roles.deny(action)`）；`need` 取该动作允许角色名用「 或 」连接。访客的「当前角色」仍是「客户」，所以 `POST /api/guest/actions {action:'confirmOnsite'}` 返回 `此操作需由「工程管家」完成（当前角色：客户）`。
+越权文案：`此操作需由「<need>」完成（当前角色：<label>）`（`roles.deny(action)`）；`need` 取该动作允许角色名用「 或 」连接。访客的「当前角色」仍是「客户」，所以 `POST /api/guest/actions {action:'confirmOnsite'}`（以及 `issueOnsiteReport` / `revokeOnsiteReport` / `markOnsiteChecksOk`）返回 403 `此操作需由「工程管家」完成（当前角色：客户）`；访客可调 `setOnsiteSign`（只能写 `owner` 与 `agreed`）。
 `engine.deny` 对未知动作名返回 `没有这个动作：<action>`。
 
 ## 客户端双模式（`assets/js/api.js`）
