@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>旧改云 · 一页落地说明 | B18 旧房免拆翻新在线服务</title>
+<style>
+  :root{
+    --ink:#26231f; --muted:#6f665c; --line:#ddd2c2; --paper:#fffdf9;
+    --brand:#2f5c4d; --brand-soft:#e9f0eb; --clay:#b9653f; --clay-soft:#f6e6dc;
+    --pending:#96602a; --pending-bg:#fbf1e2;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:#f1ece2;color:var(--ink);font-family:"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;font-size:14px;line-height:1.7}
+  a{color:var(--brand);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;word-break:break-all}
+  .sheet{max-width:900px;margin:26px auto;background:var(--paper);border:1px solid var(--line);border-radius:20px;padding:38px 42px 30px;box-shadow:0 20px 50px rgba(38,35,31,.08)}
+  .top{display:flex;justify-content:space-between;gap:20px;align-items:flex-start;border-bottom:2px solid var(--brand);padding-bottom:18px}
+  .brand{font-size:12px;letter-spacing:.22em;color:var(--clay);font-weight:700;margin:0 0 6px}
+  h1{font-family:"Noto Serif SC","Songti SC","STSong","SimSun",serif;font-size:34px;line-height:1.25;margin:0 0 6px;letter-spacing:.02em}
+  .sub{margin:0;color:var(--muted);font-size:13.5px}
+  .meta{text-align:right;font-size:11.5px;color:var(--muted);line-height:1.8;white-space:nowrap}
+  .meta b{display:block;color:var(--brand);font-size:13px;letter-spacing:.06em}
+  h2{font-family:"Noto Serif SC","Songti SC","STSong","SimSun",serif;font-size:17px;margin:20px 0 8px;display:flex;align-items:center;gap:8px}
+  h2 .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--brand);color:#fff;font:600 11px/1 "PingFang SC","Microsoft YaHei",sans-serif;flex:none}
+  p{margin:0 0 8px}
+  .lead{font-size:15px;line-height:1.8}
+  .lead strong{color:var(--brand)}
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:8px 28px}
+  ul{margin:0;padding-left:18px}
+  li{margin:0 0 5px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 2px}
+  .chip{display:inline-block;padding:2px 9px;border-radius:999px;background:var(--brand-soft);color:var(--brand);font-size:11.5px;font-weight:600}
+  .chip--pending{background:var(--pending-bg);color:var(--pending)}
+  .chip--clay{background:var(--clay-soft);color:var(--clay)}
+  table{width:100%;border-collapse:collapse;margin:4px 0 2px;font-size:12.5px}
+  th{text-align:left;color:var(--muted);font-weight:500;border-bottom:1px solid var(--line);padding:5px 6px;white-space:nowrap}
+  td{border-bottom:1px solid #eee5d8;padding:6px 6px;vertical-align:top}
+  tr:last-child td{border-bottom:0}
+  .ok{color:var(--brand);font-weight:600}
+  .no{color:var(--pending);font-weight:600}
+  .note{background:var(--pending-bg);border:1px solid #efdfc7;border-radius:10px;padding:8px 12px;font-size:12px;color:#6f4c22;margin-top:8px}
+  .box{background:#faf6ee;border:1px solid var(--line);border-radius:12px;padding:12px 15px}
+  .flow{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:6px}
+  .flow div{background:var(--brand-soft);border-radius:9px;padding:7px 4px;text-align:center;font-size:11.5px;line-height:1.45}
+  .flow b{display:block;color:var(--brand);font-size:12px}
+  .flow .hl{background:var(--clay-soft);color:#7f432a}
+  .flow .hl b{color:var(--clay)}
+  .foot{margin-top:18px;border-top:1px solid var(--line);padding-top:10px;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:11px;line-height:1.7}
+  .foot a{font-size:11px}
+  .print-only{display:none}
+  @media (max-width:720px){
+    .sheet{margin:0;border-radius:0;padding:24px 18px;border:0}
+    .top{flex-direction:column}
+    .meta{text-align:left;white-space:normal}
+    .cols{grid-template-columns:1fr}
+    .flow{grid-template-columns:repeat(3,1fr)}
+    h1{font-size:28px}
+  }
+  @media print{
+    @page{size:A4;margin:11mm 11mm}
+    body{background:#fff;font-size:9.2pt;line-height:1.55}
+    .sheet{max-width:none;margin:0;border:0;border-radius:0;box-shadow:none;padding:0}
+    h1{font-size:22pt}
+    h2{font-size:11.5pt;margin:9pt 0 3pt}
+    .top{padding-bottom:6pt}
+    .lead{font-size:10pt}
+    table{font-size:8.6pt}
+    .flow div{font-size:8pt;padding:4pt 2pt}
+    .foot{margin-top:8pt;padding-top:5pt}
+    a{color:inherit;text-decoration:none}
+    .no-break{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<main class="sheet">
+  <header class="top">
+    <div>
+      <p class="brand">B18 · 旧房免拆翻新在线服务 · 一页落地说明</p>
+      <h1>旧改云 · 免拆翻新在线估价</h1>
+      <p class="sub">先看两版配色，再出暂估单与待检查项；上门核查之后，用现场记录更新价格、采购清单与施工进度。</p>
+    </div>
+    <div class="meta">
+      <b>官鸥黑客松 · AI+现代商贸</b>
+      需求方：旧改云南家居科技有限公司<br>
+      2026-12-28 · 可在线体验的网页原型<br>
+      <a href="https://jamine2024.github.io/b18-jiugai-yun/">jamine2024.github.io/b18-jiugai-yun</a>
+    </div>
+  </header>
+
+  <h2><span class="n">1</span>一句话</h2>
+  <p class="lead">为旧改云南做的「免拆翻新在线服务」网页原型：业主先看两版配色、拿到<strong>暂估单与待检查项</strong>，预约现场核查；工作人员确认现场记录后，价格从 <strong>960 元</strong> 更新为 <strong>1,080 元</strong>，并同步生成<strong>采购清单</strong>与<strong>施工进度</strong>。未检查的项目不写 0 元，不承诺最终价。</p>
+
+  <div class="cols">
+    <section class="no-break">
+      <h2><span class="n">2</span>26 小时内新增了什么</h2>
+      <ul>
+        <li><b>6 个可操作屏：</b>旧改知识问答（6 个固定问题）、两版配色、暂估单（可打印）、预约现场核查、现场记录、采购与施工进度。</li>
+        <li><b>一套讲得清的口径：</b>7 条组委会模拟记录；墙面涂刷 32㎡×30＝960；基层局部修补 3㎡×40＝120；合计 1,080；窗边起皮、木地板保护、可施工日期 3 项始终「待核查」。</li>
+        <li><b>完整闭环：</b>配色 → 暂估 → 预约 → 现场确认 → 更新报价 → 采购清单（2 项，未采购）→ 登记施工。状态写入 localStorage，刷新不丢，可一键重置。</li>
+        <li><b>并行开发与验收：</b>3 条开发线（数据/咨询配色/暂估预约/现场进度，其中数据线交付后转现场线）＋总控；51 条全链路 CDP 验收 + 143 条数据断言通过。</li>
+      </ul>
+    </section>
+    <section class="no-break">
+      <h2><span class="n">3</span>开源复用与实现</h2>
+      <ul>
+        <li><b>没有复制第三方代码。</b>零依赖静态站：原生 HTML/CSS/JS，无构建、无 npm、无外部请求，双击 <code>index.html</code> 或任意静态托管即可运行。</li>
+        <li><b>思路参考：</b>方案中公开仓库的分项报价单结构、知识库问答方式；代码、文案与数据映射为本项目自写。</li>
+        <li><b>素材：</b>配色底图为 Rawpixel 的 CC0 客厅照片（经 Openverse 检索），按同一底图做米白 / 浅灰两版色调处理；页内固定标注「预置配色示意 · 非实拍」。</li>
+        <li><b>仓库：</b><a href="https://github.com/jamine2024/b18-jiugai-yun">github.com/jamine2024/b18-jiugai-yun</a>（公开，标签 v1.0，含 README 与验收脚本）。</li>
+      </ul>
+    </section>
+  </div>
+
+  <h2><span class="n">4</span>AI 能力边界：演示里做了什么，没做什么</h2>
+  <table>
+    <thead><tr><th style="width:19%">企业环节</th><th style="width:31%">本次网页原型</th><th>口径与下一步</th></tr></thead>
+    <tbody>
+      <tr><td>旧改知识分享</td><td>6 个固定问答，答案只引用 7 条模拟资料</td><td><span class="ok">规则检索 · 演示</span>；下一步接企业知识库</td></tr>
+      <tr><td>人工智能客服</td><td>问题按钮 + 依据标签，不做自由输入与自由生成</td><td><span class="no">未接大模型</span>；避免在演示现场承诺不存在的能力</td></tr>
+      <tr><td>AI 旧房翻新设计</td><td>同一客厅的米白 / 浅灰两版预置示意，可比较、可选中</td><td><span class="no">预置示意，非实时生成</span>；下一步接图像生成与真实案例授权</td></tr>
+      <tr><td>AI 旧改预算</td><td>按数量 × 单价计算；未核项目单列为「待核查」，不计入合计</td><td><span class="ok">规则暂估</span>；不把暂估价当最终价</td></tr>
+      <tr><td>AI 采购与施工安排</td><td>现场确认后由已确认报价项推导采购清单与阶段</td><td><span class="ok">规则推导</span>；不编规格、品牌、单价</td></tr>
+      <tr><td>AI 实时监控</td><td>进度看板与「登记开始施工」演示</td><td><span class="no">人工填报演示，非实时监控</span>；下一步接现场记录与工单系统</td></tr>
+    </tbody>
+  </table>
+
+  <div class="cols">
+    <section class="no-break">
+      <h2><span class="n">5</span>数据口径（唯一来源：组委会模拟资料）</h2>
+      <table>
+        <thead><tr><th>时点</th><th>构成</th><th style="text-align:right">合计</th></tr></thead>
+        <tbody>
+          <tr><td>核查前 · 暂估</td><td>墙面涂刷 32㎡ × 30 元 = 960 元<br><span class="no">另有 3 项待核查，不写 0 元</span></td><td style="text-align:right"><b>¥960</b></td></tr>
+          <tr><td>现场确认后</td><td>墙面涂刷 960 元 + 基层局部修补 3㎡ × 40 元 = 120 元<br><span class="no">3 项待核查仍不计入</span></td><td style="text-align:right"><b>¥1,080</b></td></tr>
+        </tbody>
+      </table>
+      <div class="note">每页页脚：组委会模拟数据 · 仅作演示。禁用表述（云南第一家、唯一、最先进、最低价、保证不超预算、按暂估价结算、周五前一定完工等）均未使用；企业「计划 2027 年线上运营」未写成已上线。</div>
+    </section>
+    <section class="no-break">
+      <h2><span class="n">6</span>5 分钟演示路径（7 步）</h2>
+      <div class="flow">
+        <div><b>01</b>咨询<br>点 5 个问题</div>
+        <div><b>02</b>配色<br>选米白</div>
+        <div><b>03</b>暂估<br>960 元</div>
+        <div class="hl"><b>04</b>待检查<br>3 项不写 0</div>
+        <div><b>05</b>预约<br>填日期时段</div>
+        <div class="hl"><b>06</b>现场记录<br>3㎡×40</div>
+      </div>
+      <p style="margin-top:6px"><b>07 更新：</b>确认后 1,080 元 → 采购清单 2 项 · 未采购 → 登记开始施工。全程约 4 分钟，留 1 分钟问答。</p>
+      <h2 style="margin-top:14px"><span class="n">7</span>下一步合作建议</h2>
+      <ul>
+        <li>先用 7 条模拟数据对齐真实计价口径（保护费、材料、工期、改价权限）；</li>
+        <li>把规则引擎替换为企业真实报价/工单/采购接口，保留「待核查」字段与状态机；</li>
+        <li>接入企业知识库与真实案例授权，再评估 LLM 客服与图像生成 API；</li>
+        <li>从单案例扩展到多房型、多城市，补预约与施工进度的权限、留痕、通知。</li>
+      </ul>
+    </section>
+  </div>
+
+  <footer class="foot">
+    <span>旧改云 · 免拆翻新在线估价　|　B18 命题演示原型　|　<a href="https://github.com/jamine2024/b18-jiugai-yun">仓库</a>　|　<a href="https://jamine2024.github.io/b18-jiugai-yun/">在线体验</a>　|　标签 v1.0</span>
+    <span>2026-12-28　·　本页所有价格与记录均为组委会模拟数据，仅作演示，不构成真实报价或服务承诺。</span>
+  </footer>
+</main>
+</body>
+</html>

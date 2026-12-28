@@ -262,6 +262,9 @@ async function main() {
   ok((await evaluate('document.querySelectorAll(".b18-table tr.is-pending").length')) === 3, '更新后仍 3 项待核查');
   ok(!(await evaluate('document.querySelector(".b18-table").innerText')).match(/¥\s*0\b/), '更新后表格无 ¥0');
   await shot('10-quote-updated');
+  const pdf = await send('Page.printToPDF', { printBackground: true, preferCSSPageSize: true });
+  fs.writeFileSync(path.join(shotDir, 'quote-updated.pdf'), Buffer.from(pdf.data, 'base64'));
+  ok(pdf.data.length > 20000, '打印 PDF 生成 (' + Math.round(pdf.data.length * 0.75 / 1024) + ' KB)');
 
   // 重置回初始
   await click('#reset-demo', '再次重置');

@@ -175,7 +175,7 @@
   body { background: #fff !important; color: #111; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .quote-page { display: block; }
   .quote-page-head, .quote-scheme-strip, .quote-scheme-warn, .quote-actions,
-  .quote-disclaimer, .quote-inline-error, .quote-scroll-hint, .no-print { display: none !important; }
+  .quote-disclaimer, .quote-inline-error, .quote-scroll-hint, .quote-check-card, .no-print { display: none !important; }
   .quote-layout { display: block; }
   .quote-aside { display: block; position: static; }
   .quote-sheet { border: 1px solid #9a9a9a; border-top: 3px solid #111; border-radius: 0; box-shadow: none; overflow: visible; padding: 0 0 4mm; margin-bottom: 5mm; }
