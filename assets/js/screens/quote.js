@@ -9,8 +9,8 @@
     pending: { label: '待核查', cls: 'b18-badge-pending' }
   };
   var CUSTOM_STATUS = {
-    estimated: { label: '演示填写', cls: 'b18-badge-clay' },
-    pending: { label: '待核', cls: 'b18-badge-pending' }
+    estimated: { label: '已计价', cls: 'b18-badge-clay' },
+    pending: { label: '待核价', cls: 'b18-badge-pending' }
   };
 
   function text(v) {
@@ -55,18 +55,17 @@
     var name = row.item || row.name;
     var pricingEditable = row.id !== 'date';
     var editBadge = row.edited ? '<span class="b18-badge b18-badge-clay quote-edited-badge">已修改</span>' : '';
-    var resetBtn = row.edited ? '<button class="quote-reset-row" type="button" data-reset-official="' + ui.esc(row.id) + '" aria-label="还原官方样例：' + ui.esc(name) + '">还原</button>' : '';
+    var resetBtn = row.edited ? '<button class="quote-reset-row" type="button" data-reset-official="' + ui.esc(row.id) + '" aria-label="还原：' + ui.esc(name) + '">还原</button>' : '';
     return '<tr class="quote-row quote-row--official quote-row--' + ui.esc(row.status) + (pending ? ' is-pending' : '') + (row.edited ? ' is-edited' : '') + '" data-row-id="' + ui.esc(row.id) + '">' +
       '<td class="item-name">' +
-        '<span class="quote-item-name">' + ui.esc(name) + '</span>' +
-        '<span class="quote-source-tag quote-source-tag--official">官方样例</span>' + editBadge +
+        '<div class="quote-name-row"><span class="quote-item-name">' + ui.esc(name) + '</span>' + editBadge + '</div>' +
         noteInput(row, ui, name) +
       '</td>' +
       (pricingEditable
         ? qtyUnitCell(row, units, ui, name) + priceCell(row, ui, name, '待核')
         : '<td class="num"><span class="quote-pending-text">—</span></td><td class="num"><span class="quote-pending-text">—</span></td>') +
-      '<td class="num">' + (pending ? '<span class="quote-pending-text">待核查</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</td>' +
-      '<td class="quote-status-cell"><span class="b18-badge ' + st.cls + '">' + st.label + '</span>' + resetBtn + '</td>' +
+      '<td class="num">' + (pending ? '<span class="quote-pending-text">—</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</td>' +
+      '<td class="quote-status-cell"><div class="quote-status-inner"><span class="b18-badge ' + st.cls + '">' + st.label + '</span>' + resetBtn + '</div></td>' +
     '</tr>';
   }
 
@@ -74,22 +73,18 @@
     var pending = row.status === 'pending';
     var st = statusOf(row);
     var name = row.item || row.name;
-    // origin: template=方案模板带入，scope=按改造范围生成，onsite=现场新增，其余=从项目库添加。
-    var origin = row.origin === 'template' ? '模板项'
-      : (row.origin === 'onsite' ? '现场新增' : (row.origin === 'scope' ? '改造范围' : '项目库'));
     return '<tr class="quote-row quote-row--library quote-row--' + ui.esc(row.status) + (pending ? ' is-pending is-pending-custom' : '') + '" data-row-id="' + ui.esc(row.id) + '">' +
       '<td class="item-name">' +
-        '<span class="quote-item-name">' + ui.esc(name) + '</span>' +
-        '<span class="quote-source-tag quote-source-tag--library">' + ui.esc(origin) + ' · 演示</span>' +
+        '<div class="quote-name-row"><span class="quote-item-name">' + ui.esc(name) + '</span></div>' +
         noteInput(row, ui, name) +
       '</td>' +
       qtyUnitCell(row, units, ui, name) +
-      priceCell(row, ui, name, '演示单价') +
-      '<td class="num">' + (pending ? '<span class="quote-pending-text">待核价</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</td>' +
-      '<td class="quote-status-cell">' +
+      priceCell(row, ui, name, '待填') +
+      '<td class="num">' + (pending ? '<span class="quote-pending-text">—</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</td>' +
+      '<td class="quote-status-cell"><div class="quote-status-inner">' +
         '<span class="b18-badge ' + st.cls + '">' + st.label + '</span>' +
         '<button class="quote-remove" type="button" data-remove-item="' + ui.esc(row.id) + '" aria-label="移除项目：' + ui.esc(name) + '">移除</button>' +
-      '</td>' +
+      '</div></td>' +
     '</tr>';
   }
 
@@ -112,9 +107,9 @@
       html += '<div class="quote-breakdown-row is-pending"><span>官方待核查</span><span>' + totals.officialPending + ' 项 · 不计入</span></div>';
       if (totals.hasCustom) {
         var customPending = Math.max(0, totals.pendingCount - totals.officialPending);
-        html += '<div class="quote-breakdown-row quote-extra-row"><span>扩展项（演示填写）</span><span class="b18-num">' + (totals.hasPriced ? '+' + ui.money(totals.customTotal) : '待核价') + '</span></div>';
+        html += '<div class="quote-breakdown-row quote-extra-row"><span>扩展项</span><span class="b18-num">' + (totals.hasPriced ? '+' + ui.money(totals.customTotal) : '待核价') + '</span></div>';
         if (totals.hasPriced) {
-          html += '<div class="quote-breakdown-row quote-grand-row"><span>演示合计</span><span class="b18-num">' + ui.money(totals.total) + '</span></div>';
+          html += '<div class="quote-breakdown-row quote-grand-row"><span>合计</span><span class="b18-num">' + ui.money(totals.total) + '</span></div>';
         }
         if (customPending > 0) {
           html += '<div class="quote-breakdown-row is-pending"><span>扩展待核价</span><span>' + customPending + ' 项 · 不计入</span></div>';
@@ -142,7 +137,7 @@
       return '<li>' +
         '<div class="quote-check-copy">' +
           '<strong>' + ui.esc(row.item || row.name) + '</strong>' +
-          '<span>' + ui.esc(row.note || (official ? '待现场查看' : '填写数量与演示单价后计入小计')) + '</span>' +
+          '<span>' + ui.esc(row.note || (official ? '待现场查看' : '填写数量和单价后计入合计')) + '</span>' +
         '</div>' +
         '<span class="b18-badge b18-badge-pending">' + (official ? '待核查' : '待核价') + '</span>' +
       '</li>';
@@ -163,14 +158,12 @@
           '<span class="quote-scheme-copy">当前主色：<strong>' + esc(scheme.name) + '</strong>' +
             '<span class="quote-scheme-en">' + esc(scheme.en) + '</span>' +
           '</span>' +
-          '<span class="b18-badge ' + (scheme.official ? 'b18-badge-ok' : 'b18-badge-pending') + '">' + (scheme.official ? '官方样例' : '演示色卡') + '</span>' +
-          (!scheme.official ? '<span class="quote-scheme-note">演示色卡不影响官方工程量与价格</span>' : '') +
           '<button class="b18-textlink" type="button" data-go="design">更换配色</button>' +
         '</div>';
     }
     return '' +
       '<div class="b18-note quote-scheme-warn">' +
-        '<span><strong>建议先选一版配色。</strong> 暂估单仍可查看；生成暂估单并预约前，需要先选定一版主色（官方 2 色或演示色卡）。</span>' +
+        '<span><strong>建议先选一版配色。</strong> 暂估单仍可查看；生成暂估单并预约前，需要先选定一版主色。</span>' +
         '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-go="design">去选配色 →</button>' +
       '</div>';
   }
@@ -192,15 +185,15 @@
     '</div>';
   }
 
-  // 演示参考区间：只读文字提示，不进表、不进 calc、不进合计。
+  // 参考区间：只读文字提示，不进表、不进 calc、不进合计。
   function refsCardHtml(state, api) {
     if (!state.scope || api.quote.isOfficialTemplate(state)) return '';
     var esc = api.ui.esc;
     var map = api.catalog.REF_RANGE_BY_ID || {};
     var list = (state.scope.refs || []).map(function (id) { return map[id]; }).filter(Boolean);
     if (!list.length) return '';
-    return '<section class="b18-card b18-card--soft quote-ref-card no-print" aria-label="演示参考区间">' +
-      '<div class="quote-ref-head"><p class="eyebrow">演示参考区间 · 不进合计</p>' +
+    return '<section class="b18-card b18-card--soft quote-ref-card no-print" aria-label="参考区间">' +
+      '<div class="quote-ref-head"><p class="eyebrow">参考区间 · 不进合计</p>' +
       '<span class="b18-badge b18-badge-info">仅作文字参考</span></div>' +
       '<ul class="quote-ref-list">' + list.map(function (r) {
         return '<li><span class="quote-ref-label">' + esc(r.label) + '</span>' +
@@ -226,13 +219,13 @@
       var done = state.onsiteConfirmed === true;
       var scheme = state.scheme && B18.SCHEMES[state.scheme] ? B18.SCHEMES[state.scheme] : null;
       var customPending = officialMode ? Math.max(0, totals.pendingCount - totals.officialPending) : totals.pendingCount;
-      var stateLabel = officialMode ? (done ? '现场核查后 · 已更新' : '核查前 · 暂估') : '扩展模板 · 演示';
+      var stateLabel = officialMode ? (done ? '现场核查后 · 已更新' : '核查前 · 暂估') : '';
       var stateBadge = officialMode ? (done ? 'b18-badge-ok' : 'b18-badge-pending') : 'b18-badge-info';
       var addLibraryLabel = (!officialMode || (state.customItems && state.customItems.length)) ? '＋ 从项目库添加项目' : '＋ 添加项目';
       var hasOfficialEdits = totals.hasOfficialEdits === true;
       var editNoteHtml = (officialMode && hasOfficialEdits)
         ? '<div class="b18-note quote-edit-note no-print" role="status">' +
-            '<span><strong>官方样例已被手动修改；</strong>当前数字为演示修改，不是组委会原始数据。</span>' +
+            '<span><strong>官方样例已被手动修改；</strong>当前数字为手动修改后的值，不是原始记录。</span>' +
             '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-restore-official>恢复整份官方样例</button>' +
           '</div>'
         : '';
@@ -256,19 +249,19 @@
       var officialBlank = officialMode && !(totals.officialTotal > 0);
       var totalKpi = officialMode ? (officialBlank ? '待核查' : ui.money(totals.officialTotal)) : (totals.hasPriced ? ui.money(totals.total) : '待核价');
       var totalCap = officialMode
-        ? (hasOfficialEdits ? ((done ? '现场核查后 · ' : '') + '官方样例暂估 · 已修改（演示）') : (done ? '现场核查后 · 官方样例暂估' : '官方样例暂估 · 核查前'))
-        : '演示合计 · 价格由填写者确定';
+        ? (hasOfficialEdits ? ((done ? '现场核查后 · ' : '') + '官方样例暂估 · 已修改') : (done ? '现场核查后 · 官方样例暂估' : '官方样例暂估 · 核查前'))
+        : '暂估合计';
       var totalNote = officialMode
-        ? (hasOfficialEdits ? '官方样例经手动修改，非组委会原始数据，可恢复。' : '') +
+        ? (hasOfficialEdits ? '官方样例经手动修改，非原始记录，可恢复。' : '') +
           '不含 ' + totals.officialPending + ' 项待核查费用，核查后更新。' + (customPending > 0 ? ' 另有 ' + customPending + ' 项扩展待核价。' : '')
-        : '扩展模板：数量为示例，单价由填写者确定；未填价项目不计入。';
+        : '数量为示例，单价待填；未填价项目不计入。';
       var totalKpiClass = 'quote-total b18-num' + (officialBlank || (!officialMode && !totals.hasPriced) ? ' quote-total--pending' : '');
 
       var tableHtml;
       if (!officialMode && rows.length === 0) {
         tableHtml = '<div class="quote-empty">' +
           '<strong>还没有项目</strong>' +
-          '<p>当前是空白方案，从项目库添加一个项目开始；单价可稍后填写（演示）。</p>' +
+          '<p>当前是空白方案，从项目库添加一个项目开始；单价可稍后填写。</p>' +
           '<button class="b18-btn b18-btn-primary b18-btn-sm" type="button" data-open-library>＋ 从项目库添加项目</button>' +
         '</div>';
       } else {
@@ -276,7 +269,7 @@
         tableHtml = '<p class="quote-scroll-hint" aria-hidden="true">表格可左右滑动查看全部列 →</p>' +
           '<div class="b18-table-wrap quote-table-wrap">' +
             '<table class="b18-table quote-table' + (hasEditable ? ' quote-table--editable' : '') + '">' +
-              '<caption class="sr-only">' + (officialMode ? 'B18 模拟案例暂估单明细' : '扩展演示模板暂估明细') + '</caption>' +
+              '<caption class="sr-only">' + (officialMode ? 'B18 案例暂估单明细' : '暂估单明细') + '</caption>' +
               '<thead><tr>' +
                 '<th scope="col">项目</th>' +
                 '<th scope="col" class="num">数量</th>' +
@@ -310,13 +303,13 @@
               '<p class="eyebrow">04 · 旧改预算</p>' +
               '<div class="quote-title-row">' +
                 '<h1>暂估单</h1>' +
-                '<span class="b18-badge ' + stateBadge + '">' + esc(stateLabel) + '</span>' +
+                (officialMode ? '<span class="b18-badge ' + stateBadge + '">' + esc(stateLabel) + '</span>' : '') +
                 (officialMode && done ? '<span class="b18-badge b18-badge-ok">已核查</span>' : '') +
                 (!officialMode ? '<span class="b18-badge b18-badge-info">' + esc(caseName) + '</span>' : '') +
               '</div>' +
               '<p class="lede">' + (officialMode
                 ? '先把能算的算清楚，把还没看的单独列出来。暂估不是最终价，核查后才会更新。'
-                : '扩展演示模板：数量为示例、单价由填写者确定；未填价项目一律待核价，不写 0 元。') + '</p>' +
+                : '数量为示例，单价待填；未填价项目一律待核价，不写 0 元。') + '</p>' +
             '</div>' +
             '<div class="quote-policy" aria-label="报价口径"><span class="quote-policy-dot" aria-hidden="true"></span><span>未检查项目不写 0 元</span></div>' +
           '</header>' +
@@ -328,7 +321,7 @@
               '<span class="quote-toolbar-kicker">项目库</span>' +
               '<span class="b18-hint">' + (officialMode
                 ? '官方样例 7 条可手动改写，改动会标「已修改」并可还原；也可追加扩展项目，单价留空即待核价。'
-                : '当前为扩展模板：数量为示例，单价留空即待核价，填写后进入演示小计。') + '</span>' +
+                : '数量为示例，单价留空即待核价，填写后计入合计。') + '</span>' +
             '</div>' +
             '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-open-library>' + esc(addLibraryLabel) + '</button>' +
           '</div>' +
@@ -337,32 +330,32 @@
             '<section class="b18-card quote-sheet" aria-labelledby="quote-sheet-title">' +
               '<div class="quote-print-only">' +
                 '<strong>旧改云 · 免拆翻新在线估价</strong>' +
-                '<span>' + (officialMode ? '暂估单 · 组委会模拟数据 · 仅作演示' + (hasOfficialEdits ? ' · 已手动修改（演示）' : '') : '暂估单 · 扩展演示模板 · 非组委会数据') + '</span>' +
+                '<span>暂估单' + (hasOfficialEdits ? ' · 已手动修改' : '') + '</span>' +
               '</div>' +
               '<div class="quote-sheet-head">' +
                 '<div>' +
                   '<div class="quote-brandline"><span class="quote-logo">旧改云</span><span class="quote-doc">暂估单</span></div>' +
                   '<p class="b18-hint" id="quote-sheet-title">' + (officialMode
-                    ? '模拟案例：保留木地板的客厅 · 净墙面 32 平方米'
-                    : '扩展演示模板：' + esc(caseName) + ' · 数量为示例，单价待填') + '</p>' +
+                    ? '案例：保留木地板的客厅 · 净墙面 32 平方米'
+                    : esc(caseName) + ' · 数量为示例，单价待填') + '</p>' +
                 '</div>' +
                 '<div class="quote-sheet-meta">' +
                   '<span>单号：' + (officialMode ? 'DEMO-B18-001' : 'DEMO-EXT-' + esc(String(tpl.id).toUpperCase())) + '</span>' +
-                  '<span>状态：' + (officialMode ? (done ? '现场核查后 · 已更新' : '核查前 · 暂估') : (done ? '现场核查后 · 演示' : '演示模板 · 待核价')) + '</span>' +
+                  '<span>状态：' + (officialMode ? (done ? '现场核查后 · 已更新' : '核查前 · 暂估') : (done ? '现场核查后' : '待核价')) + '</span>' +
                 '</div>' +
               '</div>' +
 
               '<div class="quote-meta-grid">' +
                 '<div><span>案例</span><strong>' + esc(caseName) + '</strong></div>' +
-                '<div><span>配色</span><strong>' + (scheme ? esc(scheme.name) + (scheme.official ? ' · 官方' : ' · 演示') : '未选择') + '</strong></div>' +
+                '<div><span>配色</span><strong>' + (scheme ? esc(scheme.name) : '未选择') + '</strong></div>' +
                 '<div><span>' + (officialMode ? '官方待核查' : '待核价') + '</span><strong>' + (officialMode ? totals.officialPending : totals.pendingCount) + ' 项</strong></div>' +
               '</div>' +
 
               tableHtml +
 
               '<p class="quote-print-foot">' + (officialMode
-                ? (hasOfficialEdits ? '官方样例经手动修改 · 演示数据，非组委会原始记录。' : '') + '组委会模拟数据 · 仅作演示。暂估金额不构成最终报价或结算承诺。'
-                : '扩展演示模板 · 非组委会数据。数量为示例，单价由填写者确定，不构成报价或承诺。') + '</p>' +
+                ? (hasOfficialEdits ? '官方样例经手动修改，非原始记录。' : '') + '暂估金额不构成最终报价或结算承诺。'
+                : '数量为示例，单价待填，不构成报价或承诺。') + '</p>' +
             '</section>' +
 
             '<aside class="quote-aside">' +
@@ -382,7 +375,7 @@
                 '</div>' +
                 '<p class="quote-disclaimer">' + (officialMode
                   ? '不承诺按暂估价结算；未核价项目不显示 0 元。'
-                  : '扩展模板不是企业真实报价；数量为示例，价格由演示填写者确定。') + '</p>' +
+                  : '暂估金额不构成最终报价，以现场核查后的报价为准。') + '</p>' +
               '</section>' +
 
               versionHtml +
@@ -395,7 +388,7 @@
                 pendingListHtml(officialMode ? rows.filter(function (r) { return r.source === 'official'; }) : rows, ui) +
                 '<p class="b18-hint">' + (officialMode
                   ? '核查后，未核价项才进入报价；在此之前不写 0 元，也不写成免费。'
-                  : '数量与演示单价都填好后，才进入演示小计；在此之前显示待核价，不写 0 元。') + '</p>' +
+                  : '填好数量和单价后计入合计；在此之前显示待核价，不写 0 元。') + '</p>' +
               '</section>' +
             '</aside>' +
           '</div>' +

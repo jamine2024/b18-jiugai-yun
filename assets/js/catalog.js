@@ -328,7 +328,7 @@
     { id: 'wall_patch', label: '墙面局部修补', value: '按处计价', note: '一周内完工' },
     { id: 'mep_redo', label: '水电全改（老房）', value: '约 8,000–15,000 元', note: '看户型和点位数量' }
   ];
-  var REF_RANGE_SOURCE = '演示参考 · 源自公开同赛道工程 wangshifu-repair（西安市场参考区间）· 非旧改云南报价 · 不参与合计 · 以现场核查为准';
+  var REF_RANGE_SOURCE = '参考区间 · 源自公开同赛道工程 wangshifu-repair（西安市场参考区间）· 非旧改云南报价 · 不参与合计 · 以现场核查为准';
   var PRICING_LABELS = { area: '按施工面积（㎡）', room: '按间（元/间）', item: '按项 / 按㎡ / 按处' };
 
   function byId(list) {

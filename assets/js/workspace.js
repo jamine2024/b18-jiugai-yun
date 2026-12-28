@@ -83,7 +83,7 @@
         '<span class="tpl-meta">' + esc(countText) + (t.isOfficial ? '' : ' · 单价待填') + (current ? ' · 当前方案' : '') + '</span>' +
         '</button>';
     }).join('');
-    return '<p class="sheet-note">官方样例保持 7 条组委会模拟数据；切到扩展模板只带入“项目范围 + 示例数量”，单价为空并标记「待核价」，由填写者以演示方式补全。</p>' +
+      return '<p class="sheet-note">官方样例保持 7 条记录；切到扩展模板只带入“项目范围 + 示例数量”，单价为空并标记「待核价」，填写后计入合计。</p>' +
       '<div class="ws-scope-cta">' +
         '<div class="ws-scope-cta-copy"><strong>按改造范围生成清单</strong><span>整屋全改（轻改 / 标准 / 深度 × 半包 / 全包）或局部改（整间重做 / 只改一部分），数量为示例、单价待核价。</span></div>' +
         '<button type="button" class="b18-btn b18-btn-sm b18-btn-ghost" data-ws-scope>按改造范围选择 →</button>' +

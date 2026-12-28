@@ -46,7 +46,7 @@
       var label = typeof B18.scopeLabel === 'function' ? B18.scopeLabel(state) : tpl.name;
       banner.hidden = false;
       banner.innerHTML = '<div class="mode-banner-inner"><span class="mode-dot"></span>' +
-        '<span><b>扩展演示模板 · ' + ui.esc(label) + '</b>　数量为示例、单价待填；非组委会数据</span>' +
+        '<span><b>' + ui.esc(label) + '</b>　数量为示例、单价待填</span>' +
         '<button class="mode-banner-btn" type="button" data-restore-official>回到官方样例</button></div>';
       return;
     }
@@ -55,10 +55,10 @@
     if (extra > 0 || edited > 0) {
       var bits = [];
       if (edited > 0) bits.push('官方样例已手动修改 ' + edited + ' 行');
-      if (extra > 0) bits.push('已添加 ' + extra + ' 个扩展演示项');
+      if (extra > 0) bits.push('已添加 ' + extra + ' 个扩展项');
       var tail = edited > 0
-        ? '　当前数字含演示修改，不是组委会原始数据；扩展项单独标「演示填写」'
-        : '　官方样例小计不变，扩展项单独标「演示填写」，非组委会数据';
+        ? '　官方样例已手动修改，非原始数据；扩展项单独计'
+        : '　官方样例小计不变，扩展项单独计';
       banner.hidden = false;
       banner.innerHTML = '<div class="mode-banner-inner"><span class="mode-dot"></span>' +
         '<span><b>' + bits.join(' · ') + '</b>' + tail + '</span>' +
@@ -94,7 +94,7 @@
 
     renderStepper(id, state);
     renderModeBanner(state);
-    document.title = def.title + ' · 旧改云 | B18 演示原型';
+    document.title = def.title + ' · 旧改云';
 
     try {
       if (screen && typeof screen.render === 'function') {
@@ -104,7 +104,7 @@
       }
     } catch (err) {
       console.error('[B18] render failed:', id, err);
-      section.innerHTML = '<div class="b18-card b18-note">页面出了点问题，请点右上角「重置演示」后重试。</div>';
+      section.innerHTML = '<div class="b18-card b18-note">页面出了点问题，请点右上角「重置」后重试。</div>';
     }
 
     if (lastScreen !== id) {
@@ -128,7 +128,7 @@
       e.preventDefault();
       B18.actions.resetDemo();
       B18.go('knowledge');
-      ui.toast('已重置为初始演示状态');
+      ui.toast('已重置为初始状态');
     });
     window.addEventListener('hashchange', render);
     var btn = document.getElementById('reset-demo');

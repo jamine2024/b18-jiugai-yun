@@ -382,7 +382,7 @@ async function main() {
   await click('#workspace-drawer [data-template="kitchen"]', '切换厨房模板');
   await waitFor("B18.store.get().templateId==='kitchen'", 'template kitchen');
   await waitFor("document.getElementById('mode-banner').hidden===false", 'mode banner');
-  ok((await evaluate('document.getElementById("mode-banner").innerText')).includes('扩展演示模板'), '扩展模板全局提示');
+  ok((await evaluate('document.getElementById("mode-banner").innerText')).includes('厨房局部翻新'), '扩展模板全局提示（模板名）');
   ok((await evaluate('B18.quote.totals(B18.store.get()).pendingCount')) === 8, '厨房模板 8 项待核');
   ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 0, '扩展模板 officialTotal=0');
   await goto('#/quote');
@@ -879,7 +879,7 @@ async function main() {
   await waitFor("document.querySelector('[data-quote-total]')", 'scope quote rendered');
   const qtext = await evaluate('document.body.innerText');
   ok(qtext.includes('整屋全改 · 标准 · 半包') && qtext.includes('按施工面积（㎡）') && qtext.includes('奶油原木') && qtext.includes('奶咖'), '暂估单：顶部范围摘要（范围 / 计价 / 风格 / 主色）');
-  ok(qtext.includes('演示参考区间') && qtext.includes('不参与合计') && qtext.includes('wangshifu-repair'), '暂估单：显示演示参考区间与出处');
+  ok(qtext.includes('参考区间') && qtext.includes('不参与合计') && qtext.includes('wangshifu-repair'), '暂估单：显示参考区间与出处');
   ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('待核价'), '暂估单：未填价主 KPI 显示待核价');
   ok(!(await evaluate('document.body.innerText')).match(/¥\s*0\b/), '暂估单：范围清单无 ¥0');
   ok((await evaluate('document.querySelectorAll(".b18-table tr.is-pending").length')) === 10, '暂估单：10 行待核价');

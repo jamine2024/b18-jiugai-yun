@@ -249,8 +249,8 @@
               '<div><span>核查前暂估</span><small>不含 3 项待核查费用</small></div>' +
               '<strong class="b18-num">¥960</strong>' +
             '</div>' +
-            '<p class="case-source">墙面涂刷 30 元/平方米 · 组委会模拟数据</p>' +
-            '<p class="case-extra">16 色配色库 · 25 项项目库 · 6 个方案模板 · 12 题问答 <span>演示</span></p>' +
+            '<p class="case-source">墙面涂刷 30 元/平方米 · 案例记录</p>' +
+            '<p class="case-extra">16 色配色库 · 25 项项目库 · 6 个方案模板 · 12 题问答</p>' +
           '</aside>' +
         '</section>' +
 

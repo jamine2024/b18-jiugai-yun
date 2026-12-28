@@ -68,7 +68,7 @@
       '<div>' +
         '<p class="eyebrow">02 · 改造范围</p>' +
         '<h1>先定改造范围，<br>再谈风格与价格。</h1>' +
-        '<p class="lede">旧改先分「整屋全改 / 局部改」；局部改再分「整间重做」和「只改一部分」。计价口径按 ㎡ / 间 / 处 / 项，参考区间只是演示参考。</p>' +
+        '<p class="lede">旧改先分「整屋全改 / 局部改」；局部改再分「整间重做」和「只改一部分」。计价口径按 ㎡ / 间 / 处 / 项，参考区间仅供参考、不进合计。</p>' +
       '</div>' +
       '<span class="b18-badge b18-badge-info">' + esc('官方样例 960 → 1,080 不变') + '</span>' +
     '</header>';
@@ -81,7 +81,7 @@
       '<div class="scope-official-copy">' +
         '<span class="b18-badge b18-badge-ok">官方样例</span>' +
         '<strong>保留木地板的客厅</strong>' +
-        '<small>组委会 7 条模拟记录 · 32㎡ × 30 元 = 960 元 → 现场确认 3㎡ × 40 元 = 1,080 元 · 3 项待核查</small>' +
+        '<small>7 条案例记录 · 32㎡ × 30 元 = 960 元 → 现场确认 3㎡ × 40 元 = 1,080 元 · 3 项待核查</small>' +
       '</div>' +
       '<button class="b18-btn b18-btn-sm ' + (official ? 'b18-btn-primary' : 'b18-btn-ghost') + '" type="button" data-scope-official>' +
         (official ? '保持官方样例 · 去选风格配色 →' : '用官方样例 · 去选风格配色 →') +
@@ -200,7 +200,7 @@
               '<span class="scope-item-qty b18-num">' + esc(r.qty + ' ' + r.unit) + '</span>' +
               '<span class="scope-item-state">' + (r.status === 'pending' ? '待核价' : api.ui.money(r.amount)) + '</span></li>';
           }).join('') + '</ul>' +
-          '<p class="b18-hint">清单已带入暂估单：数量是示例、单价为空=待核价，不写 0 元；填写数量与演示单价后才进入演示小计。</p>' +
+          '<p class="b18-hint">清单已带入暂估单：数量是示例、单价为空=待核价，不写 0 元；填写数量和单价后才计入合计。</p>' +
         '</section>' +
         (sc.refs && sc.refs.length
           ? '<section class="b18-card b18-card--soft scope-ref-card">' + refsHtml(api, sc.refs) + '</section>'
@@ -268,7 +268,7 @@
         var res = api.actions.applyScope(buildSel());
         if (res && res.ok) {
           editing = false;
-          api.ui.toast('已生成清单：' + res.label + '（演示）');
+    api.ui.toast('已生成清单：' + res.label);
           api.go('design');
         } else {
           api.ui.toast((res && res.error) || '请先把范围选完整。', 'error');
