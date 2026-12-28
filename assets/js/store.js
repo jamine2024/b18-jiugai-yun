@@ -2,6 +2,7 @@
   'use strict';
 
   var B18 = window.B18;
+  var OFFICIAL_IDS = ['paint', 'edge', 'floor', 'date', 'repair'];
   var listeners = [];
   var current = read();
 
@@ -114,6 +115,24 @@
     return out.slice(-40);
   }
 
+  // 官方行的手动修改单独存放，不破坏原始行模板；可随时还原单行或整份官方样例。
+  function cleanOfficialEdits(obj) {
+    var out = {};
+    if (!obj || typeof obj !== 'object') return out;
+    OFFICIAL_IDS.forEach(function (id) {
+      var e = obj[id];
+      if (!e || typeof e !== 'object') return;
+      var clean = {};
+      if (has(e, 'qty')) clean.qty = e.qty === null || e.qty === '' ? null : cleanNumber(e.qty, false);
+      if (has(e, 'price')) clean.price = e.price === null || e.price === '' ? null : cleanNumber(e.price, false);
+      if (has(e, 'unit')) clean.unit = text(e.unit, 12);
+      if (has(e, 'note')) clean.note = text(e.note, 80);
+      if (id === 'date') { delete clean.qty; delete clean.price; delete clean.unit; }
+      if (Object.keys(clean).length) out[id] = clean;
+    });
+    return out;
+  }
+
   // 只认白名单字段，防止 localStorage 里残留的旧数据或未知字段污染状态。
   function normalize(state) {
     var out = clone(B18.DEFAULT_STATE);
@@ -131,6 +150,7 @@
     if (templateId !== 'official' && state.version !== 2) out.onsiteConfirmed = false;
     out.progress = cleanProgress(state.progress);
     out.customItems = cleanCustomItems(state.customItems);
+    out.officialEdits = cleanOfficialEdits(state.officialEdits);
     out.history = cleanHistory(state.history);
     out.updatedAt = Number(state.updatedAt) || 0;
     return out;
