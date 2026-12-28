@@ -101,23 +101,54 @@
     cabinet_door_renovation: 'install', countertop_replace: 'install', cabinet_repair: 'install', cabinet_hardware: 'install',
     switch_socket_replace: 'install', light_replace: 'install', bathroom_hardware: 'install'
   };
-  var PACKAGE_NODE = { kitchen_redo: 'redo', bath_redo: 'redo', mep_full_redo: 'mep' };
+  var PACKAGE_NODE = { kitchen_redo: 'demolish', bath_redo: 'demolish', mep_full_redo: 'mep' };
   LIBRARY.forEach(function (it) { it.node = ITEM_NODE[it.id] || ''; });
 
   function nodeOfItem(itemId) {
     return ITEM_NODE[itemId] || PACKAGE_NODE[itemId] || '';
   }
 
-  var BUILD_NODE_ORDER = ['protect', 'mep', 'redo', 'masonry', 'paint', 'install', 'final'];
-  // days = 演示默认工期（日历天），施工单生成时按节点顺序顺延出默认计划，可逐节点改。
+  // v1.6：12 道标准工序（主体拆改 → 水电 → 防水 → 泥瓦 → 木工 → 油工 → 主材安装 → 竣工验收）。
+  // days = 演示默认工期（日历天），施工单生成时按工序顺序顺延出默认计划，可逐节点改。
+  // items = 施工项清单：工程管家在「施工节点」页签逐项勾选，勾选结果计入节点进度。
+  var BUILD_NODE_ORDER = ['kickoff', 'protect', 'demolish', 'mep', 'waterproof', 'masonry', 'wood', 'paint', 'cabinet', 'install', 'clean', 'final'];
   var BUILD_NODES = {
-    protect: { id: 'protect', name: '成品保护', days: 1 },
-    mep: { id: 'mep', name: '水电改造', days: 4 },
-    redo: { id: 'redo', name: '整间重做', days: 4 },
-    masonry: { id: 'masonry', name: '泥瓦铺贴', days: 3 },
-    paint: { id: 'paint', name: '墙面施工', days: 3 },
-    install: { id: 'install', name: '主材安装', days: 2 },
-    final: { id: 'final', name: '竣工验收', days: 1 }
+    kickoff: { id: 'kickoff', name: '开工交底', days: 1, items: [
+      { id: 'site', name: '现场交底' }, { id: 'protect_plan', name: '保护方案' }, { id: 'material_plan', name: '材料进场计划' }, { id: 'schedule', name: '工期确认' }
+    ] },
+    protect: { id: 'protect', name: '成品保护', days: 1, items: [
+      { id: 'floor', name: '地面保护' }, { id: 'door', name: '门窗门套保护' }, { id: 'furniture', name: '成品家具遮盖' }, { id: 'point', name: '水电点位封盖' }
+    ] },
+    demolish: { id: 'demolish', name: '主体拆改', days: 2, items: [
+      { id: 'line', name: '拆除放线' }, { id: 'remove', name: '拆除施工' }, { id: 'trash', name: '垃圾清运' }, { id: 'check', name: '结构安全复核' }
+    ] },
+    mep: { id: 'mep', name: '水电改造', days: 4, items: [
+      { id: 'line', name: '定位放线' }, { id: 'groove', name: '开槽布管' }, { id: 'wire', name: '穿线' }, { id: 'test', name: '打压试验' }, { id: 'accept', name: '隐蔽验收' }
+    ] },
+    waterproof: { id: 'waterproof', name: '防水工程', days: 3, items: [
+      { id: 'base', name: '基层找坡' }, { id: 'coat', name: '防水涂刷' }, { id: 'pond', name: '闭水试验' }, { id: 'accept', name: '防水验收' }
+    ] },
+    masonry: { id: 'masonry', name: '泥瓦铺贴', days: 3, items: [
+      { id: 'wall', name: '墙面基层' }, { id: 'walltile', name: '墙砖铺贴' }, { id: 'floortile', name: '地砖铺贴' }, { id: 'hollow', name: '空鼓检查' }, { id: 'grout', name: '美缝' }
+    ] },
+    wood: { id: 'wood', name: '木工工程', days: 3, items: [
+      { id: 'frame', name: '吊顶龙骨' }, { id: 'board', name: '石膏板安装' }, { id: 'cabinet', name: '柜体基层' }, { id: 'doorframe', name: '门套基层' }, { id: 'accept', name: '木工验收' }
+    ] },
+    paint: { id: 'paint', name: '墙面施工', days: 3, items: [
+      { id: 'strip', name: '基层铲除' }, { id: 'repair', name: '修补找平' }, { id: 'putty', name: '腻子两遍' }, { id: 'sand', name: '打磨' }, { id: 'primer', name: '底漆' }, { id: 'top', name: '面漆' }, { id: 'accept', name: '墙面验收' }
+    ] },
+    cabinet: { id: 'cabinet', name: '定制安装', days: 2, items: [
+      { id: 'measure', name: '复尺下单' }, { id: 'body', name: '柜体安装' }, { id: 'door', name: '柜门五金' }, { id: 'finish', name: '收口' }
+    ] },
+    install: { id: 'install', name: '主材安装', days: 2, items: [
+      { id: 'door', name: '木门安装' }, { id: 'light', name: '灯具安装' }, { id: 'socket', name: '开关插座' }, { id: 'bath', name: '卫浴洁具' }, { id: 'floor', name: '地板与踢脚线' }
+    ] },
+    clean: { id: 'clean', name: '开荒保洁', days: 1, items: [
+      { id: 'dust', name: '清尘' }, { id: 'glass', name: '玻璃清洁' }, { id: 'floor', name: '地面清洁' }, { id: 'trash', name: '垃圾清运' }
+    ] },
+    final: { id: 'final', name: '竣工验收', days: 1, items: [
+      { id: 'self', name: '自检' }, { id: 'fix', name: '整改' }, { id: 'owner', name: '业主验收' }, { id: 'docs', name: '资料移交' }
+    ] }
   };
 
   // v1.5：现场核查表（官方模板 8 行，扩展模板只显示 4 行通用项）；结论只记录，不影响金额。

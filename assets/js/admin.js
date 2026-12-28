@@ -1,0 +1,845 @@
+/* 旧改云 · B18 v1.6 管理系统（admin.html）
+   纯静态页面 + 同源 /api/*：登录态是 HttpOnly Cookie；按钮的 disabled 只是界面提示，
+   真正的权限由服务端 /api/actions 用同一套 roles.js 复核（越权返回 403）。 */
+(function () {
+  'use strict';
+
+  var root = document.getElementById('admin-root');
+  var toastEl = document.getElementById('admin-toast');
+
+  var ROLE_LABEL = { customer: '客户', sales: '装修业务员', manager: '工程管家', admin: '管理员' };
+  var STEP_LABEL = { inquiry: '咨询中', scope: '已定范围', design: '已出配色', estimate: '已出暂估单', appointment: '已预约', onsite: '已现场核查', contract: '已签合同', updated: '已进施工' };
+  var NAV = [
+    { id: 'dashboard', label: '工作台' },
+    { id: 'appointments', label: '预约确认' },
+    { id: 'contracts', label: '合同签订' },
+    { id: 'sites', label: '工地进度' },
+    { id: 'materials', label: '材料与成本' },
+    { id: 'accounts', label: '账号与角色' }
+  ];
+  // 与 assets/js/roles.js 的 ACTIONS 对齐（管理端只放「乙方签字」，甲方签字在客户系统）。
+  var CAN = {
+    confirmAppointment: ['sales'],
+    createContract: ['sales'],
+    signContract: ['sales'],
+    confirmOnsite: ['manager'],
+    orderPurchase: ['manager'],
+    receivePurchase: ['manager'],
+    acceptPurchase: ['manager'],
+    startNode: ['manager'],
+    finishNode: ['manager'],
+    toggleWorkItem: ['manager'],
+    acceptBuild: ['manager']
+  };
+  var ACTION_LABEL = {
+    selectScheme: '选择配色', setPrimaryColor: '设置主色', toggleCompareColor: '对比配色', toggleFavorite: '收藏配色',
+    selectStyle: '选择风格', applyScope: '确定改造范围', saveConsult: '提交咨询', markLearned: '标记已学',
+    generateEstimate: '生成暂估单', switchTemplate: '切换模板', restoreOfficialSample: '恢复官方样例',
+    addLibraryItem: '添加项目', updateItem: '调整明细', updateCustomItem: '调整自定义项', resetOfficialItem: '还原官方行',
+    removeCustomItem: '删除自定义项', placeOrder: '提交订单', bookAppointment: '提交预约', cancelAppointment: '取消预约',
+    toggleApptPrep: '预约准备', confirmAppointment: '确定预约', confirmOnsite: '现场核查确认', createContract: '生成合同',
+    signContract: '签署合同', orderPurchase: '采购下单', receivePurchase: '登记到货', acceptPurchase: '验收入场',
+    startNode: '开始工序', finishNode: '完成工序', toggleWorkItem: '勾选施工项', addJournal: '施工日志',
+    setOnsiteInfo: '现场信息', setOnsiteCheck: '现场核查项', addSiteMeasure: '现场实测', removeSiteMeasure: '删除实测',
+    addSiteIssue: '登记待整改', setSiteIssueStatus: '整改状态', removeSiteIssue: '删除整改项', setOnsiteSign: '双方确认',
+    reportNodeProgress: '填报进度', setNodePlan: '调整节点计划', addDailyReport: '施工日报', removeDailyReport: '删除日报',
+    addMaterialUse: '材料消耗', removeMaterialUse: '删除材料消耗', setBuildRates: '设置单价', acceptBuild: '竣工验收',
+    undo: '回退上一步', resetDemo: '重置演示'
+  };
+  var PURCHASE_LABEL = { todo: '待下单', ordered: '已下单', arrived: '已到货', accepted: '已验收入场' };
+  var NODE_LABEL = { todo: '未开始', doing: '施工中', done: '已完成' };
+  // 权限矩阵是静态说明；真实判定在 roles.js（客户系统）与服务端 /api/actions。
+  var MATRIX = [
+    ['咨询、改造范围、风格配色、暂估单、下单', '✓', '—', '—', '—'],
+    ['提交 / 取消预约、预约准备', '✓', '—', '—', '—'],
+    ['确定预约（再次确认）', '—', '✓', '—', '—'],
+    ['现场核查确认（信息 / 核查表 / 实测 / 整改 / 双方签字）', '—', '—', '✓', '—'],
+    ['合同甲方签字', '✓', '—', '—', '—'],
+    ['生成合同、合同乙方签字', '—', '✓', '—', '—'],
+    ['采购下单 / 登记到货 / 验收入场', '—', '—', '✓', '—'],
+    ['开始工序 / 完成节点、勾选施工项', '—', '—', '✓', '—'],
+    ['进度填报 / 节点计划 / 施工日报 / 材料消耗 / 单价 / 竣工验收', '—', '—', '✓', '—'],
+    ['查看全部订单、汇总与动态', '—', '✓', '✓', '✓'],
+    ['账号与角色管理', '—', '—', '—', '✓']
+  ];
+
+  // 页面状态：所有数据来自 /api/*，这里只缓存当前渲染所需的最小集合。
+  var S = {
+    user: null, view: 'dashboard', detailId: 0,
+    orders: [], summary: null, events: [],
+    detail: null, detailError: '',
+    accounts: null, accountsError: '',
+    loaded: false, busy: false
+  };
+
+  /* ---------- 小工具 ---------- */
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+  function fmtTime(ts) {
+    if (!ts) return '—';
+    var d = new Date(Number(ts));
+    if (isNaN(d.getTime())) return '—';
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+  function fmtMoney(n) {
+    var v = Number(n);
+    if (!isFinite(v)) v = 0;
+    return '¥' + v.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function roleName(r) { return ROLE_LABEL[r] || r || '—'; }
+  function can(action) {
+    var list = CAN[action];
+    if (!list) return true;
+    return !!S.user && list.indexOf(S.user.role) >= 0;
+  }
+  function why(action) { return '仅「' + (CAN[action] || []).map(roleName).join(' / ') + '」可操作'; }
+  // 返回 button 的 disabled / title 属性串：角色不对显示角色原因，角色对但前置条件不满足显示条件原因。
+  function dis(action, extraReason) {
+    if (!can(action)) return ' disabled title="' + esc(why(action)) + '"';
+    if (extraReason) return ' disabled title="' + esc(extraReason) + '"';
+    return '';
+  }
+  function catalogNode(id) {
+    var c = window.B18 && window.B18.catalog ? window.B18.catalog : null;
+    return c && c.BUILD_NODES ? c.BUILD_NODES[id] || null : null;
+  }
+  function nodeName(id) { var m = catalogNode(id); return m ? m.name : id; }
+
+  var toastTimer = 0;
+  function toast(msg, kind) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.className = 'admin-toast is-on' + (kind === 'error' ? ' is-error' : '');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.className = 'admin-toast'; }, 3200);
+  }
+
+  /* ---------- HTTP（同源 Cookie 自动带上） ---------- */
+  function call(method, path, body) {
+    var init = { method: method, credentials: 'same-origin', headers: {} };
+    if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
+    return fetch(path, init).then(function (res) {
+      return res.text().then(function (txt) {
+        var data = {};
+        try { data = txt ? JSON.parse(txt) : {}; } catch (err) { data = { ok: false, error: '服务返回了无法识别的内容。' }; }
+        return { status: res.status, body: data || {} };
+      });
+    }).catch(function () {
+      return { status: 0, body: { ok: false, error: '连接不到后端服务，请确认已执行 npm start。' } };
+    });
+  }
+
+  /* ---------- 登录页 ---------- */
+  function renderLogin(msg) {
+    root.innerHTML =
+      '<div class="admin-login">' +
+        '<form id="admin-login-form" class="admin-login-card" autocomplete="off" novalidate>' +
+          '<div class="admin-login-brand"><span class="admin-logo" aria-hidden="true">旧</span><div><strong>旧改云 · 管理系统</strong><small>装修业务员 / 工程管家 / 管理员登录</small></div></div>' +
+          '<label class="admin-field"><span>账号</span><input class="admin-input" id="admin-username" name="username" autocomplete="username" placeholder="sales / manager / admin"></label>' +
+          '<label class="admin-field"><span>密码</span><input class="admin-input" id="admin-password" name="password" type="password" autocomplete="current-password" placeholder="演示密码 b18demo"></label>' +
+          '<p class="admin-error" data-admin-error role="alert"' + (msg ? '' : ' hidden') + '>' + esc(msg || '') + '</p>' +
+          '<button class="admin-btn admin-btn-primary admin-btn-block" type="submit" data-admin-login>登录管理系统</button>' +
+          '<div class="admin-demo"><span>演示账号 · 密码 b18demo</span><div class="admin-demo-row">' +
+            '<button type="button" class="admin-demo-btn" data-admin-user="sales">装修业务员 · 李顾问</button>' +
+            '<button type="button" class="admin-demo-btn" data-admin-user="manager">工程管家 · 张工</button>' +
+            '<button type="button" class="admin-demo-btn" data-admin-user="admin">管理员</button>' +
+          '</div></div>' +
+          '<a class="admin-back-link" href="index.html">← 返回客户系统</a>' +
+        '</form>' +
+      '</div>';
+  }
+
+  function setLoginError(msg) {
+    var el = root.querySelector('[data-admin-error]');
+    if (el) { el.textContent = msg || ''; el.hidden = !msg; }
+  }
+
+  // 客户账号（或管理员停用的员工）登录到管理体系时：客户请回客户系统。
+  function renderCustomerNotice() {
+    root.innerHTML =
+      '<div class="admin-login"><div class="admin-login-card">' +
+        '<div class="admin-login-brand"><span class="admin-logo" aria-hidden="true">旧</span><div><strong>旧改云 · 管理系统</strong><small>员工工作台</small></div></div>' +
+        '<p class="admin-notice">当前登录的是客户账号「' + esc(S.user.name || S.user.username) + '」。客户流程（咨询 → 预约 → 签合同甲方）请在客户系统完成；员工请退出后换账号登录。</p>' +
+        '<div class="admin-login-actions"><a class="admin-btn admin-btn-primary" href="index.html">前往客户系统</a><button type="button" class="admin-btn admin-btn-ghost" data-logout>退出登录</button></div>' +
+      '</div></div>';
+  }
+
+  function logout() {
+    call('POST', '/api/auth/logout', {}).then(function () {
+      S.user = null; S.detail = null; S.detailId = 0; S.accounts = null; S.accountsError = '';
+      S.orders = []; S.events = []; S.summary = null; S.loaded = false;
+      if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+      renderLogin('');
+    });
+  }
+
+  function handleExpired() {
+    S.user = null; S.detail = null; S.detailId = 0; S.accounts = null;
+    renderLogin('登录已过期，请重新登录。');
+  }
+
+  function doLogin(username, password) {
+    return call('POST', '/api/auth/login', { username: username, password: password }).then(function (r) {
+      if (r.status === 200 && r.body && r.body.ok && r.body.user) {
+        S.user = r.body.user;
+        if (S.user.role === 'customer') { renderCustomerNotice(); return; }
+        S.accounts = null; S.accountsError = ''; S.detail = null; S.detailId = 0; S.loaded = false;
+        render();
+        return afterLogin();
+      }
+      setLoginError((r.body && r.body.error) || '登录失败，请重试。');
+      return undefined;
+    });
+  }
+
+  /* ---------- 数据加载 ---------- */
+  function loadAll() {
+    return Promise.all([call('GET', '/api/summary'), call('GET', '/api/events')]).then(function (rs) {
+      if (rs[0].status === 401 || rs[1].status === 401) { handleExpired(); return false; }
+      if (rs[0].status === 200 && rs[0].body.ok) { S.summary = rs[0].body.summary || {}; S.orders = rs[0].body.orders || []; }
+      if (rs[1].status === 200 && rs[1].body.ok) { S.events = rs[1].body.events || []; }
+      S.loaded = true;
+      return true;
+    });
+  }
+
+  function loadDetail(id) {
+    return call('GET', '/api/orders/' + id).then(function (r) {
+      if (r.status === 401) { handleExpired(); return; }
+      if (r.status !== 200 || !r.body.ok) {
+        S.detail = null; S.detailError = (r.body && r.body.error) || '没有找到订单。';
+      } else {
+        S.detail = { id: r.body.id, state: r.body.state, summary: r.body.summary || null };
+        S.detailError = '';
+      }
+      if (S.view === 'sites' && S.detailId === id && S.user) render();
+    });
+  }
+
+  function loadAccounts() {
+    return call('GET', '/api/accounts').then(function (r) {
+      if (r.status === 401) { handleExpired(); return; }
+      if (r.status === 200 && r.body.ok) { S.accounts = r.body.accounts || []; S.accountsError = ''; }
+      else { S.accounts = null; S.accountsError = (r.body && r.body.error) || '无法读取账号列表。'; }
+      if (S.view === 'accounts' && S.user) render();
+    });
+  }
+
+  /* ---------- 路由：#/dashboard · #/appointments · #/contracts · #/sites · #/sites/<id> · #/materials · #/accounts ---------- */
+  function parseRoute() {
+    var h = String(location.hash || '').replace(/^#\/?/, '');
+    var parts = h.split('/');
+    var view = parts[0] || 'dashboard';
+    var known = NAV.map(function (n) { return n.id; });
+    if (known.indexOf(view) < 0) view = 'dashboard';
+    var id = view === 'sites' && parts[1] ? Number(parts[1]) || 0 : 0;
+    return { view: view, id: id };
+  }
+
+  function applyRoute() {
+    if (!S.user || S.user.role === 'customer') return Promise.resolve();
+    var r = parseRoute();
+    S.view = r.view;
+    S.detailId = r.id;
+    if (r.view === 'sites' && r.id) {
+      if (S.detail && S.detail.id !== r.id) S.detail = null;
+      S.detailError = '';
+      render();
+      return loadDetail(r.id);
+    }
+    if (r.view === 'accounts' && S.user.role === 'admin') {
+      render();
+      return loadAccounts();
+    }
+    render();
+    return Promise.resolve();
+  }
+
+  function afterLogin() {
+    return loadAll().then(function (ok) { if (ok) return applyRoute(); return undefined; });
+  }
+
+  // 动作成功后：刷新汇总 / 动态，若在详情页则重拉该订单（服务端权威状态）。
+  function refresh() {
+    return loadAll().then(function (ok) {
+      if (!ok) return undefined;
+      if (S.view === 'sites' && S.detailId) return loadDetail(S.detailId).then(function () { if (S.user) render(); });
+      if (S.user) render();
+      return undefined;
+    });
+  }
+
+  /* ---------- 动作（全部走 /api/actions，服务端在同构引擎上执行） ---------- */
+  function runAction(id, action, args, okMsg) {
+    if (S.busy) return;
+    S.busy = true;
+    render();
+    call('POST', '/api/actions', { id: id, action: action, args: args || [] }).then(function (r) {
+      S.busy = false;
+      if (r.status === 401) { handleExpired(); return; }
+      if (!r.body || r.body.ok !== true) {
+        toast((r.body && r.body.error) || '操作失败。', 'error');
+        if (S.user) render();
+        return;
+      }
+      toast(okMsg || '已完成。', 'ok');
+      refresh();
+    });
+  }
+
+  function onAction(btn) {
+    if (btn.disabled) return;
+    var action = btn.getAttribute('data-action');
+    var id = Number(btn.getAttribute('data-id')) || S.detailId || 0;
+    var nodeId = btn.getAttribute('data-node') || '';
+    var itemId = btn.getAttribute('data-item') || '';
+    var pid = btn.getAttribute('data-purchase') || '';
+    if (!id) return;
+    if (action === 'confirmAppointment') { runAction(id, 'confirmAppointment', [], '已确定预约，等待工程管家上门核查。'); return; }
+    if (action === 'createContract') { runAction(id, 'createContract', [], '合同已生成。'); return; }
+    if (action === 'signContract') { runAction(id, 'signContract', ['sales', { name: S.user.name }], '乙方已签字。'); return; }
+    if (action === 'confirmOnsite') { runAction(id, 'confirmOnsite', [], '现场核查已确认，可生成合同。'); return; }
+    if (action === 'startNode') { runAction(id, 'startNode', [nodeId], '已开始施工：' + nodeName(nodeId)); return; }
+    if (action === 'finishNode') { runAction(id, 'finishNode', [nodeId], '已完成节点：' + nodeName(nodeId)); return; }
+    if (action === 'toggleWorkItem') { runAction(id, 'toggleWorkItem', [nodeId, itemId], '已更新施工项。'); return; }
+    if (action === 'orderPurchase') { runAction(id, 'orderPurchase', [pid], '已下单。'); return; }
+    if (action === 'receivePurchase') { runAction(id, 'receivePurchase', [pid], '已登记到货。'); return; }
+    if (action === 'acceptPurchase') { runAction(id, 'acceptPurchase', [pid], '已验收入场。'); return; }
+    if (action === 'acceptBuild') {
+      var byEl = document.getElementById('admin-accept-by');
+      var noteEl = document.getElementById('admin-accept-note');
+      var by = byEl ? byEl.value.trim() : '';
+      if (!by) { toast('请填写验收人。', 'error'); if (byEl) byEl.focus(); return; }
+      runAction(id, 'acceptBuild', [{ by: by, note: noteEl ? noteEl.value.trim() : '' }], '已登记竣工验收。');
+    }
+  }
+
+  /* ---------- 公共片段 ---------- */
+  function topBar() {
+    var nav = NAV.map(function (n) {
+      return '<a class="admin-nav-item' + (S.view === n.id ? ' is-active' : '') + '" href="#/' + n.id + '" data-nav="' + n.id + '">' + esc(n.label) + '</a>';
+    }).join('');
+    return '<header class="admin-top"><div class="admin-top-inner">' +
+      '<a class="admin-brand" href="#/dashboard"><strong>旧改云</strong><span>管理系统</span></a>' +
+      '<nav class="admin-nav" aria-label="管理导航">' + nav + '</nav>' +
+      '<div class="admin-user"><span class="admin-user-name" data-admin-user-name>' + esc(S.user.name || S.user.username) + '</span>' +
+      '<span class="admin-role-badge" data-admin-role="' + esc(S.user.role) + '">' + esc(roleName(S.user.role)) + '</span>' +
+      '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-logout>退出</button></div>' +
+      '</div></header>';
+  }
+
+  function pageHead(title, sub) {
+    return '<div class="admin-pagehead"><h1>' + esc(title) + '</h1>' + (sub ? '<p>' + esc(sub) + '</p>' : '') + '</div>';
+  }
+
+  function eventsHtml() {
+    if (!S.events.length) return '<p class="admin-empty">暂无动态。</p>';
+    return '<ul class="admin-feed">' + S.events.map(function (e) {
+      return '<li><time>' + esc(fmtTime(e.at)) + '</time>' +
+        '<span class="admin-feed-actor">' + esc(e.actor || '—') + '（' + esc(roleName(e.role)) + '）</span>' +
+        '<span>' + esc(ACTION_LABEL[e.action] || e.action || '—') + '</span>' +
+        '<span class="admin-feed-code">' + esc(e.code || '—') + '</span></li>';
+    }).join('') + '</ul>';
+  }
+
+  function findOrder(id) {
+    var hit = null;
+    S.orders.forEach(function (o) { if (o.id === id) hit = o; });
+    return hit;
+  }
+
+  function signMark(ok) { return ok ? '<span class="admin-sign is-ok">已签</span>' : '<span class="admin-sign">待签</span>'; }
+
+  /* ---------- 工作台 ---------- */
+  function kpi(label, value, hint, tone) {
+    return '<div class="admin-kpi' + (tone ? ' ' + tone : '') + '"><span class="admin-kpi-label">' + esc(label) + '</span>' +
+      '<strong class="admin-kpi-value">' + esc(value) + '</strong>' +
+      (hint ? '<span class="admin-kpi-hint">' + esc(hint) + '</span>' : '') + '</div>';
+  }
+
+  function dashboardHtml() {
+    var s = S.summary || {};
+    var kpis = '<div class="admin-kpis">' +
+      kpi('待确认预约', s.pendingAppointments || 0, '由装修业务员确认', s.pendingAppointments ? 'is-warn' : '') +
+      kpi('待签合同', s.pendingContracts || 0, '现场确认后生成并签署') +
+      kpi('在建工地', s.inProgress || 0, '合同生效后进入施工') +
+      kpi('已验收', s.accepted || 0, '竣工验收完成') +
+      kpi('逾期工序', s.lateNodes || 0, '超过计划结束日', s.lateNodes ? 'is-danger' : '') +
+    '</div>';
+
+    var todos = [];
+    S.orders.forEach(function (o) {
+      var a = o.appointment;
+      if (!o.onsiteConfirmed) {
+        if (a && a.status === 'confirmed') {
+          todos.push({ tag: '待现场核查', tone: 'is-brand', who: o.customer, text: '预约已确定 · ' + (a.date || '') + ' ' + (a.slot || ''), href: '#/sites/' + o.id, link: '去核查' });
+        } else if (a) {
+          todos.push({ tag: '预约待确认', tone: 'is-pending', who: o.customer, text: (a.date || '') + ' ' + (a.slot || '') + ' · ' + (a.address || ''), href: '#/appointments', link: '去确认' });
+        }
+      } else if (!o.contract) {
+        todos.push({ tag: '待生成合同', tone: 'is-pending', who: o.customer, text: '现场核查已确认 · 等待装修业务员生成合同', href: '#/contracts', link: '去生成' });
+      } else if (o.contract.status !== 'signed') {
+        todos.push({ tag: '合同待签', tone: 'is-pending', who: o.customer, text: o.contract.code + ' · ' + (o.contract.hasA ? '甲方已签' : '甲方待签') + ' / ' + (o.contract.hasB ? '乙方已签' : '乙方待签'), href: '#/contracts', link: '去签署' });
+      } else if (o.build && !o.build.acceptedAt) {
+        todos.push({ tag: o.build.finishedAt ? '待竣工验收' : '在建工地', tone: 'is-brand', who: o.customer, text: (o.build.current || '') + ' · ' + o.build.pct + '%' + (o.build.late ? ' · 逾期 ' + o.build.late + ' 道工序' : ''), href: '#/sites/' + o.id, link: '看工地' });
+      }
+    });
+    var todoHtml = todos.length
+      ? '<ul class="admin-todos">' + todos.map(function (t) {
+          return '<li class="admin-todo"><span class="admin-badge ' + t.tone + '">' + esc(t.tag) + '</span>' +
+            '<span class="admin-todo-who">' + esc(t.who) + '</span>' +
+            '<span class="admin-todo-text">' + esc(t.text) + '</span>' +
+            '<a class="admin-link" href="' + t.href + '">' + esc(t.link) + ' →</a></li>';
+        }).join('') + '</ul>'
+      : '<p class="admin-empty">当前没有待办。</p>';
+
+    return pageHead('工作台', '待办按流程顺序排：预约确认 → 现场核查 → 合同签订 → 施工工序 → 竣工验收') +
+      kpis +
+      '<div class="admin-grid-2">' +
+        '<section class="admin-card" data-dashboard-todos><h3>待办事项 <span class="admin-count">' + todos.length + '</span></h3>' + todoHtml + '</section>' +
+        '<section class="admin-card"><h3>最近动态</h3>' + eventsHtml() + '</section>' +
+      '</div>';
+  }
+
+  /* ---------- 预约确认 ---------- */
+  function appointmentsHtml() {
+    var rows = S.orders.map(function (o) {
+      var a = o.appointment;
+      var status = '—';
+      var action = '—';
+      if (!a) {
+        status = '<span class="admin-badge">未提交预约</span>';
+      } else if (o.onsiteConfirmed) {
+        status = '<span class="admin-badge is-ok">已上门核查</span>';
+        action = '<a class="admin-link" href="#/sites/' + o.id + '">查看工地</a>';
+      } else if (a.status === 'confirmed') {
+        status = '<span class="admin-badge is-brand">已确定预约 · 待现场核查</span>';
+        action = '<a class="admin-link" href="#/sites/' + o.id + '">查看</a> <span class="admin-muted">待工程管家上门核查</span>';
+      } else {
+        status = '<span class="admin-badge is-pending">待确认</span>';
+        action = '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="confirmAppointment" data-id="' + o.id + '"' + dis('confirmAppointment') + '>确定预约</button>';
+      }
+      return '<tr data-appt-row="' + o.id + '" data-appt-status="' + esc(!a ? 'none' : (o.onsiteConfirmed ? 'onsite' : a.status)) + '">' +
+        '<td>' + esc(o.customer) + '</td>' +
+        '<td class="admin-mono">' + esc(a ? (a.code || '—') : '—') + '</td>' +
+        '<td>' + esc(a ? ((a.date || '—') + ' ' + (a.slot || '')) : '—') + '</td>' +
+        '<td>' + esc(a ? (a.address || '—') : '—') + '</td>' +
+        '<td>' + esc(a ? (a.contact || '—') : '—') + '</td>' +
+        '<td>' + status + '</td>' +
+        '<td class="admin-ops">' + action + '</td>' +
+        '</tr>';
+    }).join('');
+    return pageHead('预约确认', '客户提交预约后由装修业务员「确定预约」；确定后由工程管家上门核查，再来本系统确认现场核查。') +
+      '<section class="admin-card admin-table-wrap"><table class="admin-table" data-appt-table><thead><tr><th>客户</th><th>预约编号</th><th>预约时间</th><th>地址</th><th>联系人</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="7" class="admin-empty">暂无订单。</td></tr>') +
+      '</tbody></table></section>';
+  }
+
+  /* ---------- 合同签订 ---------- */
+  function contractSignCell(o) {
+    if (!o.contract) return '—';
+    return '甲方 ' + signMark(o.contract.hasA) + '　乙方 ' + signMark(o.contract.hasB);
+  }
+
+  function contractOps(o) {
+    var c = o.contract;
+    if (!o.onsiteConfirmed) return '<span class="admin-muted">未到签约环节 · 待现场核查确认</span>';
+    if (!c) {
+      return '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="createContract" data-id="' + o.id + '"' + dis('createContract') + '>生成合同</button>';
+    }
+    if (c.status === 'signed') return '<a class="admin-link" href="#/sites/' + o.id + '">查看合同</a>';
+    var parts = [];
+    if (!c.hasB) parts.push('<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="signContract" data-id="' + o.id + '"' + dis('signContract') + '>乙方签字</button>');
+    if (!c.hasA) parts.push('<span class="admin-muted">甲方待客户在客户系统签字</span>');
+    parts.push('<a class="admin-link" href="#/sites/' + o.id + '">查看</a>');
+    return parts.join(' ');
+  }
+
+  function contractsHtml() {
+    var rows = S.orders.map(function (o) {
+      var c = o.contract;
+      var badge = '—';
+      if (!o.onsiteConfirmed) badge = '—';
+      else if (!c) badge = '<span class="admin-badge is-pending">待生成</span>';
+      else if (c.status === 'signed') badge = '<span class="admin-badge is-ok">已生效</span>';
+      else badge = '<span class="admin-badge is-pending">待签署</span>';
+      return '<tr data-contract-row="' + o.id + '" data-contract-status="' + esc(!o.onsiteConfirmed ? 'blocked' : (c ? c.status : 'none')) + '">' +
+        '<td>' + esc(o.customer) + '</td>' +
+        '<td class="admin-mono">' + esc(c ? c.code : '—') + '</td>' +
+        '<td class="admin-num">' + (c ? fmtMoney(c.amount) : '—') + '</td>' +
+        '<td>' + (c ? esc(c.days + ' 天') : '—') + '</td>' +
+        '<td>' + contractSignCell(o) + '</td>' +
+        '<td>' + badge + '</td>' +
+        '<td class="admin-ops">' + contractOps(o) + '</td>' +
+        '</tr>';
+    }).join('');
+    return pageHead('合同签订', '现场核查确认后由装修业务员生成合同；客户在客户系统签甲方，装修业务员在本系统签乙方，两方签完合同生效。') +
+      '<section class="admin-card admin-table-wrap"><table class="admin-table" data-contract-table><thead><tr><th>客户</th><th>合同号</th><th>金额</th><th>工期</th><th>签署</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="7" class="admin-empty">暂无订单。</td></tr>') +
+      '</tbody></table></section>';
+  }
+
+  /* ---------- 工地进度（列表） ---------- */
+  function sitesHtml() {
+    var rows = S.orders.map(function (o) {
+      var b = o.build;
+      var cur = '—';
+      var prog = '—';
+      var late = '—';
+      var st;
+      if (!b) {
+        st = o.onsiteConfirmed ? '<span class="admin-badge">待签合同后进场</span>' : '<span class="admin-badge">未启动</span>';
+      } else {
+        cur = b.current || '—';
+        prog = '<div class="admin-bar" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, b.pct || 0)) + '%"></i></div><span class="admin-pct">' + (b.pct || 0) + '%</span>';
+        late = b.late ? '<span class="admin-badge is-danger">' + b.late + ' 道逾期</span>' : '<span class="admin-muted">无</span>';
+        if (b.acceptedAt) st = '<span class="admin-badge is-ok">已验收</span>';
+        else if (b.finishedAt) st = '<span class="admin-badge is-brand">已完工 · 待验收</span>';
+        else st = '<span class="admin-badge is-brand">施工中</span>';
+      }
+      return '<tr data-site-row="' + o.id + '">' +
+        '<td>' + esc(o.customer) + '</td>' +
+        '<td class="admin-mono">' + esc(b ? b.code : '—') + '</td>' +
+        '<td>' + esc(cur) + '</td>' +
+        '<td>' + prog + '</td>' +
+        '<td>' + late + '</td>' +
+        '<td>' + st + '</td>' +
+        '<td class="admin-ops"><a class="admin-link" href="#/sites/' + o.id + '" data-open-site="' + o.id + '">查看</a></td>' +
+        '</tr>';
+    }).join('');
+    return pageHead('工地进度', '12 道标准工序：开工交底 → 成品保护 → 主体拆改 → 水电改造 → 防水工程 → 泥瓦铺贴 → 木工工程 → 墙面施工 → 定制安装 → 主材安装 → 开荒保洁 → 竣工验收。') +
+      '<section class="admin-card admin-table-wrap"><table class="admin-table" data-site-table><thead><tr><th>客户</th><th>施工单号</th><th>当前工序</th><th>进度</th><th>逾期</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="7" class="admin-empty">暂无订单。</td></tr>') +
+      '</tbody></table></section>';
+  }
+
+  /* ---------- 材料与成本 ---------- */
+  function materialsHtml() {
+    var rows = S.orders.map(function (o) {
+      var cost = o.cost;
+      var b = o.build;
+      if (!b || !cost) {
+        return '<tr data-material-row="' + o.id + '"><td>' + esc(o.customer) + '</td><td colspan="7" class="admin-muted">未生成施工单（现场核查确认后才有成本数据）</td></tr>';
+      }
+      return '<tr data-material-row="' + o.id + '">' +
+        '<td>' + esc(o.customer) + '</td>' +
+        '<td class="admin-num">' + fmtMoney(cost.budget) + '</td>' +
+        '<td class="admin-num">' + fmtMoney(cost.laborCost) + '</td>' +
+        '<td class="admin-num">' + fmtMoney(cost.materialCost) + '</td>' +
+        '<td class="admin-num">' + fmtMoney(cost.equipmentCost) + '</td>' +
+        '<td class="admin-num"><strong>' + fmtMoney(cost.totalCost) + '</strong></td>' +
+        '<td class="admin-num">' + (b.purchaseAccepted || 0) + ' / ' + (b.purchaseTotal || 0) + '</td>' +
+        '<td class="admin-ops"><a class="admin-link" href="#/sites/' + o.id + '">查看</a></td>' +
+        '</tr>';
+    }).join('');
+    return pageHead('材料与成本', '预算 = 下单金额；人工 / 材料 / 设备成本按工程管家在施工页填写的单价与用量实时汇总。') +
+      '<section class="admin-card admin-table-wrap"><table class="admin-table" data-material-table><thead><tr><th>客户</th><th class="admin-num">预算</th><th class="admin-num">人工</th><th class="admin-num">材料</th><th class="admin-num">设备</th><th class="admin-num">已发生成本</th><th class="admin-num">采购进场</th><th>操作</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="8" class="admin-empty">暂无订单。</td></tr>') +
+      '</tbody></table></section>';
+  }
+
+  /* ---------- 账号与角色 ---------- */
+  function matrixHtml() {
+    var head = '<tr><th>环节 / 动作</th><th>客户</th><th>装修业务员</th><th>工程管家</th><th>管理员</th></tr>';
+    var body = MATRIX.map(function (r) {
+      var cells = [1, 2, 3, 4].map(function (i) {
+        return '<td class="' + (r[i] === '✓' ? 'is-yes' : 'is-no') + '">' + esc(r[i]) + '</td>';
+      }).join('');
+      return '<tr><td>' + esc(r[0]) + '</td>' + cells + '</tr>';
+    }).join('');
+    return '<section class="admin-card admin-table-wrap"><h3>角色权限矩阵</h3>' +
+      '<table class="admin-table admin-matrix" data-role-matrix><thead>' + head + '</thead><tbody>' + body + '</tbody></table>' +
+      '<p class="admin-muted">管理员在管理系统里只读查看汇总与账号；业务动作由装修业务员 / 工程管家完成，服务端 /api/actions 会按登录角色复核。</p></section>';
+  }
+
+  function accountsHtml() {
+    var h = '';
+    if (S.user.role === 'admin') {
+      if (S.accountsError) {
+        h = '<section class="admin-card"><p class="admin-notice is-error">' + esc(S.accountsError) + '</p></section>';
+      } else if (!S.accounts) {
+        h = '<section class="admin-card"><p class="admin-empty">正在加载账号…</p></section>';
+      } else {
+        var rows = S.accounts.map(function (a) {
+          return '<tr data-account-row="' + esc(a.username) + '"><td class="admin-mono">' + esc(a.username) + '</td><td>' + esc(a.name) + '</td><td><span class="admin-badge ' + (a.role === 'admin' ? 'is-brand' : (a.role === 'customer' ? '' : 'is-ok')) + '">' + esc(roleName(a.role)) + '</span></td><td>' + esc(fmtTime(a.created_at)) + '</td></tr>';
+        }).join('');
+        h = '<section class="admin-card admin-table-wrap"><h3>账号列表 <span class="admin-count">' + S.accounts.length + '</span></h3>' +
+          '<table class="admin-table" data-account-table><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>创建时间</th></tr></thead><tbody>' + rows + '</tbody></table></section>';
+      }
+    } else {
+      h = '<section class="admin-card"><p class="admin-notice">仅管理员可查看全部账号。当前登录：' + esc(roleName(S.user.role)) + ' · ' + esc(S.user.name || S.user.username) + '。</p></section>';
+    }
+    return pageHead('账号与角色', '客户系统：客户自助下单与预约；管理系统：装修业务员确认预约并签合同，工程管家现场核查并推进施工。') + h + matrixHtml();
+  }
+
+  /* ---------- 工地详情（现场核查 / 合同 / 12 工序 / 采购 / 竣工验收） ---------- */
+  function nodePct(n) {
+    if (n.status === 'done') return 100;
+    if (n.status !== 'doing') return 0;
+    var meta = catalogNode(n.id) || {};
+    var items = meta.items || [];
+    var doneMap = {};
+    (n.doneItems || []).forEach(function (x) { doneMap[x] = true; });
+    var d = 0;
+    items.forEach(function (it) { if (doneMap[it.id]) d += 1; });
+    var itemsPct = items.length ? Math.round(d / items.length * 100) : 0;
+    return Math.max(0, Math.min(99, Math.max(Math.round(Number(n.progress) || 0), itemsPct)));
+  }
+
+  // 与 calc.js 的 vnode.ready 同口径：上一道工序完成 + 本工序的采购项全部验收入场。
+  function nodeBlockReason(st, idx) {
+    var nodes = st.build.nodes;
+    var n = nodes[idx];
+    if (idx > 0 && nodes[idx - 1].status !== 'done') return '等「' + nodes[idx - 1].name + '」完成';
+    var waiting = (st.build.purchase || []).filter(function (p) { return p.nodeId === n.id && p.status !== 'accepted'; });
+    if (waiting.length) return '等 ' + waiting.map(function (p) { return p.material || p.id; }).join('、') + ' 进场';
+    return '';
+  }
+
+  function detailHtml() {
+    var back = '<a class="admin-back" href="#/sites">← 返回工地进度</a>';
+    if (S.detailError) return '<section class="admin-card">' + back + '<p class="admin-notice is-error">' + esc(S.detailError) + '</p></section>';
+    if (!S.detail) return '<section class="admin-card">' + back + '<p class="admin-empty">正在加载订单…</p></section>';
+
+    var d = S.detail;
+    var st = d.state || {};
+    var id = d.id;
+    var o = findOrder(id) || {};
+    var name = o.customer || '客户';
+    var c = st.contract || null;
+    var build = st.build || null;
+    // 与客户系统 build.js 的门禁一致：现场确认 → 合同双方签署生效 → 才解锁施工与采购操作。
+    var unlocked = !!(c && c.status === 'signed');
+    var LOCK = '合同双方签署生效后解锁';
+
+    var head = '<div class="admin-detail-head"><div>' +
+      '<h1>' + esc(name) + ' <span class="admin-detail-code" data-detail-code>' + esc((st.order && st.order.code) || '未下单') + '</span></h1>' +
+      '<p>流程阶段：' + esc(STEP_LABEL[st.step] || st.step || '—') + ' · 下单金额：' + fmtMoney(st.order ? st.order.total : 0) +
+      (build ? ' · 施工进度：' + (o.build ? o.build.pct : 0) + '%' : '') + '</p>' +
+      '</div></div>';
+
+    // ① 现场核查
+    var onsite;
+    if (st.onsiteConfirmed) {
+      var sign = st.onsiteSign || {};
+      onsite = '<p class="admin-okline"><span class="admin-badge is-ok">已确认</span> 现场核查已确认' +
+        (sign.owner ? ' · 业主签字：' + esc(sign.owner) : '') + (sign.inspector ? ' · 核查人：' + esc(sign.inspector) : '') + '</p>' +
+        '<p class="admin-muted">现场核查后已生成施工单' + (build ? ' ' + esc(build.code) + ' · ' + (build.nodes || []).length + ' 道标准工序' : '') + '。</p>';
+    } else {
+      var appt = st.appointment;
+      var hint;
+      if (!appt) hint = '客户还没有提交预约，无法进行现场核查。';
+      else if (appt.status !== 'confirmed') hint = '预约已提交但还未由装修业务员确定（' + (appt.date || '') + ' ' + (appt.slot || '') + '）。确定预约后再上门核查。';
+      else hint = '预约已确定（' + (appt.date || '') + ' ' + (appt.slot || '') + '），请工程管家上门核查后确认。现场核查确认后才会生成施工单与合同。';
+      onsite = '<p class="admin-muted">' + esc(hint) + '</p>' +
+        '<button type="button" class="admin-btn admin-btn-primary" data-action="confirmOnsite" data-id="' + id + '"' + dis('confirmOnsite') + '>确认现场核查</button>';
+    }
+
+    // ② 合同
+    var contractHtml;
+    if (!st.onsiteConfirmed) {
+      contractHtml = '<p class="admin-muted">现场核查确认后，由装修业务员生成合同（金额冻结为下单金额）。</p>';
+    } else if (!c) {
+      contractHtml = '<p class="admin-muted">现场核查已确认。等待装修业务员生成合同。</p>' +
+        '<button type="button" class="admin-btn admin-btn-primary" data-action="createContract" data-id="' + id + '"' + dis('createContract') + '>生成合同</button>';
+    } else {
+      var pay = (c.payPlan || []).map(function (p) {
+        return '<span class="admin-pay">' + esc(p.name) + ' ' + esc(p.pct) + '% · ' + fmtMoney(p.amount) + '</span>';
+      }).join('');
+      var detailRows = (c.rows || []).map(function (r) {
+        return '<tr><td>' + esc(r.name) + '</td><td class="admin-num">' + esc(r.qty) + ' ' + esc(r.unit) + '</td><td class="admin-num">' + fmtMoney(r.price) + '</td><td class="admin-num">' + fmtMoney(r.amount) + '</td></tr>';
+      }).join('');
+      var signBtn = '';
+      if (c.status !== 'signed' && !c.signB) {
+        signBtn = ' <button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="signContract" data-id="' + id + '"' + dis('signContract') + '>乙方签字</button>';
+      }
+      contractHtml = '<dl class="admin-kv">' +
+        '<dt>合同编号</dt><dd class="admin-mono">' + esc(c.code) + '</dd>' +
+        '<dt>合同金额</dt><dd>' + fmtMoney(c.amount) + ' <span class="admin-muted">' + esc(c.amountUpper || '') + '</span></dd>' +
+        '<dt>工期</dt><dd>' + esc(c.days) + ' 天 · ' + esc(c.startDate || '—') + ' 至 ' + esc(c.endDate || '—') + '</dd>' +
+        '<dt>甲方</dt><dd>' + esc(c.partyA || '—') + ' · ' + (c.signA ? '<span class="admin-sign is-ok">已签</span> ' + esc(c.signA.name) + ' ' + esc(fmtTime(c.signA.at)) : '<span class="admin-sign">待客户在客户系统签字</span>') + '</dd>' +
+        '<dt>乙方</dt><dd>' + esc(c.partyB || '—') + ' · ' + (c.signB ? '<span class="admin-sign is-ok">已签</span> ' + esc(c.signB.name) + ' ' + esc(fmtTime(c.signB.at)) : '<span class="admin-sign">待装修业务员签字</span>') + signBtn + '</dd>' +
+        '<dt>状态</dt><dd>' + (c.status === 'signed'
+          ? '<span class="admin-badge is-ok" data-contract-state="signed">已生效</span> ' + esc(fmtTime(c.signedAt))
+          : '<span class="admin-badge is-pending" data-contract-state="draft">待签署</span>') + '</dd>' +
+        '<dt>付款节点</dt><dd class="admin-pays">' + (pay || '—') + '</dd>' +
+        '</dl>' +
+        (detailRows ? '<details class="admin-details"><summary>合同明细（' + (c.rows || []).length + ' 行）</summary><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>项目</th><th class="admin-num">数量</th><th class="admin-num">单价</th><th class="admin-num">金额</th></tr></thead><tbody>' + detailRows + '</tbody></table></div></details>' : '');
+    }
+
+    // ③ 12 道标准工序（含施工项勾选）
+    var nodesHtml = '';
+    if (!build) {
+      nodesHtml = '<h3>③ 施工工序</h3><p class="admin-muted">现场核查确认后生成施工单；合同双方签署生效后开始施工。</p>';
+    } else {
+      var nodes = build.nodes || [];
+      var doneCount = nodes.filter(function (n) { return n.status === 'done'; }).length;
+      nodesHtml = '<h3>③ 施工工序 <span class="admin-count" data-node-count>' + doneCount + ' / ' + nodes.length + '</span>' +
+        '<span class="admin-count">总体进度 ' + ((o.build && o.build.pct) || 0) + '%</span></h3>' +
+        (unlocked ? '' : '<p class="admin-note">合同双方签署生效后才解锁「开始施工 / 施工项 / 采购 / 竣工验收」；当前可预览工序。</p>') +
+        '<ol class="admin-nodes">' + nodes.map(function (n, idx) {
+          var meta = catalogNode(n.id) || {};
+          var items = meta.items || [];
+          var pct = nodePct(n);
+          var reason = n.status === 'todo' ? (unlocked ? nodeBlockReason(st, idx) : LOCK) : '';
+          var ops = '';
+          if (n.status === 'todo') {
+            ops = '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="startNode" data-id="' + id + '" data-node="' + esc(n.id) + '"' + dis('startNode', reason) + '>开始施工</button>';
+          } else if (n.status === 'doing') {
+            ops = '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="finishNode" data-id="' + id + '" data-node="' + esc(n.id) + '"' + dis('finishNode', unlocked ? '' : LOCK) + '>完成节点</button>';
+          }
+          var doneMap = {};
+          (n.doneItems || []).forEach(function (x) { doneMap[x] = true; });
+          var doneItemsCount = 0;
+          var itemsHtml = items.map(function (it) {
+            var done = n.status === 'done' || (n.status === 'doing' && doneMap[it.id] === true);
+            if (done) doneItemsCount += 1;
+            var clickable = n.status === 'doing' && unlocked && can('toggleWorkItem');
+            var title = '';
+            if (!clickable) {
+              if (n.status === 'todo') title = '先开始该工序';
+              else if (n.status === 'done') title = '该工序已完成';
+              else if (!unlocked) title = LOCK;
+              else title = why('toggleWorkItem');
+            }
+            return '<button type="button" class="admin-work-item' + (done ? ' is-done' : '') + '" data-work="' + esc(n.id) + ':' + esc(it.id) + '"' +
+              (clickable
+                ? ' data-action="toggleWorkItem" data-id="' + id + '" data-node="' + esc(n.id) + '" data-item="' + esc(it.id) + '"'
+                : ' disabled title="' + esc(title) + '"') +
+              '><span class="admin-work-box" aria-hidden="true">' + (done ? '✓' : '') + '</span>' + esc(it.name) + '</button>';
+          }).join('');
+          return '<li class="admin-node is-' + esc(n.status) + '" data-node="' + esc(n.id) + '" data-node-status="' + esc(n.status) + '">' +
+            '<div class="admin-node-head">' +
+              '<span class="admin-node-idx">' + (idx + 1) + '</span>' +
+              '<strong class="admin-node-name">' + esc(n.name) + '</strong>' +
+              '<span class="admin-badge ' + (n.status === 'done' ? 'is-ok' : (n.status === 'doing' ? 'is-brand' : '')) + '">' + esc(NODE_LABEL[n.status] || n.status) + '</span>' +
+              '<span class="admin-node-plan">' + esc((n.planStart || '—') + ' ~ ' + (n.planEnd || '—')) + '</span>' +
+              '<span class="admin-node-pct">' + pct + '%</span>' +
+              '<span class="admin-node-ops">' + ops + '</span>' +
+            '</div>' +
+            '<div class="admin-node-bar"><i style="width:' + pct + '%"></i></div>' +
+            '<div class="admin-work-items">' + itemsHtml + '<span class="admin-work-count">' + doneItemsCount + ' / ' + items.length + '</span></div>' +
+            (reason ? '<p class="admin-reason">还不能开始：' + esc(reason) + '</p>' : '') +
+            '</li>';
+        }).join('') + '</ol>';
+    }
+
+    // ④ 采购项（材料采购 → 登记到货 → 验收入场；对应工序的采购项全部进场后才能开始该工序）
+    var purchaseHtml = '';
+    if (build) {
+      var purchases = build.purchase || [];
+      var accepted = purchases.filter(function (p) { return p.status === 'accepted'; }).length;
+      var prow = purchases.map(function (p) {
+        var ops;
+        if (p.status === 'todo') ops = '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="orderPurchase" data-id="' + id + '" data-purchase="' + esc(p.id) + '"' + dis('orderPurchase', unlocked ? '' : LOCK) + '>下单</button>';
+        else if (p.status === 'ordered') ops = '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="receivePurchase" data-id="' + id + '" data-purchase="' + esc(p.id) + '"' + dis('receivePurchase', unlocked ? '' : LOCK) + '>登记到货</button>';
+        else if (p.status === 'arrived') ops = '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="acceptPurchase" data-id="' + id + '" data-purchase="' + esc(p.id) + '"' + dis('acceptPurchase', unlocked ? '' : LOCK) + '>验收入场</button>';
+        else ops = '<span class="admin-badge is-ok">已进场</span>';
+        var qtyText = esc(p.qty) + ' ' + esc(p.unit);
+        if (p.arrivedQty != null && Number(p.arrivedQty) !== Number(p.qty)) qtyText += ' <span class="admin-muted">（已到 ' + esc(p.arrivedQty) + '）</span>';
+        return '<tr data-purchase-row="' + esc(p.id) + '">' +
+          '<td>' + esc(p.material || p.id) + '</td>' +
+          '<td class="admin-num">' + qtyText + '</td>' +
+          '<td>' + esc(nodeName(p.nodeId)) + '</td>' +
+          '<td><span class="admin-badge ' + (p.status === 'accepted' ? 'is-ok' : (p.status === 'todo' ? '' : 'is-brand')) + '" data-purchase-status="' + esc(p.status) + '">' + esc(PURCHASE_LABEL[p.status] || p.status) + '</span></td>' +
+          '<td class="admin-ops">' + ops + '</td>' +
+          '</tr>';
+      }).join('');
+      purchaseHtml = '<h3>④ 采购项 <span class="admin-count" data-purchase-count>已进场 ' + accepted + ' / ' + purchases.length + '</span></h3>' +
+        (purchases.length
+          ? '<div class="admin-table-wrap"><table class="admin-table" data-purchase-table><thead><tr><th>材料</th><th class="admin-num">数量</th><th>所属工序</th><th>状态</th><th>操作</th></tr></thead><tbody>' + prow + '</tbody></table></div>'
+          : '<p class="admin-muted">本单没有采购项。</p>');
+    }
+
+    // ⑤ 竣工验收
+    var acceptHtml = '';
+    if (build) {
+      if (build.acceptedAt) {
+        acceptHtml = '<h3>⑤ 竣工验收</h3><p class="admin-okline"><span class="admin-badge is-ok">已验收</span> ' + esc(build.acceptBy || '') + ' · ' + esc(fmtTime(build.acceptedAt)) + (build.acceptNote ? ' · ' + esc(build.acceptNote) : '') + '</p>';
+      } else if (build.finishedAt) {
+        acceptHtml = '<h3>⑤ 竣工验收</h3><p class="admin-muted">全部工序已完成（' + esc(fmtTime(build.finishedAt)) + '）。登记竣工验收后工地结项。</p>' +
+          '<div class="admin-form-row">' +
+            '<label class="admin-field admin-field-inline"><span>验收人</span><input class="admin-input" id="admin-accept-by" maxlength="30" value="' + esc(S.user.name || '') + '"' + (can('acceptBuild') ? '' : ' disabled') + '></label>' +
+            '<label class="admin-field admin-field-inline admin-grow"><span>备注</span><input class="admin-input" id="admin-accept-note" maxlength="120" placeholder="选填"></label>' +
+            '<button type="button" class="admin-btn admin-btn-primary" data-action="acceptBuild" data-id="' + id + '"' + dis('acceptBuild') + '>登记竣工验收</button>' +
+          '</div>';
+      } else {
+        acceptHtml = '<h3>⑤ 竣工验收</h3><p class="admin-muted">全部 ' + (build.nodes || []).length + ' 道工序完成后才能登记竣工验收。</p>';
+      }
+    }
+
+    return back + head +
+      '<div class="admin-detail-grid">' +
+        '<section class="admin-card" data-card="onsite"><h3>① 现场核查</h3>' + onsite + '</section>' +
+        '<section class="admin-card" data-card="contract"><h3>② 合同签订</h3>' + contractHtml + '</section>' +
+      '</div>' +
+      '<section class="admin-card" data-card="nodes">' + nodesHtml + '</section>' +
+      (build
+        ? '<div class="admin-detail-grid">' +
+            '<section class="admin-card" data-card="purchase">' + purchaseHtml + '</section>' +
+            '<section class="admin-card" data-card="accept">' + acceptHtml + '</section>' +
+          '</div>'
+        : '');
+  }
+
+  /* ---------- 渲染 ---------- */
+  function viewHtml() {
+    if (S.view === 'appointments') return appointmentsHtml();
+    if (S.view === 'contracts') return contractsHtml();
+    if (S.view === 'sites') return S.detailId ? detailHtml() : sitesHtml();
+    if (S.view === 'materials') return materialsHtml();
+    if (S.view === 'accounts') return accountsHtml();
+    return dashboardHtml();
+  }
+
+  function render() {
+    if (!S.user) return;
+    root.innerHTML = topBar() + '<main class="admin-main" id="admin-main">' + viewHtml() + '</main>';
+  }
+
+  /* ---------- 事件（委托到 #admin-root，整页重绘后依然有效） ---------- */
+  root.addEventListener('submit', function (ev) {
+    var form = ev.target;
+    if (!form || form.id !== 'admin-login-form') return;
+    ev.preventDefault();
+    var u = document.getElementById('admin-username');
+    var p = document.getElementById('admin-password');
+    var username = u ? u.value.trim() : '';
+    var password = p ? p.value : '';
+    if (!username || !password) { setLoginError('请输入账号和密码。'); return; }
+    setLoginError('');
+    doLogin(username, password);
+  });
+
+  root.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+    if (!btn || !root.contains(btn)) return;
+    if (btn.hasAttribute('data-logout')) { logout(); return; }
+    if (btn.hasAttribute('data-admin-user')) { doLogin(btn.getAttribute('data-admin-user'), 'b18demo'); return; }
+    if (btn.hasAttribute('data-action')) onAction(btn);
+  });
+
+  window.addEventListener('hashchange', function () {
+    if (!S.user || S.user.role === 'customer') return;
+    applyRoute();
+  });
+
+  function boot() {
+    call('GET', '/api/auth/me').then(function (r) {
+      if (r.status === 200 && r.body && r.body.ok && r.body.user) {
+        S.user = r.body.user;
+        if (S.user.role === 'customer') { renderCustomerNotice(); return; }
+        render();
+        afterLogin();
+        return;
+      }
+      renderLogin('');
+    });
+  }
+
+  boot();
+})();

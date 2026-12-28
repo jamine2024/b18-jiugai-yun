@@ -5,3 +5,7 @@ node_modules/
 *.tmp
 .tmp-*/
 .tmp-*
+server/data/*.db
+server/data/*.db-*
+server/data/*.db-wal
+server/data/*.db-shm

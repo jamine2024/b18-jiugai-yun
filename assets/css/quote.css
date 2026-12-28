@@ -96,12 +96,15 @@
 .quote-table td { vertical-align: top; }
 /* 每行第一行对齐：项目名 / 数量 / 单价 / 小计 / 状态共用 30px 行高 */
 .quote-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 30px; }
+/* v1.6：可编辑单元格内容放进固定 30px 的 flex 行，避免 inline-flex 走行盒基线在不同宽度/字体下错位 */
+.quote-cell-line { display: flex; align-items: center; justify-content: flex-end; gap: 6px; height: 30px; min-height: 30px; white-space: nowrap; }
+.quote-cell-line .quote-pending-text, .quote-cell-line .quote-amount { line-height: 1; }
 .quote-item-name { display: block; line-height: 1.45; }
 .quote-table .quote-pending-text { line-height: 30px; }
 .quote-table .quote-amount { display: inline-block; line-height: 30px; }
 .quote-unit { color: var(--muted); font-size: 12.5px; }
 .quote-status-cell { white-space: nowrap; width: 1%; }
-.quote-status-inner { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.quote-status-inner { display: flex; align-items: center; gap: 8px; height: 30px; min-height: 30px; }
 .quote-status-inner .b18-badge { flex: none; line-height: 1.35; }
 .quote-row--estimated .quote-amount { font-weight: 600; }
 .quote-row--confirmed .quote-amount { color: var(--ok); font-weight: 700; }

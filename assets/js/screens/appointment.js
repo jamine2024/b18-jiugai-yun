@@ -305,10 +305,11 @@
 
   function timelineHtml(state, appt, ui) {
     var done = state.onsiteConfirmed === true;
+    var confirmed = appt.status === 'confirmed';
     var steps = [
-      { name: '已提交', desc: '预约信息已记录（演示）', state: 'done', time: ui.when(appt.createdAt) || '' },
-      { name: '待确认', desc: done ? '演示：已进入现场核查' : '演示：等待工作人员确认时段', state: done ? 'done' : 'current', time: '' },
-      { name: '上门核查', desc: done ? '已完成现场核查（演示）' : '按预约日期上门', state: done ? 'done' : 'pending', time: '' },
+      { name: '已提交', desc: '预约信息已记录', state: 'done', time: ui.when(appt.createdAt) || '' },
+      { name: confirmed ? '已确认' : '待确认', desc: done ? '已进入现场核查' : (confirmed ? '已确认 · ' + (appt.confirmedBy || '装修业务员') : '等待装修业务员确认时段'), state: (done || confirmed) ? 'done' : 'current', time: '' },
+      { name: '上门核查', desc: done ? '已完成现场核查' : '按预约日期上门', state: done ? 'done' : (confirmed ? 'current' : 'pending'), time: '' },
       { name: '更新报价', desc: done ? '报价已更新为 1,080 元口径' : '核查后更新暂估单', state: done ? 'current' : 'pending', time: '' }
     ];
     return '<ol class="appt-timeline" aria-label="预约进度">' + steps.map(function (st) {
@@ -430,12 +431,21 @@
             '<li><span class="appointment-next-tag">更新</span><div><strong>暂估单</strong><p>960 元 → 1,080 元，并生成待采购清单与进度。</p></div></li>' +
             '<li><span class="appointment-next-tag">仍待确认</span><div><strong>3 项</strong><p>窗边起皮范围、木地板保护费、可施工日期。</p></div></li>' +
           '</ul>' +
-          '<p class="appointment-next-note">演示中点击「模拟工作人员录入现场记录」，直接进入现场记录页。</p>' +
+          '<p class="appointment-next-note">装修业务员点「确定预约」后，由工程管家上门核查并录入现场记录。</p>' +
         '</section>';
 
+    // v1.6：预约状态 pending → confirmed（业务员「确定预约」）→ 工程管家上门核查；现场确认后去签合同。
+    var confirmed = appt.status === 'confirmed';
+    var canSales = api.config.roles.can(api.config.session.role, 'confirmAppointment');
+    var canManager = api.config.roles.can(api.config.session.role, 'confirmOnsite');
     var primary = done
-      ? '<button class="b18-btn b18-btn-primary" type="button" data-go="build">进入施工 →</button>'
-      : '<button class="b18-btn b18-btn-primary" type="button" id="appt-to-onsite">模拟工作人员录入现场记录 →</button>';
+      ? '<button class="b18-btn b18-btn-primary" type="button" data-go="contract">去签合同 →</button>'
+      : (confirmed
+        ? '<button class="b18-btn b18-btn-primary" type="button" id="appt-to-onsite"' + (canManager ? '' : ' disabled') + '>开始现场核查 →</button>'
+        : '<button class="b18-btn b18-btn-primary" type="button" id="appt-confirm"' + (canSales ? '' : ' disabled') + '>确定预约</button>');
+    var roleLine = done
+      ? ''
+      : '<p class="b18-hint appointment-role-hint">当前角色：' + esc(api.config.roles.currentLabel()) + ' · ' + (confirmed ? '「开始现场核查」由工程管家操作' : '「确定预约」由装修业务员操作') + '（本地演示可在页头切换角色）。</p>';
 
     return '' +
       '<div class="appointment-layout">' +
@@ -472,6 +482,7 @@
             '<span>期望完工：周五前（仅记录诉求，现场核查后更新）</span>' +
           '</div>' +
 
+          roleLine +
           '<div class="b18-actions appointment-success-actions no-print">' +
             primary +
             '<button class="b18-btn" type="button" id="appt-edit">修改预约</button>' +
@@ -568,6 +579,16 @@
     if (toOnsite) {
       toOnsite.addEventListener('click', function () {
         api.go('onsite');
+      });
+    }
+
+    // v1.6：确定预约（装修业务员）→ appointment.status='confirmed'
+    var confirmBtn = root.querySelector('#appt-confirm');
+    if (confirmBtn) {
+      confirmBtn.addEventListener('click', function () {
+        var res = api.actions.confirmAppointment();
+        if (res && res.ok) api.ui.toast('已确定预约');
+        else api.ui.toast((res && res.error) || '操作失败', 'error');
       });
     }
 

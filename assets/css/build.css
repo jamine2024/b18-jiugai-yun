@@ -272,3 +272,15 @@
   .cost-stats { grid-template-columns: 1fr; }
   .build-form-grid .b18-btn { width: 100%; }
 }
+
+/* ---------- v1.6：施工项清单（12 道标准工序的节点子项）+ 角色提示 ---------- */
+.role-hint { margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; background: var(--pending-bg); color: var(--pending); }
+.work-items { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.work-items li { display: flex; }
+.work-item { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--paper); color: var(--ink-2); font-size: 12.5px; line-height: 1.5; cursor: pointer; }
+.work-item:hover:not([disabled]) { border-color: var(--brand); color: var(--brand); }
+.work-item.is-done { background: var(--ok-bg); border-color: #bcd6c8; color: var(--ok); }
+.work-item[disabled] { cursor: default; opacity: .8; }
+.work-item-box { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 4px; border: 1px solid currentColor; font-size: 10px; line-height: 1; }
+.work-item.is-done .work-item-box { background: var(--ok); border-color: var(--ok); color: #fff; }
+.work-items-count { margin: 6px 0 0; color: var(--muted); font-size: 12px; }

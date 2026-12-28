@@ -1,14 +1,26 @@
 # 旧改云 · 免拆翻新在线估价
 
-B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v1.5 补齐现场核查与施工进度，并给 7 屏加上统一的「← 上一步」与「↺ 回退」（多步撤销，最多 20 步，刷新后保留）：现场核查新增现场信息、8 行核查表（官方 4 行 + 通用 4 行）、多条实测、待整改问题、双方确认与可打印核查单；施工「进度」页签新增当前阶段 / 下一步 / 预计完工、可改计划日期的甘特图、计划 vs 实际 S 曲线、节点进度填报（总进度 = 各节点 pct 平均，未填报时仍是 0 → 33% → 67% → 100%）、施工日报、材料消耗、人材机单价与成本对比、竣工验收。v1.4 把原来的「采购与进度」升级为「施工」（`#/build`）：客户在暂估单确认下单（DD 单号冻结下单金额）→ 现场确认生成施工单（SG 单号）→ 采购项逐级「待采购 → 已下单 → 已到货 → 已进场」→ 节点满足「前一节点完成 + 本节点采购项全部进场」才可开工 → 完成节点推进进度（0% → 33% → 67% → 100%，全部完成即完工）。v1.3 在官方 5 分钟主线外新增第 2 屏「改造范围」（整屋全改 / 局部改 · 整间重做 / 只改一部分），并把配色改成「先选风格、再看该风格推荐的 3–5 色，可展开全部 16 色」；按范围生成的清单数量为示例、单价待核价，另附只读的演示参考区间（不进合计）。v1.2 的可扩展配色库、项目库、方案模板、全行可编辑暂估单与咨询 / 预约 / 现场核查 / 更新增强全部保留。
+B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v1.6 把「下单 → 现场核查 → 合同签订 → 采购进场 → 12 道标准工序 → 竣工验收」串成完整流程，并补上角色与后端：第 7 屏「合同签订」（装修业务员生成合同 → 客户签甲方 / 业务员签乙方 → 合同生效才进施工）、12 道标准工序（开工交底 → 成品保护 → 主体拆改 → 水电改造 → 防水工程 → 泥瓦铺贴 → 木工工程 → 墙面施工 → 定制安装 → 主材安装 → 开荒保洁 → 竣工验收，共 55 个可勾选施工项）、三种演示角色（客户 / 装修业务员 / 工程管家，动作白名单 + 越权文案）、零依赖 Node 演示后端（node:sqlite 四张表 + node:vm 同构引擎 + HttpOnly 会话）与管理系统 `admin.html`（工作台 / 预约确认 / 合同签订 / 工地进度 / 材料与成本 / 账号与角色）。界面三修：暂估单数量 / 单价 / 小计 / 状态同一行居中对齐、范围屏主按钮改米白底品牌绿字、预约成功卡主按钮改为「确定预约」。v1.5 的全屏「← 上一步 / ↺ 回退」与现场核查、施工进度扩展，v1.4 的采购 → 进场 → 节点 → 进度，v1.3 的改造范围，v1.2 的可扩展配色库 / 项目库 / 模板与全行可编辑暂估单全部保留。
 
 **在线体验：** https://jamine2024.github.io/b18-jiugai-yun/  
 **仓库：** https://github.com/jamine2024/b18-jiugai-yun  
 **一页落地说明：** [`docs/one-page.html`](docs/one-page.html)  
 **3 分钟备份视频：** [`deliverables/b18-demo-3min.mp4`](deliverables/b18-demo-3min.mp4)  
-**版本标签：** `v1.5`（`v1.4` / `v1.3` / `v1.2` / `v1.1` / `v1.0` 保留历史版本）
+**版本标签：** `v1.6`（`v1.5` / `v1.4` / `v1.3` / `v1.2` / `v1.1` / `v1.0` 保留历史版本）
 
 > 官方样例之外的颜色、项目、模板均为演示选项，不是企业真实报价或服务清单。
+
+## v1.6 有什么
+
+- **界面三修**：① 暂估单明细的数量 / 单价 / 小计 / 状态统一用 `.quote-cell-line` 30px 行盒垂直居中，输入框与金额文字中心线偏差 ≤ 1px（e2e 用 `getBoundingClientRect` 断言）；② 范围屏右下主按钮改米白底 + 品牌绿字（`#fffdf9` / `#264b3f`），不再和品牌绿卡片同色；③ 预约成功卡主按钮按状态与角色切换：待确认时是「确定预约」（装修业务员）、确认后是「开始现场核查 →」（工程管家）、现场确认后是「去签合同 →」。
+- **第 7 屏「合同签订」（#/contract）**：现场核查确认、施工单生成后由装修业务员生成合同（`HT-YYYYMMDD-NNNN`）——价款 = 下单冻结金额（大写 `moneyUpper`，1080 → 壹仟零捌拾元整）、只快照已定价明细、待核查项数量随合同提示、工期按 12 道工序计划顺延、付款节点 签约款 30% / 开工款 30% / 中期款 30% / 尾款 10%（尾款补差）、5 条固定条款；甲方（客户）在客户系统签字（须勾选同意条款），乙方（装修业务员）签字；两方都签才 `signed` 并进入「已进施工」；生成后改清单不影响合同金额（冻结）。施工门禁：现场确认 → 合同双方签署生效 → 才解锁采购 / 工序 / 施工项 / 竣工验收。
+- **12 道标准工序（官方与扩展模板统一）**：开工交底 → 成品保护 → 主体拆改 → 水电改造 → 防水工程 → 泥瓦铺贴 → 木工工程 → 墙面施工 → 定制安装 → 主材安装 → 开荒保洁 → 竣工验收；默认工期 1 / 1 / 2 / 4 / 3 / 3 / 3 / 3 / 2 / 2 / 1 / 1 天（合计 26 天）；每道工序带 4–7 个施工项（共 55 个）；施工项只在「施工中」可勾选 / 取消，节点进度 = max(手动填报, 已完成施工项 / 总施工项)，完成节点 = 100%，`done` 节点所有施工项视为已完成。
+- **角色与权限（`assets/js/roles.js`）**：客户（咨询 → 范围 → 风格配色 → 暂估 → 下单 → 预约提交 → 合同甲方签字）、装修业务员（确定预约 / 生成合同 / 乙方签字）、工程管家（现场核查 / 采购 / 工序与施工项 / 进度 / 日报 / 材料 / 单价 / 验收）；`B18.actions` 全部经 `guard` 复核，越权返回「此操作需由「工程管家」完成（当前角色：…）」且不改状态；本地演示模式页头角色条可切换，联机模式显示登录人不可切换；回退（undo）所有角色可用。
+- **演示后端（server/，零依赖 Node ≥ 22.5）**：`node:sqlite` 四张表（users / sessions / orders / events）；`node:vm` 把前端同一套 roles / catalog / contract / data / calc / store / actions 装进沙箱当服务端权威引擎（不重写业务规则）；HttpOnly 会话 Cookie（7 天）；`/api/sync` 客户端本地先算、服务端按登录角色复核 + normalize 后落库；`/api/actions` 服务端执行并记动态流水；`/api/summary` `/api/orders` `/api/orders/:id` `/api/accounts` `/api/events` 给管理系统。演示账号 customer / sales / manager / admin，密码 `b18demo`。
+- **管理系统（`admin.html`）**：登录卡（3 个演示账号快捷登录）→ 顶栏 6 个页签：工作台（5 个 KPI + 待办 + 最近动态）、预约确认（「确定预约」）、合同签订（「生成合同」/「乙方签字」/ 查看）、工地进度（列表 + 详情：现场确认、合同摘要、12 道工序与施工项勾选、采购下单 / 到货 / 验收入场、竣工验收登记）、材料与成本、账号与角色（仅管理员看账号表 + 静态权限矩阵）。按钮按登录角色禁用并给出原因（「仅「工程管家」可操作」/「合同双方签署生效后解锁」）；管理员只读；760px 以下单列，375px 无横向溢出。
+- **联机 / 本地双模式（`assets/js/api.js`）**：`file://` 或 `/api/health` 不可达 → 本地演示模式（localStorage，角色条可切换，`tests/e2e.mjs` 走这条）；同源后端可达 → 联机模式：登录（客户进入客户系统；员工提示去 `/admin.html`），登录后读写走服务端（`/api/state` / `/api/sync` / `/api/actions`），401 回登录卡。
+- **数据**：`state.version = 5`，新增 `state.contract`、`state.appointment.status / confirmedAt / confirmedBy`、节点 `doneItems[]`；v1.5 的施工单（`protect / paint / final` 与旧 id `redo`）在 normalize 时自动补成 12 道标准工序（`redo → demolish`；未完工才补、已完工保持原节点），v4 → v5 无损；`cleanContract` 白名单清洗。
+- **测试**：`tests/calc.test.js` 78 组 / 1680 条断言；`tests/api.test.js` 10 组 / 350 条断言；`tests/e2e.mjs` 433 条检查；`tests/admin.e2e.mjs` 72 条检查（真后端 + Chrome headless，含客户系统联机模式）。
 
 ## v1.5 有什么
 
@@ -109,6 +121,10 @@ B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v
 
 ## 本机运行
 
+两种用法：纯静态（本地演示模式，客户系统 e2e 走这条）或带演示后端（联机模式：客户系统 + 管理系统）。
+
+### A. 纯静态（不需要 Node）
+
 零依赖静态站，无需安装、无需构建：
 
 - 直接双击 `index.html`（Chrome / Edge）；或
@@ -118,7 +134,19 @@ B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v
 python -m http.server 8080
 ```
 
-打开 <http://localhost:8080/>。状态保存在 `localStorage`（键由 `assets/js/contract.js` 定义，v3 自动迁移 v1 / v2 状态）；刷新不丢；右上角「重置」清空并回到官方初始态。页面不发起任何外部网络请求。
+打开 <http://localhost:8080/>。状态保存在 `localStorage`（键由 `assets/js/contract.js` 定义，v5 自动迁移 v1–v4 旧状态）；刷新不丢；右上角「重置」清空并回到官方初始态。页头角色条可切换 客户 / 装修业务员 / 工程管家 三种演示角色；页面不发起任何外部网络请求。
+
+### B. 带演示后端（Node ≥ 22.5，零 npm 依赖）
+
+```powershell
+node server/server.js        # 或 npm start；默认 http://127.0.0.1:8787/
+```
+
+- 客户系统：<http://127.0.0.1:8787/>（客户登录：`customer` / `b18demo`）
+- 管理系统：<http://127.0.0.1:8787/admin.html>（`sales` 装修业务员 · 李顾问 / `manager` 工程管家 · 张工 / `admin` 管理员，密码都是 `b18demo`）
+- 环境变量：`PORT`（默认 8787）、`HOST`（默认 127.0.0.1）、`B18_DB`（默认 `server/data/b18.db`，SQLite 文件，已加入 `.gitignore`）。
+
+客户系统打开时先探测 `/api/health`：`file://` 或探测失败 → 本地演示模式（角色条可切换）；同源后端可达 → 联机模式：客户登录后进入客户流程，员工登录会提示去 `/admin.html`；写操作经 `/api/sync` 或 `/api/actions` 落库，刷新后从 `/api/state` 恢复。接口、表结构、角色 × 动作矩阵见 [`docs/backend.md`](docs/backend.md)。
 
 ## 官方数据口径（唯一来源）
 
@@ -149,28 +177,42 @@ python -m http.server 8080
 ## 目录
 
 ```text
-index.html                    页面骨架与脚本装载（含方案/项目库抽屉根）
-assets/css/base.css           公共设计系统
+index.html                    客户系统骨架与脚本装载（含方案/项目库抽屉根、角色条）
+admin.html                    管理系统骨架（登录卡 → 工作台 / 预约确认 / 合同签订 / 工地进度 / 材料与成本 / 账号与角色）
+package.json                  npm scripts（start / test / test:api / test:e2e / test:admin），零依赖
+assets/css/base.css           公共设计系统（含角色条、登录卡）
 assets/css/workspace.css      全局提示条、方案抽屉、项目库抽屉
-assets/css/<screen>.css       七个屏各自的样式（含 scope.css、build.css）
-assets/js/catalog.js          16 色、4 色系、5 类 25 项、6 模板 + 1 隐藏范围模板、11 单位；6 风格、SCOPES 范围定义、8 条演示参考区间；施工节点 BUILD_NODES / ITEM_NODE / nodeOfItem
-assets/js/contract.js         接口、枚举、SCHEMES、默认状态 v3（order / build）、七屏 SCREEN_LIST、scopeLabel / styleLabel
+assets/css/<screen>.css       八个屏各自的样式（含 scope.css、contract.css、build.css）
+assets/css/admin.css          管理系统样式（表格 / KPI / 工序 / 登录页 / 响应式）
+assets/js/catalog.js          16 色、4 色系、5 类 25 项、6 模板 + 1 隐藏范围模板、11 单位；6 风格、SCOPES 范围定义、8 条演示参考区间；12 道标准工序 BUILD_NODE_ORDER / BUILD_NODES（工期 + 55 个施工项）
+assets/js/contract.js         接口、枚举、SCHEMES、默认状态 v5（order / build / contract）、八屏 SCREEN_LIST（含 contract）、scopeLabel / styleLabel
+assets/js/roles.js            v1.6 角色（客户 / 装修业务员 / 工程管家）、ACTIONS 动作白名单、can / need / deny 越权文案、会话 B18.session
 assets/js/data.js             7 条官方模拟记录
-assets/js/calc.js             rows / totals / procurement（数值数量 + 节点）/ quote.build（newCode / nodesFor / makeBuild / view；v1.5 计划 / 甘特 / S 曲线 / 成本 / 进度记录）
-assets/js/store.js            localStorage、v1 / v2 / v3 → v4 迁移、patch / replace / reset、多步回退栈（undo / undoInfo，最多 20 步）；styleId / scope / onsite / cleanOrder / cleanBuild 白名单清洗
-assets/js/actions.js          配色、风格、改造范围（selectStyle / applyScope）、模板、加项、改价、现场（v1.5 现场信息 / 核查表 / 实测 / 待整改 / 双方确认）、下单 placeOrder、采购 / 节点、进度填报 / 计划 / 日报 / 材料消耗 / 单价 / 验收、undo、日志、历史
+assets/js/calc.js             rows / totals / procurement / moneyUpper（人民币大写）/ quote.build（newCode / nodesFor（固定 12 道）/ makeBuild / view：含施工项 items、节点 pct = max(手动, 施工项比)、计划 / 甘特 / S 曲线 / 成本 / 进度记录）
+assets/js/store.js            localStorage、v1–v4 → v5 迁移（旧施工单自动补 12 工序、redo → demolish）、patch / replace / reset、多步回退栈（undo / undoInfo，最多 20 步）、applyServer（联机接管）、styleId / scope / onsite / contract / cleanOrder / cleanBuild 白名单清洗
+assets/js/actions.js          配色、风格、改造范围、模板、加项、改价、现场核查、下单 placeOrder、预约确认 confirmAppointment、合同 createContract / signContract、采购 / 节点 / 施工项 toggleWorkItem、进度填报 / 计划 / 日报 / 材料消耗 / 单价 / 验收、undo；全部经 guard 角色复核
+assets/js/api.js              联机探测（/api/health）→ 登录卡 → /api/auth/* /api/state /api/sync；本地模式零请求
 assets/js/item-picker.js      项目库抽屉（暂估单与现场共用）
 assets/js/workspace.js        方案模板 + 变更记录抽屉
 assets/js/ui.js               esc / money / when / toast
-assets/js/router.js / app.js  hash 路由、步骤条、屏渲染、全局提示条
-assets/js/screens/*.js        七个屏模块（render(root, api)），含 screens/scope.js（范围向导 + 结果页）、screens/onsite.js（现场核查 + 扩展区 + 可打印核查单）与 screens/build.js（施工：采购 · 进场 / 施工节点 / 进度 + 甘特 / S 曲线 / 日报 / 材料 / 成本 / 验收）
+assets/js/router.js / app.js  hash 路由、步骤条、角色条、屏渲染、全局提示条
+assets/js/screens/*.js        八个屏模块（render(root, api)）：scope / onsite / contract（合同：草稿预览 / 生成 / 双方签字 / 已生效）/ build（采购 · 进场 / 施工节点 + 施工项 / 进度 + 甘特 / S 曲线 / 日报 / 材料 / 成本 / 验收）
+assets/js/admin.js            管理系统（vanilla，无依赖）：登录、6 个页签、按钮按角色禁用、动作走 /api/actions
+server/server.js              演示后端入口：静态托管仓库根目录 + /api/*（PORT / HOST / B18_DB）
+server/db.js                  node:sqlite：users / sessions / orders / events 四张表
+server/auth.js                sha256(salt:密码)、HttpOnly 会话 Cookie（7 天）
+server/seed.js                演示账号（customer / sales / manager / admin，密码 b18demo）+ 客户预置空订单
+server/engine.js              node:vm 同构引擎：加载前端 roles / catalog / contract / data / calc / store / actions；runAction / normalize / analyze / can / deny
+server/api.js                 /api/health · /api/auth/{login,logout,me} · /api/state · /api/sync · /api/actions · /api/orders[/:id] · /api/summary · /api/accounts · /api/events
 assets/img/room-<id>.webp     16 张配色示意 + room-base.jpg + favicon
-assets/img/room-base.jpg      CC0 客厅底图
 tools/build-colors.py         从底图批量生成 16 张配色 webp
-tests/calc.test.js            纯 Node 数据/状态断言（1380 条 / 69 组）
-tests/e2e.mjs                 Chrome headless + CDP 全链路验收（397 条）
+tests/calc.test.js            纯 Node 数据/状态/角色断言（1680 条 / 78 组）
+tests/api.test.js             纯 Node 后端 API 断言（350 条 / 10 组，临时 SQLite）
+tests/e2e.mjs                 Chrome headless + CDP 客户系统全链路验收（433 条，file:// 本地模式）
+tests/admin.e2e.mjs           Chrome headless + CDP 管理系统 + 客户系统联机模式验收（72 条，真后端 + 临时 SQLite）
 tests/acceptance.md           总控验收记录
 docs/one-page.html            一页落地说明（可打印）
+docs/backend.md               演示后端说明：接口 / 表 / 角色矩阵 / 同构引擎 / 双模式
 docs/CREDITS.md               数据与素材来源
 deliverables/b18-demo-3min.mp4 3 分钟演示视频（v1.1 重录）
 ```
@@ -178,10 +220,22 @@ deliverables/b18-demo-3min.mp4 3 分钟演示视频（v1.1 重录）
 ## 测试与验收
 
 ```powershell
-node tests/calc.test.js
-node tests/e2e.mjs
+node tests/calc.test.js         # 数据 / 状态 / 角色（78 组 / 1680 条断言）
+node tests/api.test.js          # 演示后端 API（10 组 / 350 条断言）
+node tests/e2e.mjs              # 客户系统全链路（433 条检查，file:// 本地模式）
+node tests/admin.e2e.mjs        # 管理系统 + 客户系统联机模式（72 条检查，真后端 + Chrome headless）
+# 或：npm test · npm run test:api · npm run test:e2e · npm run test:admin
 ```
 
+2026-12-28 实测（v1.6）：
+
+- `tests/calc.test.js`：**78 组、1680 条断言全部通过**（v1.5 的 69 组按 12 道工序 / 合同 / 角色改写，并新增 9 组：角色矩阵与越权文案、预约确认与改约回待确认、合同生成 / 大写 / 付款节点 / 双方签字生效、合同金额冻结、施工项勾选与节点进度、人民币大写、v4 → v5 存储清洗（补 12 工序 / 已完工保持原节点 / 合同与预约确认白名单）、undo 合同与施工项、applyServer 联机接管）。
+- `tests/api.test.js`：**10 组、350 条断言全部通过**（登录会话 / 401 / Cookie 属性、客户下单预约、`/api/sync` 角色复核与 normalize、业务员确定预约、管家现场确认、合同生成与双方签字（客户经客户系统）、12 道工序 / 施工项 / 采购 / 竣工验收全程 `/api/actions`、管理员只读与账号、动态流水、SQLite 持久化、退出登录与会话失效、静态托管 admin.html 与目录穿越拒绝）。
+- `tests/e2e.mjs`：**433 条检查全部通过**（在 v1.5 的 397 条基础上改写并新增 36 条：8 屏步骤条、角色条切换、客户 → 业务员「确定预约」→ 管家「开始现场核查」→ 现场确认 → 去签合同、合同草稿 / 生成 / 大写 / 乙方签字 / 客户签甲方 / 合同生效、施工屏 12 道工序与 55 个施工项（勾选 1 / 4 → 25%）、采购逐级、完工 → 100%、v1.5 全屏回退条覆盖合同屏、375px 合同 / 施工无横向溢出、暂估单三列垂直居中偏差 ≤ 1px、范围屏主按钮米白底品牌绿字；无外部请求、控制台零错误）。
+- `tests/admin.e2e.mjs`：**72 条检查全部通过**（真实 Node 后端 + 临时 SQLite：登录卡与错误密码、业务员工作台 / 预约确认 / 账号页仅管理员提示、管家现场确认与 12 道工序、业务员生成合同 / 乙方签字、客户经 API 签甲方 → 合同生效、施工解锁后管家开工 / 勾选施工项 25% / 采购下单到货验收、375px 详情无横向溢出、管理员只读与账号表 / 权限矩阵、客户系统联机模式（/api/health 可达 → 登录卡 → 载入服务端状态 → 改配色后 /api/sync 落库，员工登录提示去管理系统）、控制台零错误、无外部请求）。
+- 线上地址同脚本验收：见 `tests/acceptance.md`。
+
+`tests/e2e.mjs` / `tests/admin.e2e.mjs` 默认使用 `C:/Program Files/Google/Chrome/Application/chrome.exe`，可用环境变量 `CHROME` 覆盖；`B18_E2E_URL=https://.../` 可验收线上版本。截图输出 `.tmp-e2e/`（已忽略）。演示后端需要 Node ≥ 22.5（`node:sqlite`）。
 2026-12-28 实测（v1.5）：
 
 - `tests/calc.test.js`：**69 组、1380 条断言全部通过**（在 v1.4 的 51 组 / 956 条基础上更新版本断言并新增 18 组：回退栈深度 / 合并 / 20 步上限 / 刷新保留 / reset 清空 / 回退现场确认与切模板、现场信息 / 核查表 / 实测 / 待整改 / 双方确认校验与上限、切范围清空与确认后保留、默认计划与计划日期校验、进度填报与 pct 20 → 33 → 53 → 67 → 100、延期天、甘特与 S 曲线与 150 列上限、施工日报、材料消耗、人材机成本、竣工验收、v3 → v4 存储清洗）。
@@ -198,7 +252,7 @@ node tests/e2e.mjs
 
 ## 部署
 
-纯静态站，GitHub Pages 从 `main` 根目录发布：<https://jamine2024.github.io/b18-jiugai-yun/>。任何静态托管（Cloudflare Pages / Netlify / 对象存储 / 内网静态服务器）均可直接使用仓库根目录。
+前端是纯静态站，GitHub Pages 从 `main` 根目录发布：<https://jamine2024.github.io/b18-jiugai-yun/>。任何静态托管（Cloudflare Pages / Netlify / 对象存储 / 内网静态服务器）均可直接使用仓库根目录（本地演示模式，角色条可切换）。演示后端与联机版 `/admin.html` 需要 Node ≥ 22.5：在装有 Node 的机器或服务器上 `npm start`（`server/` 会同时托管静态文件与 `/api/*`）。
 
 ## 设计决策
 
@@ -208,6 +262,11 @@ node tests/e2e.mjs
 - **待核不是 0**：pending 行没有 amount；`totals` 只累加非 pending；无任何官方/扩展总计为 0 元时显示「待核价」。
 - **幂等（v1.4）**：`placeOrder()` 已有订单直接返回原单号；`confirmOnsite()` 重复调用不重复加 120 元、不改订单与施工单；采购项与节点只能逐级推进，越级 / 回退 / 重复动作返回 `ok:false` 且不改状态。
 - **施工状态机（v1.4）**：`order` 在下单时冻结单号与金额；`build` 在现场确认那一刻由已定价行派生一次（采购项 = 材料名 × 数值数量 × 单位 × 节点），之后只改状态；节点 `ready` 由 `calc.build.view` 派生（前一节点 done + 本节点采购项全部 accepted），进度 = 完成节点数 / 总节点数；旧 `#/progress` 路由兼容到 `#/build`。
+- **角色白名单是唯一守卫（v1.6）**：`assets/js/roles.js` 的 `ACTIONS`（动作 → 允许角色）是唯一权限表；`B18.actions` 每个导出都被 `guard(name, fn)` 包住，越权返回 `{ ok:false, error }` 且不改状态；未列出的 `undo / resetDemo` 所有角色可用。本地演示模式用 `B18.setRole()` 只改会话（存 `<STORAGE_KEY>.role`），不进回退栈；联机模式角色来自登录会话，服务端 `engine.can()` 用同一张表复核。
+- **合同是快照（v1.6）**：`createContract()` 只在现场确认 + 施工单存在后由装修业务员调用；价款 = 下单冻结金额（`order.total`），大写用 `moneyUpper`，明细只快照已定价行，工期 = 各工序计划天数之和，付款节点 30/30/30/10（尾款补差）；`signContract('owner')` 只允许客户且必须 `agree:true`，`signContract('sales')` 只允许装修业务员；两方齐才 `status='signed'`、`signedAt` 生效、step → `updated`；合同生成后改清单不影响合同。
+- **12 道标准工序 + 施工项（v1.6）**：`BUILD_NODE_ORDER` 固定 12 道（工期 26 天、55 个施工项）；`nodesFor()` 任何施工单都返回全部 12 道（不再只按采购项挑节点）；节点进度 = `done ? 100 : doing ? min(99, max(progress, round(施工项完成数 / 总数 × 100))) : 0`；`toggleWorkItem` 只对 doing 节点、只认目录里有的施工项；完成节点后 `doneItems` 保留但视图视为全部完成。旧 v1.5 施工单（`protect / paint / final`、节点 id `redo`）在 `cleanBuild` 里补齐缺失工序并映射 `redo → demolish`，未完工才补、已完工保持原节点。
+- **同构后端不重写业务（v1.6）**：`server/engine.js` 用 `node:vm` 加载前端同一套 `roles / catalog / contract / data / calc / store / actions`，用内存 `localStorage` 包住该订单的 `storage_json`（与浏览器两个键同构），所以 `runAction`、`normalize`、`analyze` 的结果和前端本地算完全一致；`/api/sync` 信任客户端算好的 state 但不信任角色（先 `engine.can` 再 `normalize` 再落库）；只有 actions.js 真实导出的动作名才能通过（`knownAction`，避免未列出的字符串被 `roles.can` 默认放行）。
+- **双模式（v1.6）**：`assets/js/api.js` 只在 `http(s)` 下探测 `/api/health`（1.5s 超时），不可达即本地演示模式（零请求，file:// 可用）；可达则登录 → `/api/state` 恢复 → 每个动作成功后 150ms 防抖 `POST /api/sync`（403 时 toast + 重新拉取服务端状态）；管理系统所有动作直接 `POST /api/actions` 由服务端执行。401 一律回登录卡。
 - **回退整份快照（v1.5）**：`B18.store.patch / replace` 在写入前把当前状态深拷贝入栈（同 coalesce 键 8 秒内合并），`undo()` 弹栈整份还原并重新 normalize —— 所以 step 可回退、onsiteConfirmed 可还原、施工单可撤销；栈存 `<STORAGE_KEY>.undo`，不做 redo。
 - **进度是派生的（v1.5）**：`pct = round(Σ node.pct / 节点数)`，节点 pct 只在 doing 时取 0–99 的填报值（done = 100），没填报时与 v1.4 的 done / total 完全一致；甘特 / S 曲线 / 延期 / 成本全部在 `calc.build.view` 里派生，不写存储。
 - **成本不编价（v1.5）**：人材机单价全由使用者填写，留空 = 不计成本并列入「未填单价」；预算取下单金额，不改写。
@@ -219,8 +278,10 @@ node tests/e2e.mjs
 
 - 扩展项目库 / 模板 / 配色均为演示目录，不是企业真实服务、报价或色号；官方数据仍是唯一带组委会数字的路径。
 - 演示参考区间只用于「这个范围大概长什么样」的量级参考，不是任何企业的报价；清单里的数量也是示例，需现场核查与填写者确认。
-- 不接后端、不做登录 / 真实预约 / 支付 / LLM / 实时图像生成；不做业主 / 核查员角色切换。
-- 下一步：用真实计价口径替换官方 7 条；把项目库映射到企业真实 SKU、工单与采购接口；再接知识库、图像生成与现场进度上报。
+- 演示后端是 SQLite 单机 + HttpOnly 会话 Cookie + 固定演示密码 `b18demo`（登录卡直接写出），不是生产账号体系：没有注册 / 找回密码 / 短信 / 支付 / 对象存储 / 权限管理后台，也没有 HTTPS 终止与速率限制；`/api/sync` 信任客户端算的 state（只做角色复核 + normalize），`/api/actions` 才是服务端权威执行。
+- 合同是原型文本（价款 / 工期 / 四笔付款 / 5 条固定条款 + 双方名字签字），不是可签署的电子合同：没有 CA 签名、时间戳或附件上传。
+- 不接真实支付、短信、地图、LLM、实时图像生成与工地摄像头；施工进度仍是人工勾选 / 填报 + 服务端落库。
+- 下一步：把官方 7 条计价口径换成企业真实口径并接入真实 SKU / 工单 / 采购接口；给演示后端补上 HTTPS、登录限流与审计导出；合同签发接电子签；施工项与进度对接现场拍照 / 视频留证。
 
 ## 素材与致谢
 

@@ -212,18 +212,11 @@
 
   // 节点列表：成品保护 → 有采购项的工种节点（按固定顺序）→ 竣工验收。
   // v1.5：节点带 planStart / planEnd / progress（由 makeBuild / cleanBuild 填默认计划）。
+  // v1.6：任何施工单都按目录生成全部 12 道标准工序（含官方样例），节点带 doneItems（已勾选的施工项）。
   function nodesFor(purchaseList) {
-    var present = {};
-    (purchaseList || []).forEach(function (p) { if (p && p.nodeId) present[p.nodeId] = true; });
-    var ids = [];
-    B18.catalog.BUILD_NODE_ORDER.forEach(function (id) {
-      if (id === 'final') return;
-      if (id === 'protect' || present[id]) ids.push(id);
-    });
-    ids.push('final');
-    return ids.map(function (id) {
+    return B18.catalog.BUILD_NODE_ORDER.map(function (id) {
       var meta = B18.catalog.BUILD_NODES[id] || { id: id, name: id };
-      return { id: id, name: meta.name, status: 'todo', startedAt: 0, doneAt: 0, planStart: '', planEnd: '', progress: 0 };
+      return { id: id, name: meta.name, status: 'todo', startedAt: 0, doneAt: 0, planStart: '', planEnd: '', progress: 0, doneItems: [] };
     });
   }
 
@@ -309,7 +302,19 @@
         var waiting = purchase.filter(function (p) { return p.nodeId === n.id && p.status !== 'accepted'; });
         if (waiting.length) reasons.push('等 ' + waiting.map(function (p) { return p.material; }).join('、') + ' 进场');
       }
-      var pct = n.status === 'done' ? 100 : (n.status === 'doing' ? Math.max(0, Math.min(99, Math.round(Number(n.progress) || 0))) : 0);
+      // v1.6：节点进度 = 手动填报 progress 与「已完成施工项 / 总施工项」取高值；done 固定 100，todo 固定 0。
+      var meta = B18.catalog.BUILD_NODES[n.id] || {};
+      var defItems = meta.items || [];
+      var doneMap = {};
+      if (Array.isArray(n.doneItems)) n.doneItems.forEach(function (x) { doneMap[x] = true; });
+      var items = defItems.map(function (it) {
+        return { id: it.id, name: it.name, done: n.status === 'done' || (n.status === 'doing' && doneMap[it.id] === true) };
+      });
+      var itemsDone = 0;
+      items.forEach(function (it) { if (it.done) itemsDone += 1; });
+      var itemsPct = items.length ? Math.round(itemsDone / items.length * 100) : 0;
+      var manualPct = Math.round(Number(n.progress) || 0);
+      var pct = n.status === 'done' ? 100 : (n.status === 'doing' ? Math.max(0, Math.min(99, Math.max(manualPct, itemsPct))) : 0);
       var planStart = n.planStart || '';
       var planEnd = n.planEnd || '';
       var ps = dayOf(planStart), pe = dayOf(planEnd);
@@ -322,7 +327,8 @@
       return {
         id: n.id, name: n.name, status: n.status, ready: n.status === 'todo' && reasons.length === 0,
         reasons: reasons, startedAt: n.startedAt || 0, doneAt: n.doneAt || 0,
-        pct: pct, planStart: planStart, planEnd: planEnd,
+        pct: pct, items: items, itemsDone: itemsDone, itemsTotal: items.length,
+        planStart: planStart, planEnd: planEnd,
         planDays: (ps !== null && pe !== null) ? Math.max(1, pe - ps + 1) : 0,
         actualStart: n.startedAt ? ymd(n.startedAt) : '',
         actualEnd: n.doneAt ? ymd(n.doneAt) : '',
@@ -472,11 +478,57 @@
     };
   }
 
+
+  // 人民币大写（合同用）：整数部分按 4 位分组转大写，角分另算；0 → 零元整。
+  function moneyUpper(v) {
+    var n = Math.round((Number(v) || 0) * 100);
+    if (!isFinite(n)) n = 0;
+    var neg = n < 0;
+    if (neg) n = -n;
+    var dg = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖'];
+    var u = ['', '拾', '佰', '仟'];
+    var big = ['', '万', '亿', '万亿'];
+    var fen = n % 100;
+    var yuan = (n - fen) / 100;
+    function group4(x) {
+      var out = '';
+      var zero = false;
+      for (var i = 3; i >= 0; i--) {
+        var d = Math.floor(x / Math.pow(10, i)) % 10;
+        if (d === 0) { if (out) zero = true; }
+        else { if (zero) { out += '零'; zero = false; } out += dg[d] + u[i]; }
+      }
+      return out;
+    }
+    var groups = [];
+    var x = yuan;
+    while (x > 0) { groups.push(x % 10000); x = Math.floor(x / 10000); }
+    var intTxt = '';
+    for (var gi = groups.length - 1; gi >= 0; gi--) {
+      var g = groups[gi];
+      if (g === 0) continue;
+      var gs = group4(g);
+      if (intTxt && g < 1000) gs = '零' + gs;
+      intTxt += gs + big[gi];
+    }
+    var out = yuan > 0 ? intTxt + '元' : '零元';
+    var jiao = Math.floor(fen / 10), f = fen % 10;
+    if (fen === 0) out += '整';
+    else {
+      if (yuan > 0 && jiao === 0) out += '零';
+      if (jiao > 0) out += dg[jiao] + '角';
+      if (f > 0) out += dg[f] + '分';
+      else out += '整';
+    }
+    return (neg ? '负' : '') + out;
+  }
+
   B18.quote = {
     rows: rows,
     totals: totals,
     procurement: procurement,
     isOfficialTemplate: isOfficialTemplate,
+    moneyUpper: moneyUpper,
     build: {
       newCode: newCode,
       nodesFor: nodesFor,

@@ -3,10 +3,10 @@
 
   var B18 = window.B18 = window.B18 || {};
 
-  B18.version = '1.5.0';
+  B18.version = '1.6.0';
   B18.STORAGE_KEY = 'b18' + '.demo' + '.v1';
 
-  // 七个屏与进度阶段的固定顺序。屏 id 同时是路由 #/<id>。
+  // 八个屏与进度阶段的固定顺序。屏 id 同时是路由 #/<id>。
   B18.SCREEN_LIST = [
     { id: 'knowledge',   step: 'inquiry',     label: '咨询',     title: '旧改知识问答' },
     { id: 'scope',       step: 'scope',       label: '范围',     title: '改造范围' },
@@ -14,10 +14,11 @@
     { id: 'quote',       step: 'estimate',    label: '暂估',     title: '暂估单' },
     { id: 'appointment', step: 'appointment', label: '预约',     title: '预约现场核查' },
     { id: 'onsite',      step: 'onsite',      label: '现场核查', title: '现场记录' },
+    { id: 'contract',    step: 'contract',    label: '合同',     title: '合同签订' },
     { id: 'build',       step: 'updated',     label: '施工',     title: '施工' }
   ];
 
-  B18.STEP_ORDER = ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'updated'];
+  B18.STEP_ORDER = ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'contract', 'updated'];
   B18.STEP_LABELS = {
     inquiry: '咨询中',
     scope: '已定范围',
@@ -25,6 +26,7 @@
     estimate: '已出暂估单',
     appointment: '已预约',
     onsite: '已现场核查',
+    contract: '已签合同',
     updated: '已进施工'
   };
 
@@ -52,7 +54,7 @@
   B18.SCHEMES = schemes;
 
   B18.DEFAULT_STATE = {
-    version: 4,
+    version: 5,
     templateId: 'official',
     step: 'inquiry',
     scheme: null,
@@ -74,6 +76,7 @@
     journal: [],
     order: null,
     build: null,
+    contract: null,
     customItems: [],
     officialEdits: {},
     history: [],

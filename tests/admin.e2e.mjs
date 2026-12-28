@@ -1,0 +1,403 @@
+// B18 管理系统（admin.html）验收：真实 Node 后端（临时 SQLite）+ 本机 Chrome headless + CDP。
+// 运行：node tests/admin.e2e.mjs
+// 覆盖：登录页 → 装修业务员确定预约 / 生成合同 / 签乙方 → 工程管家现场确认 / 12 道工序 / 施工项 / 采购 →
+//       客户在客户系统签甲方 → 合同生效解锁施工 → 管理员只读看板与账号 → 375 窄屏无横向溢出。
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const { open } = require(path.join(root, 'server', 'db.js'));
+const seed = require(path.join(root, 'server', 'seed.js'));
+const { createServer } = require(path.join(root, 'server', 'server.js'));
+
+const chrome = process.env.CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const cdpPort = 9500 + Math.floor(Math.random() * 400);
+const runId = Date.now();
+const profile = path.join(os.tmpdir(), 'b18-admin-e2e-' + runId);
+const dbFile = path.join(os.tmpdir(), 'b18-admin-e2e-' + runId + '.db');
+const shotDir = path.join(root, '.tmp-e2e');
+fs.mkdirSync(shotDir, { recursive: true });
+
+let failures = 0;
+let checks = 0;
+function ok(cond, label, extra) {
+  checks += 1;
+  if (cond) console.log('  ok  ' + label);
+  else { failures += 1; console.error('FAIL  ' + label + (extra === undefined ? '' : ' :: ' + JSON.stringify(extra))); }
+}
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+/* ---------- 后端：临时库 + 随机端口 ---------- */
+const db = open(dbFile);
+seed.seed(db);
+const server = createServer(db);
+await new Promise((res) => server.listen(0, '127.0.0.1', res));
+const base = 'http://127.0.0.1:' + server.address().port;
+
+async function apiCall(method, p, body, cookie) {
+  const headers = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (cookie) headers['Cookie'] = cookie;
+  const res = await fetch(base + p, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const setCookie = res.headers.getSetCookie ? res.headers.getSetCookie() : [];
+  let json = null;
+  try { json = await res.json(); } catch (err) { json = null; }
+  return { status: res.status, body: json, cookie: setCookie[0] ? setCookie[0].split(';')[0] : '' };
+}
+
+/* ---------- Chrome headless + CDP ---------- */
+const chromeProc = spawn(chrome, [
+  '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run',
+  '--remote-debugging-port=' + cdpPort, '--user-data-dir=' + profile,
+  '--window-size=1440,1100', 'about:blank'
+], { stdio: 'ignore' });
+
+let ws;
+const pending = new Map();
+let seq = 0;
+let externalRequests = [];
+let consoleErrors = [];
+
+function send(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function waitJson(url, timeout = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    try { const r = await fetch(url); if (r.ok) return await r.json(); } catch (e) {}
+    await sleep(150);
+  }
+  throw new Error('DevTools endpoint timeout: ' + url);
+}
+async function connect() {
+  const list = await waitJson('http://127.0.0.1:' + cdpPort + '/json/list');
+  const target = list.find((t) => t.type === 'page');
+  if (!target) throw new Error('no page target');
+  ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener('open', resolve, { once: true });
+    ws.addEventListener('error', reject, { once: true });
+  });
+  ws.addEventListener('message', (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id) {
+      const p = pending.get(msg.id);
+      if (!p) return;
+      pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(msg.error.message)); else p.resolve(msg.result);
+      return;
+    }
+    if (msg.method === 'Runtime.exceptionThrown') {
+      const d = msg.params.exceptionDetails;
+      consoleErrors.push('exception: ' + (d.exception?.description || d.text));
+    }
+    if (msg.method === 'Runtime.consoleAPICalled' && msg.params.type === 'error') {
+      consoleErrors.push('console.error: ' + msg.params.args.map((a) => a.value ?? a.description ?? '').join(' '));
+    }
+    if (msg.method === 'Log.entryAdded' && msg.params.entry.level === 'error') {
+      const t = msg.params.entry.text || '';
+      // 登录页探测 /api/auth/me 的 401 是预期结果（未登录），不算脚本错误
+      if (/status of 401/.test(t)) return;
+      consoleErrors.push('log: ' + t);
+    }
+    if (msg.method === 'Network.requestWillBeSent') {
+      const u = msg.params.request.url;
+      if (/^https?:\/\//i.test(u) && !u.startsWith(base + '/')) externalRequests.push(u);
+    }
+  });
+  await send('Page.enable');
+  await send('Runtime.enable');
+  await send('Log.enable');
+  await send('Network.enable');
+}
+
+async function evaluate(expression) {
+  const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true });
+  if (r.exceptionDetails) {
+    throw new Error('evaluate failed: ' + (r.exceptionDetails.exception?.description || r.exceptionDetails.text) + ' :: ' + expression.slice(0, 140));
+  }
+  return r.result.value;
+}
+async function waitFor(expression, label, timeout = 6000) {
+  const start = Date.now();
+  let last;
+  while (Date.now() - start < timeout) {
+    try { last = await evaluate(expression); if (last) return last; } catch (e) { last = e.message; }
+    await sleep(120);
+  }
+  throw new Error('waitFor timeout: ' + label + ' :: ' + JSON.stringify(last));
+}
+async function click(selector, label) {
+  const hit = await evaluate('(function(){var el=document.querySelector(' + JSON.stringify(selector) + '); if(!el) return false; el.click(); return true;})()');
+  if (!hit) throw new Error('click target missing: ' + selector + ' (' + label + ')');
+  await sleep(240);
+}
+async function shot(name) {
+  const r = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+  fs.writeFileSync(path.join(shotDir, name + '.png'), Buffer.from(r.data, 'base64'));
+}
+async function text(selector) {
+  return await evaluate('(function(){var el=document.querySelector(' + JSON.stringify(selector) + '); return el ? el.innerText : "";})()');
+}
+// 在表达式里引用选择器：JSON.stringify 避免引号转义问题
+const q = (sel) => 'document.querySelector(' + JSON.stringify(sel) + ')';
+const stateAttr = (sel, name) => '(' + q(sel) + ' ? ' + q(sel) + '.getAttribute(' + JSON.stringify(name) + ') : null)';
+
+/* ---------- 主流程 ---------- */
+async function main() {
+  // 1) 预置：客户（客户系统 /api/actions）选色 → 暂估 → 下单 → 提交预约
+  const cLogin = await apiCall('POST', '/api/auth/login', { username: 'customer', password: 'b18demo' });
+  ok(cLogin.status === 200 && cLogin.cookie.startsWith('b18_sid='), 'API：客户账号登录（b18demo）');
+  const ck = cLogin.cookie;
+  await apiCall('POST', '/api/actions', { action: 'selectScheme', args: ['cream'] }, ck);
+  await apiCall('POST', '/api/actions', { action: 'generateEstimate', args: [] }, ck);
+  let r = await apiCall('POST', '/api/actions', { action: 'bookAppointment', args: [{ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示路 18 号', contact: '王女士', note: '' }] }, ck);
+  ok(r.status === 200 && r.body.ok === true, 'API：客户提交预约（待确认）');
+  r = await apiCall('POST', '/api/actions', { action: 'placeOrder', args: [] }, ck);
+  ok(r.status === 200 && r.body.ok === true && r.body.state.order.total === 960, 'API：客户下单，金额 960 冻结');
+  const orderId = (await apiCall('GET', '/api/state', undefined, ck)).body.id;
+  ok(orderId > 0, 'API：客户订单 id = ' + orderId);
+  const row = '[data-appt-row="' + orderId + '"]';
+  const crow = '[data-contract-row="' + orderId + '"]';
+  const srow = '[data-site-row="' + orderId + '"]';
+
+  await connect();
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await send('Page.navigate', { url: base + '/admin.html' });
+  await waitFor("document.readyState==='complete' && !!document.querySelector('#admin-login-form')", 'admin login rendered');
+  ok((await evaluate('document.title')).includes('管理系统'), '管理系统标题：' + (await evaluate('document.title')));
+  ok((await text('body')).includes('装修业务员 / 工程管家 / 管理员登录'), '登录卡说明值班角色');
+  ok(await evaluate('!!document.querySelector(\'[data-admin-user="sales"]\') && !!document.querySelector(\'[data-admin-user="manager"]\') && !!document.querySelector(\'[data-admin-user="admin"]\')'), '登录卡 3 个演示账号快捷按钮');
+  // 错误密码留在登录页
+  await evaluate("(function(){document.getElementById('admin-username').value='sales';document.getElementById('admin-password').value='wrong';document.getElementById('admin-login-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));})()");
+  await waitFor("document.querySelector('[data-admin-error]') && document.querySelector('[data-admin-error]').hidden === false", 'wrong password error');
+  ok((await text('[data-admin-error]')).includes('账号或密码不对'), '错误密码提示：' + (await text('[data-admin-error]')));
+  await shot('a01-admin-login');
+
+  /* ---------- 2) 装修业务员：确定预约 ---------- */
+  await click('[data-admin-user="sales"]', 'sales demo login');
+  await waitFor("!!document.querySelector('[data-admin-user-name]') && document.querySelector('[data-admin-user-name]').innerText.indexOf('李顾问') >= 0", 'sales logged in');
+  ok((await text('[data-admin-role]')) === '装修业务员', '顶栏显示当前角色：装修业务员');
+  await waitFor("!!document.querySelector('[data-dashboard-todos]')", 'sales dashboard');
+  const dash = await text('[data-dashboard-todos]');
+  ok(dash.includes('王女士') && dash.includes('预约待确认'), '工作台待办列客户预约待确认');
+  await shot('a02-admin-sales-dashboard');
+  await click('[data-nav="appointments"]', 'nav appointments');
+  await waitFor("!!document.querySelector('[data-appt-table]')", 'appointments table');
+  ok((await evaluate(stateAttr(row, 'data-appt-status') + ' === "pending"')), '预约行状态为待确认');
+  ok(await evaluate(q(row + ' [data-action="confirmAppointment"]') + '.disabled === false'), '业务员可点「确定预约」');
+  await click(row + ' [data-action="confirmAppointment"]', '确定预约');
+  await waitFor(stateAttr(row, 'data-appt-status') + ' === "confirmed"', 'appointment confirmed');
+  ok((await text(row)).includes('已确定预约'), '确定后行状态：已确定预约 · 待现场核查');
+  await shot('a03-admin-appt-confirmed');
+  // 业务员看账号页：只提示仅管理员可查看
+  await click('[data-nav="accounts"]', 'nav accounts (sales)');
+  await waitFor("!!document.querySelector('[data-role-matrix]')", 'role matrix');
+  ok((await text('#admin-main')).includes('仅管理员可查看全部账号'), '业务员看账号页：仅管理员可查看全部账号');
+  ok(await evaluate('!document.querySelector("[data-account-table]")'), '业务员看不到账号表');
+  await click('[data-logout]', 'sales logout');
+  await waitFor("!!document.querySelector('#admin-login-form')", 'login after sales logout');
+  ok(true, '退出后回到登录卡');
+
+  /* ---------- 3) 工程管家：现场确认 → 施工单 12 道工序 ---------- */
+  await click('[data-admin-user="manager"]', 'manager demo login');
+  await waitFor("!!document.querySelector('[data-admin-user-name]') && document.querySelector('[data-admin-user-name]').innerText.indexOf('张工') >= 0", 'manager logged in');
+  await click('[data-nav="sites"]', 'nav sites (manager)');
+  await waitFor("!!document.querySelector('[data-site-table]')", 'sites table');
+  ok((await text(srow)).includes('王女士'), '工地行显示客户');
+  await click('[data-open-site="' + orderId + '"]', 'open site detail');
+  await waitFor('!!' + q('[data-card="onsite"]'), 'site detail rendered');
+  ok((await text('[data-detail-code]')).includes('DD-'), '详情页显示订单号');
+  ok((await text('[data-card="nodes"]')).includes('现场核查确认后生成施工单'), '现场确认前：施工工序未生成');
+  ok(await evaluate(q('[data-card="onsite"] [data-action="confirmOnsite"]') + '.disabled === false'), '工程管家可确认现场核查');
+  await shot('a04-admin-site-pre-onsite');
+  await click('[data-action="confirmOnsite"]', '确认现场核查');
+  await waitFor(q('[data-card="onsite"]') + '.innerText.indexOf("现场核查已确认") >= 0', 'onsite confirmed');
+  await waitFor("!!document.querySelector('[data-node-count]')", 'nodes after onsite');
+  ok((await evaluate('document.querySelectorAll(".admin-node[data-node]").length')) === 12, '施工单 12 道标准工序');
+  ok((await text('[data-node-count]')).includes('0 / 12'), '工序计数 0 / 12');
+  const startKickoff = q('[data-node="kickoff"] [data-action="startNode"]');
+  ok(await evaluate(startKickoff + '.disabled === true'), '合同未生效时「开始施工」禁用');
+  ok((await evaluate(startKickoff + '.title')).includes('合同双方签署生效后解锁'), '禁用原因：合同双方签署生效后解锁');
+  ok((await text('[data-card="contract"]')).includes('现场核查已确认'), '合同卡提示等待业务员生成合同');
+  await shot('a05-admin-site-onsite-done');
+  await click('[data-logout]', 'manager logout');
+  await waitFor("!!document.querySelector('#admin-login-form')", 'login after manager logout');
+
+  /* ---------- 4) 装修业务员：生成合同 + 乙方签字 ---------- */
+  await click('[data-admin-user="sales"]', 'sales login again');
+  await waitFor("!!document.querySelector('[data-admin-user-name]')", 'sales logged in again');
+  await click('[data-nav="contracts"]', 'nav contracts');
+  await waitFor("!!document.querySelector('[data-contract-table]')", 'contracts table');
+  ok(await evaluate(stateAttr(crow, 'data-contract-status') + ' === "none"'), '合同行状态：待生成');
+  ok(await evaluate(q(crow + ' [data-action="createContract"]') + '.disabled === false'), '业务员可点「生成合同」');
+  await click(crow + ' [data-action="createContract"]', '生成合同');
+  await waitFor(stateAttr(crow, 'data-contract-status') + ' === "draft"', 'contract draft');
+  const draftRow = await text(crow);
+  ok(/HT-\d{8}-\d{4}/.test(draftRow), '合同号 HT-YYYYMMDD-NNNN');
+  ok(draftRow.includes('¥960.00'), '合同金额 = 下单冻结金额 960');
+  ok(draftRow.includes('26 天'), '合同工期 26 天（12 道标准工序）');
+  ok(draftRow.includes('甲方 待签') && draftRow.includes('乙方 待签'), '双方均待签');
+  await shot('a06-admin-contract-draft');
+  ok(await evaluate(q(crow + ' [data-action="signContract"]') + '.disabled === false'), '业务员可点「乙方签字」');
+  await click(crow + ' [data-action="signContract"]', '乙方签字');
+  await waitFor(q(crow) + '.innerText.indexOf("乙方 已签") >= 0', 'sales signed');
+  const signedB = await text(crow);
+  ok(signedB.includes('甲方 待签'), '只有乙方签字：甲方仍待签');
+  ok(!signedB.includes('乙方签字'), '乙方签字按钮已消失');
+  await shot('a07-admin-contract-sales-signed');
+  await click('[data-logout]', 'sales logout 2');
+  await waitFor("!!document.querySelector('#admin-login-form')", 'login after sales logout 2');
+
+  /* ---------- 5) 客户在客户系统签甲方（同源 API，同一订单） ---------- */
+  r = await apiCall('POST', '/api/actions', { id: orderId, action: 'signContract', args: ['owner', { name: '王女士', agree: true }] }, ck);
+  ok(r.status === 200 && r.body.ok === true && r.body.state.contract.status === 'signed', 'API：客户在客户系统签甲方 → 合同生效');
+  ok(r.body.state.step === 'updated', 'API：合同生效后流程进入施工阶段');
+  ok(r.body.state.contract.amount === 960 && r.body.state.contract.amountUpper === '玖佰陆拾元整', 'API：合同金额大写冻结');
+
+  /* ---------- 6) 业务员在详情页只读：施工按钮禁用（需工程管家） ---------- */
+  await click('[data-admin-user="sales"]', 'sales login 3');
+  await waitFor("!!document.querySelector('[data-admin-user-name]')", 'sales logged in 3');
+  await click('[data-nav="contracts"]', 'nav contracts 2');
+  await waitFor(stateAttr(crow, 'data-contract-status') + ' === "signed"', 'contract signed row');
+  ok((await text(crow)).includes('已生效'), '合同行状态：已生效');
+  await click('[data-nav="sites"]', 'nav sites 2');
+  await waitFor("!!document.querySelector('[data-site-table]')", 'sites table 2');
+  ok((await text(srow)).includes('施工中'), '工地行状态：施工中');
+  await click('[data-open-site="' + orderId + '"]', 'open site detail 2');
+  await waitFor("!!document.querySelector('[data-node-count]')", 'site detail 2');
+  ok(await evaluate(startKickoff + '.disabled === true'), '业务员在工地详情：开始施工禁用');
+  ok((await evaluate(startKickoff + '.title')).includes('仅「工程管家」可操作'), '业务员禁用原因：仅「工程管家」可操作');
+  ok((await text('[data-card="contract"]')).includes('已生效'), '详情页合同卡显示已生效');
+  await shot('a08-admin-site-signed-sales-view');
+  await click('[data-logout]', 'sales logout 3');
+  await waitFor("!!document.querySelector('#admin-login-form')", 'login after sales logout 3');
+
+  /* ---------- 7) 工程管家：开工 → 施工项 → 采购进场 ---------- */
+  await click('[data-admin-user="manager"]', 'manager login 2');
+  await waitFor("!!document.querySelector('[data-admin-user-name]') && document.querySelector('[data-admin-user-name]').innerText.indexOf('张工') >= 0", 'manager logged in 2');
+  await click('[data-nav="sites"]', 'nav sites 3');
+  await waitFor("!!document.querySelector('[data-site-table]')", 'sites table 3');
+  await click('[data-open-site="' + orderId + '"]', 'open site detail 3');
+  await waitFor("!!document.querySelector('[data-node-count]')", 'site detail 3');
+  ok(await evaluate(startKickoff + '.disabled === false'), '合同生效后工程管家可开始施工');
+  await click('[data-node="kickoff"] [data-action="startNode"]', '开始开工交底');
+  await waitFor(stateAttr('[data-node="kickoff"]', 'data-node-status') + ' === "doing"', 'kickoff doing');
+  ok(await evaluate(q('[data-work="kickoff:site"]') + '.disabled === false'), '施工中节点的施工项可勾选');
+  await click('[data-work="kickoff:site"]', '勾选施工项 现场交底');
+  await waitFor(q('[data-work="kickoff:site"]') + '.classList.contains("is-done")', 'work item done');
+  ok((await text('[data-node="kickoff"] .admin-work-count')).includes('1 / 4'), '施工项计数 1 / 4');
+  ok((await text('[data-node="kickoff"] .admin-node-pct')) === '25%', '节点进度 = 施工项 1 / 4 = 25%');
+  await shot('a09-admin-site-workitem');
+  await click('[data-node="kickoff"] [data-action="finishNode"]', '完成开工交底');
+  await waitFor(stateAttr('[data-node="kickoff"]', 'data-node-status') + ' === "done"', 'kickoff done');
+  ok((await text('[data-node-count]')).includes('1 / 12'), '工序计数 1 / 12');
+  ok(await evaluate(q('[data-node="paint"] [data-action="startNode"]') + '.disabled === true'), '墙面施工：前序未完成且采购未进场 → 禁用');
+  // 采购：下单 → 到货 → 验收入场
+  ok(await evaluate(q('[data-purchase-row="mat-paint"] [data-action="orderPurchase"]') + '.disabled === false'), '工程管家可对采购项下单');
+  await click('[data-purchase-row="mat-paint"] [data-action="orderPurchase"]', '采购下单 mat-paint');
+  await waitFor("!!document.querySelector('[data-purchase-row=\"mat-paint\"] [data-purchase-status=\"ordered\"]')", 'purchase ordered');
+  await click('[data-purchase-row="mat-paint"] [data-action="receivePurchase"]', '登记到货 mat-paint');
+  await waitFor("!!document.querySelector('[data-purchase-row=\"mat-paint\"] [data-purchase-status=\"arrived\"]')", 'purchase arrived');
+  await click('[data-purchase-row="mat-paint"] [data-action="acceptPurchase"]', '验收入场 mat-paint');
+  await waitFor("!!document.querySelector('[data-purchase-row=\"mat-paint\"] [data-purchase-status=\"accepted\"]')", 'purchase accepted');
+  ok((await text('[data-purchase-count]')).includes('已进场 1 / 2'), '采购计数 已进场 1 / 2');
+  ok((await text('[data-purchase-row="mat-paint"]')).includes('已进场'), '采购行显示已进场');
+  await shot('a10-admin-site-purchase');
+  // 375 窄屏：工地详情无横向溢出
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+  await sleep(250);
+  const m = await evaluate('({sw:document.documentElement.scrollWidth, iw:window.innerWidth, body:document.body.scrollWidth})');
+  ok(m.sw <= m.iw + 1 && m.body <= m.iw + 1, '375 工地详情无横向溢出 (' + m.sw + '/' + m.body + ' vs ' + m.iw + ')', m);
+  await shot('a11-admin-site-mobile');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await click('[data-logout]', 'manager logout 2');
+  await waitFor("!!document.querySelector('#admin-login-form')", 'login after manager logout 2');
+
+  /* ---------- 8) 管理员：看板 / 账号 / 只读 ---------- */
+  await click('[data-admin-user="admin"]', 'admin login');
+  await waitFor("!!document.querySelector('[data-admin-role]') && document.querySelector('[data-admin-role]').getAttribute('data-admin-role') === 'admin'", 'admin logged in');
+  await waitFor("!!document.querySelector('[data-dashboard-todos]')", 'admin dashboard');
+  await click('[data-nav="accounts"]', 'nav accounts (admin)');
+  await waitFor("!!document.querySelector('[data-account-table]')", 'accounts table');
+  ok((await evaluate('document.querySelectorAll("[data-account-row]").length')) === 4, '账号表 4 个演示账号');
+  const accText = await text('[data-account-table]');
+  ok(['customer', 'sales', 'manager', 'admin'].every((u) => accText.includes(u)), '账号表含 customer / sales / manager / admin');
+  ok(await evaluate('!!document.querySelector("[data-role-matrix]")'), '账号页有角色权限矩阵');
+  ok((await text('[data-role-matrix]')).includes('合同甲方签字'), '权限矩阵含合同甲方签字');
+  await shot('a12-admin-accounts');
+  await click('[data-nav="materials"]', 'nav materials (admin)');
+  await waitFor("!!document.querySelector('[data-material-table]')", 'materials table');
+  ok((await text('[data-material-row="' + orderId + '"]')).includes('王女士'), '材料与成本表有订单行');
+  await click('[data-nav="sites"]', 'nav sites (admin)');
+  await waitFor("!!document.querySelector('[data-site-table]')", 'sites table (admin)');
+  await click('[data-open-site="' + orderId + '"]', 'open site detail (admin)');
+  await waitFor("!!document.querySelector('[data-node-count]')", 'site detail (admin)');
+  const startProtect = q('[data-node="protect"] [data-action="startNode"]');
+  ok(await evaluate(startProtect + '.disabled === true'), '管理员只读：开始施工按钮禁用');
+  ok((await evaluate(startProtect + '.title')).includes('仅「工程管家」可操作'), '管理员禁用原因：仅「工程管家」可操作');
+  ok(await evaluate(q('[data-purchase-row="mat-repair"] [data-action="orderPurchase"]') + '.disabled === true'), '管理员不能对采购项下单');
+  await shot('a13-admin-site-readonly');
+  await click('[data-logout]', 'admin logout');
+  await waitFor("!!document.querySelector('#admin-login-form')", 'login after admin logout');
+  ok(true, '全部角色退出后回到登录卡');
+
+  /* ---------- 9) 客户系统联机模式（同源后端 + api.js）：登录 → 载入服务端状态 → 动作后 /api/sync 落库 ---------- */
+  await send('Page.navigate', { url: base + '/' });
+  await waitFor("document.readyState==='complete' && !!document.querySelector('#login-form') && !!window.B18 && !!B18.api && B18.api.mode === 'server'", 'client login card (server mode)');
+  ok(true, '客户系统联机模式：/api/health 可达 → 登录卡');
+  ok((await text('body')).includes('演示账号密码都是'), '客户系统登录卡有演示账号提示');
+  await click('[data-demo-user="customer"]', '客户快捷登录');
+  await waitFor("!!document.querySelector('.screen-knowledge') && B18.session.role === 'customer' && B18.session.mode === 'server'", 'client logged in as customer');
+  ok((await evaluate('B18.api.mode')) === 'server', '客户系统：B18.api.mode = server');
+  ok((await evaluate('document.querySelectorAll(".role-btn").length')) === 0, '联机模式：不提供角色切换按钮');
+  ok((await text('#role-bar')).includes('王女士'), '联机模式：角色条显示当前登录 王女士 · 客户');
+  ok((await evaluate('B18.store.get().scheme')) === 'cream', '联机模式：登录后从 /api/state 载入服务端订单（scheme=cream）');
+  await evaluate("location.hash='#/design'");
+  await waitFor("document.querySelectorAll('.design-card').length===2", 'design screen (server mode)');
+  await click('.design-card[data-scheme="grey"]', '联机模式：改选浅灰');
+  await waitFor("B18.store.get().scheme === 'grey'", 'scheme grey in client store');
+  await waitFor("fetch('/api/state',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){return !!(j.state && j.state.scheme === 'grey' && j.state.order && /^DD-/.test(j.state.order.code))})", 'client sync persisted scheme grey');
+  ok(true, '联机模式：客户动作后 /api/sync 已落库（scheme=grey，订单号保留）');
+  // 员工账号登录客户系统 → 提示去管理系统
+  await evaluate("fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'}).then(function(){return true})");
+  await send('Page.reload', { ignoreCache: true });
+  await waitFor("document.readyState==='complete' && !!document.querySelector('#login-form')", 'client login card after logout');
+  await click('[data-demo-user="sales"]', '员工在客户系统登录');
+  await waitFor("document.body.innerText.indexOf('打开管理系统') >= 0", 'staff notice in client');
+  ok(await evaluate('!!document.querySelector(\'a[href="/admin.html"]\')'), '员工登录客户系统：引导去 /admin.html');
+  ok((await text('body')).includes('员工账号请使用管理系统'), '员工提示文案');
+
+  ok(consoleErrors.length === 0, '控制台无错误', consoleErrors);
+  ok(externalRequests.length === 0, '无外部网络请求（全部同源）', externalRequests);
+}
+
+try {
+  await main();
+  console.log('\n' + checks + ' checks, ' + failures + ' failed');
+} catch (err) {
+  failures += 1;
+  console.error('\nADMIN E2E ABORTED: ' + (err && err.stack || err));
+  console.error('consoleErrors:', consoleErrors);
+  console.error('externalRequests:', externalRequests);
+} finally {
+  try { if (ws) ws.close(); } catch (e) {}
+  try { chromeProc.kill(); } catch (e) {}
+  try { await new Promise((res) => server.close(res)); } catch (e) {}
+  try { db.close(); } catch (e) {}
+  await sleep(300);
+  try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) {}
+  try { fs.rmSync(dbFile, { force: true }); } catch (e) {}
+  try { fs.rmSync(dbFile + '-wal', { force: true }); } catch (e) {}
+  try { fs.rmSync(dbFile + '-shm', { force: true }); } catch (e) {}
+  process.exitCode = failures ? 1 : 0;
+}

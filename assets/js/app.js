@@ -67,6 +67,28 @@
     stepper.innerHTML = html;
   }
 
+  // v1.6：角色条。本地演示模式可切换角色（客户 / 装修业务员 / 工程管家）；联机模式显示登录用户，不提供切换。
+  function renderRoleBar() {
+    var bar = document.getElementById('role-bar');
+    if (!bar || !B18.roles) return;
+    var sess = B18.session || {};
+    if (sess.mode === 'server') {
+      bar.hidden = false;
+      bar.innerHTML = '<span class="role-bar-cap">当前登录</span><span class="role-current">' + ui.esc(sess.name || sess.username || '') + ' · ' + ui.esc(B18.roles.label(sess.role)) + '</span>';
+      return;
+    }
+    bar.hidden = false;
+    var cur = B18.roles.ROLE_BY_ID[sess.role] || B18.roles.ROLES[0];
+    bar.innerHTML = '<span class="role-bar-cap">当前角色</span>' +
+      '<div class="role-switch" role="group" aria-label="切换演示角色">' +
+      B18.roles.ROLES.map(function (r) {
+        var on = r.id === sess.role;
+        return '<button type="button" class="role-btn' + (on ? ' is-active' : '') + '" data-role="' + r.id + '" aria-pressed="' + on + '" title="' + ui.esc(r.desc) + '">' + ui.esc(r.name) + '</button>';
+      }).join('') +
+      '</div>' +
+      '<span class="role-desc">' + ui.esc(cur.desc) + '</span>';
+  }
+
   function renderModeBanner(state) {
     var banner = document.getElementById('mode-banner');
     if (!banner) return;
@@ -124,6 +146,7 @@
     };
 
     renderStepper(id, state);
+    renderRoleBar();
     renderModeBanner(state);
     document.title = def.title + ' · 旧改云';
 
@@ -148,6 +171,17 @@
 
   function bindGlobal() {
     document.addEventListener('click', function (e) {
+      // v1.6：本地演示模式切换角色（只改会话，不改流程状态，也不进回退栈）
+      var roleBtn = e.target.closest ? e.target.closest('[data-role]') : null;
+      if (roleBtn) {
+        e.preventDefault();
+        var rid = roleBtn.getAttribute('data-role');
+        if (B18.session.mode !== 'server' && rid !== B18.session.role) {
+          B18.setRole(rid);
+          ui.toast('已切换角色：' + B18.roles.label(rid));
+        }
+        return;
+      }
       var undoBtn = e.target.closest ? e.target.closest('[data-action="undo"]') : null;
       if (undoBtn) {
         e.preventDefault();
@@ -181,16 +215,22 @@
   B18.__render = render;
   B18.__onRouteSame = function () { render(); };
 
-  function boot() {
-    if (!location.hash || !B18.router.parse()) {
-      if (history.replaceState) history.replaceState(null, '', '#/knowledge');
-      else location.hash = '#/knowledge';
-    }
+  function start() {
     bindGlobal();
     render();
     if (B18.store && typeof B18.store.subscribe === 'function') {
       B18.store.subscribe(render);
     }
+  }
+
+  function boot() {
+    if (!location.hash || !B18.router.parse()) {
+      if (history.replaceState) history.replaceState(null, '', '#/knowledge');
+      else location.hash = '#/knowledge';
+    }
+    // v1.6：有后端（/api/health 可达）就先登录再渲染；静态托管 / file:// 直接本地演示模式。
+    if (B18.api && typeof B18.api.init === 'function') B18.api.init(start);
+    else start();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

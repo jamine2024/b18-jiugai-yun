@@ -34,18 +34,19 @@
     return '<input class="quote-note-input" type="text" maxlength="80" data-note="' + ui.esc(row.id) + '" value="' + ui.esc(text(row.note)) + '" placeholder="记录 / 备注" aria-label="记录：' + ui.esc(name) + '">';
   }
 
+  // v1.6：单元格内容统一放进 30px 高的 flex 行，和项目名首行逐像素对齐（不依赖行盒基线）。
   function qtyUnitCell(row, units, ui, name) {
     return '<td class="num quote-edit-cell">' +
-      '<span class="quote-edit-pair">' +
+      '<div class="quote-cell-line"><span class="quote-edit-pair">' +
         '<input class="quote-input b18-num quote-input--qty" type="number" min="0.01" step="any" inputmode="decimal" data-qty="' + ui.esc(row.id) + '" value="' + ui.esc(text(row.qty)) + '" placeholder="待核" aria-label="数量：' + ui.esc(name) + '">' +
         '<select class="quote-select" data-unit="' + ui.esc(row.id) + '" aria-label="单位：' + ui.esc(name) + '">' + unitOptions(units, row.unit, ui.esc) + '</select>' +
-      '</span>' +
+      '</span></div>' +
     '</td>';
   }
 
   function priceCell(row, ui, name, placeholder) {
     return '<td class="num quote-edit-cell">' +
-      '<span class="quote-price-edit"><span class="quote-yen" aria-hidden="true">¥</span><input class="quote-input b18-num" type="number" min="0.01" step="any" inputmode="decimal" data-price="' + ui.esc(row.id) + '" value="' + ui.esc(text(row.price)) + '" placeholder="' + ui.esc(placeholder) + '" aria-label="单价：' + ui.esc(name) + '"></span>' +
+      '<div class="quote-cell-line"><span class="quote-price-edit"><span class="quote-yen" aria-hidden="true">¥</span><input class="quote-input b18-num" type="number" min="0.01" step="any" inputmode="decimal" data-price="' + ui.esc(row.id) + '" value="' + ui.esc(text(row.price)) + '" placeholder="' + ui.esc(placeholder) + '" aria-label="单价：' + ui.esc(name) + '"></span></div>' +
     '</td>';
   }
 
@@ -64,7 +65,7 @@
       (pricingEditable
         ? qtyUnitCell(row, units, ui, name) + priceCell(row, ui, name, '待核')
         : '<td class="num"><span class="quote-pending-text">—</span></td><td class="num"><span class="quote-pending-text">—</span></td>') +
-      '<td class="num">' + (pending ? '<span class="quote-pending-text">—</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</td>' +
+      '<td class="num"><div class="quote-cell-line">' + (pending ? '<span class="quote-pending-text">—</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</div></td>' +
       '<td class="quote-status-cell"><div class="quote-status-inner"><span class="b18-badge ' + st.cls + '">' + st.label + '</span>' + resetBtn + '</div></td>' +
     '</tr>';
   }
@@ -80,7 +81,7 @@
       '</td>' +
       qtyUnitCell(row, units, ui, name) +
       priceCell(row, ui, name, '待填') +
-      '<td class="num">' + (pending ? '<span class="quote-pending-text">—</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</td>' +
+      '<td class="num"><div class="quote-cell-line">' + (pending ? '<span class="quote-pending-text">—</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</div></td>' +
       '<td class="quote-status-cell"><div class="quote-status-inner">' +
         '<span class="b18-badge ' + st.cls + '">' + st.label + '</span>' +
         '<button class="quote-remove" type="button" data-remove-item="' + ui.esc(row.id) + '" aria-label="移除项目：' + ui.esc(name) + '">移除</button>' +

@@ -43,6 +43,16 @@
     return NODE_STATUS[n.status] ? NODE_STATUS[n.status].cls : 'b18-badge-info';
   }
 
+  // v1.6：角色守卫（施工屏的操作全部由工程管家完成）。返回 true 才可操作。
+  function canManage(api) {
+    return !!(api.config.roles && api.config.roles.can(api.config.session.role, 'startNode'));
+  }
+
+  function roleHint(api) {
+    if (canManage(api)) return '';
+    return '<p class="b18-hint role-hint">当前角色：' + api.ui.esc(api.config.roles.currentLabel()) + ' · 本页操作由工程管家完成（本地演示可在页头切换角色）。</p>';
+  }
+
   // 期望完工只读：官方样例用「可施工日期」那行的记录（如 周五前，未确认）；扩展模板用预约里填的期望完工。
   function finishHint(state, api) {
     if (api.quote.isOfficialTemplate(state)) {
@@ -68,6 +78,9 @@
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-action="go-quote"]'), function (btn) {
       btn.addEventListener('click', function () { api.go('quote'); });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-action="go-contract"]'), function (btn) {
+      btn.addEventListener('click', function () { api.go('contract'); });
     });
     Array.prototype.forEach.call(root.querySelectorAll('[data-buy-order]'), function (btn) {
       btn.addEventListener('click', function () {
@@ -203,29 +216,43 @@
     onAll('[data-issue-remove]', 'click', function (el) {
       resToast(api, api.actions.removeSiteIssue(el.getAttribute('data-issue-remove')), '已删除现场问题');
     });
+    onAll('[data-work-item]', 'click', function (el) {
+      var parts = String(el.getAttribute('data-work-item') || '').split(':');
+      resToast(api, api.actions.toggleWorkItem(parts[0], parts[1]), '施工项已更新');
+    });
   }
 
+  // v1.6：施工门禁 —— 未现场确认 → 去现场核查；已现场确认未签合同 → 去合同；合同生效才显示施工单。
   function renderGate(root, api) {
     var ui = api.ui;
     var state = api.state;
-    var ordered = !!state.order;
     activeTab = null;
     activeTabCode = '';
+    var onsiteDone = state.onsiteConfirmed === true && !!state.build;
+    var signed = !!(state.contract && state.contract.status === 'signed');
+    var badge = !state.order ? '尚未下单' : (!onsiteDone ? '已下单 · 待现场确认' : '已现场确认 · 待签合同');
+    var title = !onsiteDone ? '现场确认后，生成施工单' : '先签合同，再进施工';
+    var hint = !onsiteDone
+      ? '施工单在「确认现场核查结果」那一刻生成：采购项从已确认的报价行派生，12 道标准工序按顺序排好。'
+      : '合同由装修业务员在现场确认后生成，客户签甲方、业务员签乙方；合同生效后才能进入施工。';
+    var btn = !onsiteDone
+      ? '<button class="b18-btn b18-btn-primary" type="button" data-action="go-onsite">去现场确认 ' + ARROW + '</button>'
+      : '<button class="b18-btn b18-btn-primary" type="button" data-action="go-contract">去签合同 ' + ARROW + '</button>';
     root.innerHTML =
       '<div class="b18-page build-page">' +
         '<header class="b18-page-head build-head">' +
           '<div>' +
-            '<p class="eyebrow">07 · 施工</p>' +
-            '<h1>现场确认后，生成施工单</h1>' +
-            '<p class="lede">下单 → 现场确认 → 施工：采购项（柜子、瓷砖、涂料…）进场，节点开工，进度推进，最后完工。</p>' +
+            '<p class="eyebrow">08 · 施工</p>' +
+            '<h1>' + title + '</h1>' +
+            '<p class="lede">下单 → 现场确认 → 合同签订 → 施工：采购项（柜子、瓷砖、涂料…）进场，12 道工序依次开工，进度推进，最后完工。</p>' +
           '</div>' +
-          '<span class="b18-badge b18-badge-info build-gate-badge">' + (ordered ? '已下单 · 待现场确认' : '尚未下单') + '</span>' +
+          '<span class="b18-badge b18-badge-info build-gate-badge">' + badge + '</span>' +
         '</header>' +
         '<section class="b18-card build-gate" aria-labelledby="build-gate-title">' +
           '<h2 class="b18-section-title" id="build-gate-title">还没有施工单</h2>' +
-          '<p class="b18-hint">施工单在「确认现场核查结果」那一刻生成：采购项从已确认的报价行派生（墙面涂料 32㎡、基层修补材料 3㎡），节点按工序排好。</p>' +
+          '<p class="b18-hint">' + hint + '</p>' +
           '<div class="b18-actions build-gate-actions">' +
-            '<button class="b18-btn b18-btn-primary" type="button" data-action="go-onsite">去现场确认 ' + ARROW + '</button>' +
+            btn +
             '<button class="b18-btn b18-btn-ghost" type="button" data-action="go-quote">看暂估单</button>' +
           '</div>' +
         '</section>' +
@@ -233,19 +260,20 @@
     bind(root, api);
   }
 
-  function buyRowHtml(p, nodeNames, ui) {
+  function buyRowHtml(p, nodeNames, ui, canBuy) {
+    var lock = canBuy ? '' : ' disabled';
     var st = BUY_STATUS[p.status] || BUY_STATUS.todo;
     var qtyText = p.qty + ' ' + (p.unit || '项');
     var stateHtml = '<span class="b18-badge ' + st.cls + '">' + st.label + '</span>';
     var act = '';
     if (p.status === 'todo') {
-      act = '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-buy-order="' + ui.esc(p.id) + '">下单</button>';
+      act = '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-buy-order="' + ui.esc(p.id) + '"' + lock + '>下单</button>';
     } else if (p.status === 'ordered') {
       act = '<div class="buy-receive">' +
         '<label class="sr-only" for="arrived-' + ui.esc(p.id) + '">到货数量（' + ui.esc(p.unit) + '）</label>' +
         '<input class="b18-input buy-input" id="arrived-' + ui.esc(p.id) + '" data-arrived-qty="' + ui.esc(p.id) + '" type="number" inputmode="decimal" min="0" step="any" value="' + ui.esc(p.qty) + '">' +
         '<span class="buy-unit">' + ui.esc(p.unit) + '</span>' +
-        '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-buy-receive="' + ui.esc(p.id) + '">登记到货</button>' +
+        '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-buy-receive="' + ui.esc(p.id) + '"' + lock + '>登记到货</button>' +
       '</div>';
     } else if (p.status === 'arrived') {
       var arrived = p.arrivedQty == null ? '' : ('实到 ' + p.arrivedQty + ' ' + ui.esc(p.unit));
@@ -256,12 +284,12 @@
             '<label class="sr-only" for="more-' + ui.esc(p.id) + '">本次补到数量（' + ui.esc(p.unit) + '）</label>' +
             '<input class="b18-input buy-input" id="more-' + ui.esc(p.id) + '" data-arrived-qty="' + ui.esc(p.id) + '" type="number" inputmode="decimal" min="0" step="any" max="' + ui.esc(p.shortfall) + '" value="' + ui.esc(p.shortfall) + '">' +
             '<span class="buy-unit">' + ui.esc(p.unit) + '</span>' +
-            '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-buy-receive="' + ui.esc(p.id) + '">补登记到货</button>' +
+            '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-buy-receive="' + ui.esc(p.id) + '"' + lock + '>补登记到货</button>' +
           '</div>'
         : '';
       act = '<div class="buy-arrived">' +
         '<span class="buy-arrived-qty b18-num">' + arrived + '</span>' + short + more +
-        '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-buy-accept="' + ui.esc(p.id) + '"' + (p.shortfall > 0 ? ' disabled' : '') + '>验收入场</button>' +
+        '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-buy-accept="' + ui.esc(p.id) + '"' + (p.shortfall > 0 || !canBuy ? ' disabled' : '') + '>验收入场</button>' +
       '</div>';
     } else {
       act = '<span class="buy-ok">' + ICON_CHECK + ' 已进场 · ' + ui.esc(ui.when(p.acceptedAt)) + '</span>';
@@ -277,10 +305,10 @@
     '</li>';
   }
 
-  function purchasePanel(view, ui) {
+  function purchasePanel(view, ui, manage) {
     var nodeNames = {};
     view.nodes.forEach(function (n) { nodeNames[n.id] = n.name; });
-    var list = view.purchase.map(function (p) { return buyRowHtml(p, nodeNames, ui); }).join('');
+    var list = view.purchase.map(function (p) { return buyRowHtml(p, nodeNames, ui, manage); }).join('');
     return '<section class="b18-card build-panel" data-build-panel="purchase" role="tabpanel" aria-label="采购 · 进场">' +
       '<div class="build-panel-head">' +
         '<h2 class="b18-section-title">采购 · 进场</h2>' +
@@ -295,19 +323,31 @@
 
   function nodeNeedsHtml(nodeId, view, ui) {
     var items = view.purchase.filter(function (p) { return p.nodeId === nodeId; });
-    if (!items.length) return '<p class="node-needs">本节点没有采购项</p>';
+    if (!items.length) return '';
     var ok = items.filter(function (p) { return p.status === 'accepted'; }).length;
     return '<p class="node-needs">需要 ' + ui.esc(items.map(function (p) { return p.material + ' ' + p.qty + ' ' + p.unit; }).join('、')) + ' · 已进场 ' + ok + ' / ' + items.length + '</p>';
   }
 
-  function nodesPanel(view, ui) {
+  function workItemsHtml(n, ui, manage) {
+    if (n.status === 'todo' || !n.items || !n.items.length) return '';
+    var lis = n.items.map(function (it) {
+      var cls = 'work-item' + (it.done ? ' is-done' : '');
+      var dis = (n.status === 'done' || !manage) ? ' disabled' : '';
+      return '<li><button class="' + cls + '" type="button" data-work-item="' + ui.esc(n.id + ':' + it.id) + '" aria-pressed="' + (it.done ? 'true' : 'false') + '"' + dis + '>' +
+        '<span class="work-item-box" aria-hidden="true">' + (it.done ? '✓' : '') + '</span><span>' + ui.esc(it.name) + '</span></button></li>';
+    }).join('');
+    return '<ul class="work-items" aria-label="' + ui.esc(n.name) + ' 施工项">' + lis + '</ul>' +
+      '<p class="work-items-count">施工项 ' + n.itemsDone + ' / ' + n.itemsTotal + ' · 节点进度 ' + n.pct + '%</p>';
+  }
+
+  function nodesPanel(view, ui, manage) {
     var rows = view.nodes.map(function (n, i) {
       var act = '';
       if (n.status === 'todo') {
         var btnLabel = n.ready ? '开始施工' : '未满足开工条件';
-        act = '<button class="b18-btn b18-btn-sm ' + (n.ready ? 'b18-btn-primary' : 'b18-btn-ghost') + '" type="button" data-node-start="' + ui.esc(n.id) + '"' + (n.ready ? '' : ' disabled') + '>' + btnLabel + '</button>';
+        act = '<button class="b18-btn b18-btn-sm ' + (n.ready ? 'b18-btn-primary' : 'b18-btn-ghost') + '" type="button" data-node-start="' + ui.esc(n.id) + '"' + ((n.ready && manage) ? '' : ' disabled') + '>' + btnLabel + '</button>';
       } else if (n.status === 'doing') {
-        act = '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-node-finish="' + ui.esc(n.id) + '">完成节点</button>';
+        act = '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-node-finish="' + ui.esc(n.id) + '"' + (manage ? '' : ' disabled') + '>完成节点</button>';
       } else {
         act = '<span class="node-done">' + ICON_CHECK + ' 完成于 ' + ui.esc(ui.when(n.doneAt)) + '</span>';
       }
@@ -321,6 +361,7 @@
           nodeNeedsHtml(n.id, view, ui) +
           (n.reasons.length ? '<p class="node-reasons">' + ui.esc(n.reasons.join('；')) + '</p>' : '') +
           (timeBits.length ? '<p class="node-time">' + ui.esc(timeBits.join(' · ')) + '</p>' : '') +
+          workItemsHtml(n, ui, manage) +
         '</div>' +
         '<div class="node-act">' + act + '</div>' +
       '</li>';
@@ -728,8 +769,9 @@
       '<button type="button" role="tab" class="build-tab' + (tab === 'purchase' ? ' is-active' : '') + '" data-build-tab="purchase" aria-selected="' + (tab === 'purchase') + '">采购 · 进场 <span class="build-tab-n">' + view.accepted + ' / ' + view.purchaseTotal + '</span></button>' +
       '<button type="button" role="tab" class="build-tab' + (tab === 'nodes' ? ' is-active' : '') + '" data-build-tab="nodes" aria-selected="' + (tab === 'nodes') + '">施工节点 <span class="build-tab-n">' + view.done + ' / ' + view.total + '</span></button>' +
       '<button type="button" role="tab" class="build-tab' + (tab === 'progress' ? ' is-active' : '') + '" data-build-tab="progress" aria-selected="' + (tab === 'progress') + '">进度 <span class="build-tab-n">' + view.pct + '%</span></button>';
-    var panel = tab === 'purchase' ? purchasePanel(view, ui)
-      : (tab === 'nodes' ? nodesPanel(view, ui) : progressPanel(state, view, ui, api));
+    var manage = canManage(api);
+    var panel = tab === 'purchase' ? purchasePanel(view, ui, manage)
+      : (tab === 'nodes' ? nodesPanel(view, ui, manage) : progressPanel(state, view, ui, api));
 
     root.innerHTML =
       '<div class="b18-page build-page">' +
@@ -757,8 +799,16 @@
         '</section>' +
 
         '<div class="build-tabs" role="tablist" aria-label="施工视图">' + tabsHtml + '</div>' +
+        roleHint(api) +
         panel +
       '</div>';
+
+    if (!manage) {
+      Array.prototype.forEach.call(root.querySelectorAll('[data-build-panel] button, [data-build-panel] input, [data-build-panel] select, [data-build-panel] textarea'), function (el) {
+        el.disabled = true;
+        el.title = '由工程管家操作';
+      });
+    }
 
     bind(root, api);
   }
@@ -767,7 +817,7 @@
     id: 'build',
     render: function (root, api) {
       var state = api.state;
-      if (state.onsiteConfirmed === true && state.build) renderMain(root, api);
+      if (state.onsiteConfirmed === true && state.build && state.contract && state.contract.status === 'signed') renderMain(root, api);
       else renderGate(root, api);
     }
   };

@@ -300,7 +300,8 @@
         appointment: {
           date: date, slot: slot, address: address, contact: contact, note: note.slice(0, 300),
           phone: phone, houseType: houseType, area: area, residents: residents, keepFloor: keepFloor, deadline: deadline,
-          code: code, createdAt: (prev && prev.createdAt) || Date.now()
+          code: code, createdAt: (prev && prev.createdAt) || Date.now(),
+          status: 'pending', confirmedAt: 0, confirmedBy: ''
         },
         step: maxStep(s.step, 'appointment')
       },
@@ -335,7 +336,7 @@
     var official = B18.quote.isOfficialTemplate(s);
     var opts = options && typeof options === 'object' ? options : {};
     var note = String(opts.note == null ? '' : opts.note).trim().slice(0, 200);
-    var patch = { onsiteConfirmed: true, step: 'updated' };
+    var patch = { onsiteConfirmed: true, step: maxStep(s.step, 'onsite') };
     var historyText;
     if (official) {
       var qty = Object.prototype.hasOwnProperty.call(opts, 'repairQty') && opts.repairQty !== '' && opts.repairQty != null ? Number(opts.repairQty) : 3;
@@ -478,7 +479,7 @@
     if (vnode.status !== 'todo') return { ok: false, error: '「' + vnode.name + '」' + (vnode.status === 'doing' ? '已经在施工中。' : '已经完成了。') };
     if (!vnode.ready) return { ok: false, error: '还不能开始「' + vnode.name + '」：' + vnode.reasons.join('；') };
     var b = cloneBuild(s.build);
-    b.nodes.forEach(function (n) { if (n.id === id) { n.status = 'doing'; n.startedAt = Date.now(); n.progress = 0; } });
+    b.nodes.forEach(function (n) { if (n.id === id) { n.status = 'doing'; n.startedAt = Date.now(); n.progress = 0; n.doneItems = []; } });
     commit({ build: b }, makeEvent('node_started', '开始施工：' + vnode.name));
     return { ok: true };
   }
@@ -855,6 +856,107 @@
     return { ok: true };
   }
 
+  /* ---------- v1.6：预约确认 / 合同签订 / 施工项勾选 ---------- */
+
+  // 确定预约：装修业务员确认时段后，预约进入「已确认」，下一步由工程管家上门核查。幂等。
+  function confirmAppointment() {
+    var s = B18.store.get();
+    if (!s.appointment) return { ok: false, error: '还没有提交预约，无法确定预约。' };
+    if (s.appointment.status === 'confirmed') return { ok: true };
+    var appt = Object.assign({}, s.appointment, {
+      status: 'confirmed', confirmedAt: Date.now(), confirmedBy: B18.session.name || '装修业务员'
+    });
+    commit({ appointment: appt }, makeEvent('appointment_confirmed', '确定预约：' + appt.date + ' ' + appt.slot + ' · ' + appt.code));
+    return { ok: true };
+  }
+
+  // 生成合同：装修业务员在现场确认后生成；金额 = 下单金额，签约时冻结，之后改价不影响合同。
+  function createContract() {
+    var s = B18.store.get();
+    if (!s.onsiteConfirmed || !s.build) return { ok: false, error: '现场核查确认后才能生成合同。' };
+    if (s.contract) return { ok: true, code: s.contract.code };
+    var view = B18.quote.build.view(s);
+    var nodes = view ? view.nodes : [];
+    var days = 0;
+    var start = nodes.length ? nodes[0].planStart : '';
+    var end = nodes.length ? nodes[nodes.length - 1].planEnd : '';
+    nodes.forEach(function (n) { days += n.planDays || 0; });
+    var amount = Math.round(Number(s.order ? s.order.total : 0) * 100) / 100;
+    var plan = [['签约款', 30], ['开工款', 30], ['中期款', 30], ['尾款', 10]];
+    var payPlan = [];
+    var used = 0;
+    plan.forEach(function (p, i) {
+      var amt = i === plan.length - 1 ? Math.round((amount - used) * 100) / 100 : Math.round(amount * p[1]) / 100;
+      used = Math.round((used + amt) * 100) / 100;
+      payPlan.push({ name: p[0], pct: p[1], amount: amt });
+    });
+    var rows = B18.quote.rows(s).filter(function (r) { return r.status !== 'pending' && Number(r.amount) > 0; }).map(function (r) {
+      return { name: r.item || r.name, qty: Number(r.qty) || 0, unit: r.unit || '', price: Number(r.price) || 0, amount: Math.round(Number(r.amount) * 100) / 100 };
+    });
+    var owner = (s.onsiteSign && s.onsiteSign.owner) || (s.appointment && s.appointment.contact) || '业主';
+    var contract = {
+      code: B18.quote.build.newCode('HT'),
+      at: Date.now(),
+      partyA: owner,
+      partyB: '旧改云南家居科技有限公司',
+      address: (s.appointment && s.appointment.address) || '',
+      contentLabel: B18.scopeLabel(s),
+      amount: amount, amountUpper: B18.quote.moneyUpper(amount),
+      days: days, startDate: start, endDate: end,
+      payPlan: payPlan, rows: rows, pendingCount: B18.quote.totals(s).pendingCount,
+      signA: null, signB: null, status: 'draft', signedAt: 0
+    };
+    commit({ contract: contract }, makeEvent('contract_created', '生成合同：' + contract.code + ' · 合同价款 ' + amount + ' 元'));
+    return { ok: true, code: contract.code };
+  }
+
+  // 合同签字：side='owner' 甲方（客户）/ 'sales' 乙方（装修业务员）；两方都签 → 合同生效、step=updated。
+  function signContract(side, payload) {
+    var p = payload || {};
+    var s = B18.store.get();
+    if (!s.contract) return { ok: false, error: '还没有合同，请先由装修业务员生成合同。' };
+    if (s.contract.status === 'signed') return { ok: false, error: '合同已生效，不能重复签署。' };
+    var name = String(p.name == null ? '' : p.name).trim().slice(0, 30);
+    var c = JSON.parse(JSON.stringify(s.contract));
+    if (side === 'owner') {
+      if (B18.session.role !== 'customer') return { ok: false, error: '甲方签字需由客户完成（当前角色：' + B18.roles.currentLabel() + '）。' };
+      if (p.agree !== true) return { ok: false, error: '请先勾选「已阅读并同意合同条款」。' };
+      if (!name) name = c.partyA || '业主';
+      c.signA = { name: name, at: Date.now() };
+    } else if (side === 'sales') {
+      if (B18.session.role !== 'sales') return { ok: false, error: '乙方签字需由装修业务员完成（当前角色：' + B18.roles.currentLabel() + '）。' };
+      if (!name) name = B18.session.name || '装修业务员';
+      c.signB = { name: name, at: Date.now() };
+    } else {
+      return { ok: false, error: '没有这个签署方。' };
+    }
+    if (c.signA && c.signB) { c.status = 'signed'; c.signedAt = Date.now(); }
+    commit({ contract: c, step: c.status === 'signed' ? maxStep(s.step, 'updated') : s.step },
+      makeEvent(c.status === 'signed' ? 'contract_signed' : 'contract_signed_one',
+        (c.status === 'signed' ? '合同生效：' : (side === 'owner' ? '甲方签字：' : '乙方签字：')) + c.code));
+    return { ok: true, signed: c.status === 'signed' };
+  }
+
+  // 勾选 / 取消施工项：只有施工中的节点可以勾；勾选结果按「已完成施工项 / 总施工项」计入节点进度。
+  function toggleWorkItem(nodeId, itemId) {
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var node = null;
+    b.nodes.forEach(function (n) { if (n.id === nodeId) node = n; });
+    if (!node) return { ok: false, error: '没有找到这个施工节点。' };
+    if (node.status !== 'doing') return { ok: false, error: node.status === 'done' ? '「' + node.name + '」已经完成了。' : '先开始「' + node.name + '」，再勾选施工项。' };
+    var meta = B18.catalog.BUILD_NODES[nodeId] || {};
+    var found = null;
+    (meta.items || []).forEach(function (it) { if (it.id === itemId) found = it; });
+    if (!found) return { ok: false, error: '没有这个施工项。' };
+    node.doneItems = Array.isArray(node.doneItems) ? node.doneItems.slice() : [];
+    var i = node.doneItems.indexOf(itemId);
+    if (i >= 0) node.doneItems.splice(i, 1); else node.doneItems.push(itemId);
+    commit({ build: b }, makeEvent('work_item', (i >= 0 ? '取消施工项：' : '完成施工项：') + node.name + ' · ' + found.name));
+    return { ok: true, done: i < 0 };
+  }
+
   function undo() {
     return B18.store.undo();
   }
@@ -1048,54 +1150,70 @@
 
   function resetDemo() {
     B18.store.reset();
+    if (B18.session) B18.session.role = 'customer';
+    try { window.localStorage.setItem(B18.STORAGE_KEY + '.role', 'customer'); } catch (err) {}
     return { ok: true };
   }
 
+  // 所有动作统一经过角色守卫：越权直接返回 { ok:false, error }，不改状态。
+  function guard(name, fn) {
+    return function () {
+      if (!B18.roles || !B18.roles.can(B18.session.role, name)) {
+        return B18.roles && B18.roles.deny ? B18.roles.deny(name) : { ok: false, error: '当前角色不能执行这个操作。' };
+      }
+      return fn.apply(null, arguments);
+    };
+  }
+
   B18.actions = {
-    selectScheme: selectScheme,
-    setPrimaryColor: selectScheme,
-    toggleCompareColor: toggleCompareColor,
-    toggleFavorite: toggleFavorite,
-    selectStyle: selectStyle,
-    applyScope: applyScope,
-    saveConsult: saveConsult,
-    markLearned: markLearned,
-    generateEstimate: generateEstimate,
-    bookAppointment: bookAppointment,
-    cancelAppointment: cancelAppointment,
-    toggleApptPrep: toggleApptPrep,
-    confirmOnsite: confirmOnsite,
-    placeOrder: placeOrder,
-    orderPurchase: orderPurchase,
-    receivePurchase: receivePurchase,
-    acceptPurchase: acceptPurchase,
-    startNode: startNode,
-    finishNode: finishNode,
-    addJournal: addJournal,
-    setOnsiteInfo: setOnsiteInfo,
-    setOnsiteCheck: setOnsiteCheck,
-    addSiteMeasure: addSiteMeasure,
-    removeSiteMeasure: removeSiteMeasure,
-    addSiteIssue: addSiteIssue,
-    setSiteIssueStatus: setSiteIssueStatus,
-    removeSiteIssue: removeSiteIssue,
-    setOnsiteSign: setOnsiteSign,
-    reportNodeProgress: reportNodeProgress,
-    setNodePlan: setNodePlan,
-    addDailyReport: addDailyReport,
-    removeDailyReport: removeDailyReport,
-    addMaterialUse: addMaterialUse,
-    removeMaterialUse: removeMaterialUse,
-    setBuildRates: setBuildRates,
-    acceptBuild: acceptBuild,
-    undo: undo,
-    switchTemplate: switchTemplate,
-    restoreOfficialSample: restoreOfficialSample,
-    addLibraryItem: addLibraryItem,
-    updateItem: updateEditableItem,
-    updateCustomItem: updateEditableItem,
-    resetOfficialItem: resetOfficialItem,
-    removeCustomItem: removeCustomItem,
-    resetDemo: resetDemo
-  };
+    selectScheme: guard('selectScheme', selectScheme),
+    setPrimaryColor: guard('setPrimaryColor', selectScheme),
+    toggleCompareColor: guard('toggleCompareColor', toggleCompareColor),
+    toggleFavorite: guard('toggleFavorite', toggleFavorite),
+    selectStyle: guard('selectStyle', selectStyle),
+    applyScope: guard('applyScope', applyScope),
+    saveConsult: guard('saveConsult', saveConsult),
+    markLearned: guard('markLearned', markLearned),
+    generateEstimate: guard('generateEstimate', generateEstimate),
+    bookAppointment: guard('bookAppointment', bookAppointment),
+    cancelAppointment: guard('cancelAppointment', cancelAppointment),
+    toggleApptPrep: guard('toggleApptPrep', toggleApptPrep),
+    confirmAppointment: guard('confirmAppointment', confirmAppointment),
+    confirmOnsite: guard('confirmOnsite', confirmOnsite),
+    placeOrder: guard('placeOrder', placeOrder),
+    orderPurchase: guard('orderPurchase', orderPurchase),
+    receivePurchase: guard('receivePurchase', receivePurchase),
+    acceptPurchase: guard('acceptPurchase', acceptPurchase),
+    startNode: guard('startNode', startNode),
+    finishNode: guard('finishNode', finishNode),
+    toggleWorkItem: guard('toggleWorkItem', toggleWorkItem),
+    addJournal: guard('addJournal', addJournal),
+    setOnsiteInfo: guard('setOnsiteInfo', setOnsiteInfo),
+    setOnsiteCheck: guard('setOnsiteCheck', setOnsiteCheck),
+    addSiteMeasure: guard('addSiteMeasure', addSiteMeasure),
+    removeSiteMeasure: guard('removeSiteMeasure', removeSiteMeasure),
+    addSiteIssue: guard('addSiteIssue', addSiteIssue),
+    setSiteIssueStatus: guard('setSiteIssueStatus', setSiteIssueStatus),
+    removeSiteIssue: guard('removeSiteIssue', removeSiteIssue),
+    setOnsiteSign: guard('setOnsiteSign', setOnsiteSign),
+    reportNodeProgress: guard('reportNodeProgress', reportNodeProgress),
+    setNodePlan: guard('setNodePlan', setNodePlan),
+    addDailyReport: guard('addDailyReport', addDailyReport),
+    removeDailyReport: guard('removeDailyReport', removeDailyReport),
+    addMaterialUse: guard('addMaterialUse', addMaterialUse),
+    removeMaterialUse: guard('removeMaterialUse', removeMaterialUse),
+    setBuildRates: guard('setBuildRates', setBuildRates),
+    acceptBuild: guard('acceptBuild', acceptBuild),
+    createContract: guard('createContract', createContract),
+    signContract: guard('signContract', signContract),
+    undo: guard('undo', undo),
+    switchTemplate: guard('switchTemplate', switchTemplate),
+    restoreOfficialSample: guard('restoreOfficialSample', restoreOfficialSample),
+    addLibraryItem: guard('addLibraryItem', addLibraryItem),
+    updateItem: guard('updateItem', updateEditableItem),
+    updateCustomItem: guard('updateCustomItem', updateEditableItem),
+    resetOfficialItem: guard('resetOfficialItem', resetOfficialItem),
+    removeCustomItem: guard('removeCustomItem', removeCustomItem),
+    resetDemo: guard('resetDemo', resetDemo)
+    };
 })();

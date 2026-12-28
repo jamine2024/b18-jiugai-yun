@@ -43,7 +43,7 @@
     }
     var goBuild = root.querySelector('[data-action="go-build"]');
     if (goBuild) {
-      goBuild.addEventListener('click', function () { api.go('build'); });
+      goBuild.addEventListener('click', function () { api.go('contract'); });
     }
     var goQuote = root.querySelector('[data-action="go-quote"]');
     if (goQuote) {
@@ -536,7 +536,8 @@
                 '</div>' +
               '</div>' +
             '</div>' +
-            '<button class="b18-btn b18-btn-primary b18-btn-block onsite-confirm-btn" type="button" data-action="confirm-onsite">确认核查结果并更新报价</button>' +
+            '<button class="b18-btn b18-btn-primary b18-btn-block onsite-confirm-btn" type="button" data-action="confirm-onsite"' + (api.config.roles.can(api.config.session.role, 'confirmOnsite') ? '' : ' disabled') + '>确认核查结果并更新报价</button>' +
+            (api.config.roles.can(api.config.session.role, 'confirmOnsite') ? '' : '<p class="b18-hint role-hint">当前角色：' + api.ui.esc(api.config.roles.currentLabel()) + ' · 确认现场核查由工程管家操作（本地演示可在页头切换角色）</p>') +
             '<p class="b18-hint onsite-impact-foot">确认后仍可回看现场记录；3 项待核查不会因此变成已解决。</p>' +
             '<p class="b18-hint onsite-impact-foot">本页为现场记录演示，不构成真实报价或施工承诺。</p>' +
           '</aside>' +
@@ -631,7 +632,7 @@
               '<div class="onsite-detail-tile">' +
                 '<span class="onsite-detail-tile-label">施工进度</span>' +
                 '<strong>已核查 → 待采购</strong>' +
-                '<span>下一步：进入施工，采购项进场后按节点开工</span>' +
+                '<span>下一步：签订合同，合同生效后进入施工</span>' +
               '</div>' +
             '</div>' +
             (verifiedAt ? '<p class="onsite-verified-time">确认时间：' + ui.esc(verifiedAt) + '</p>' : '') +
@@ -643,11 +644,11 @@
 
         '<div class="b18-card b18-card--soft onsite-next">' +
           '<div>' +
-            '<h2 class="b18-section-title">下一步：进入施工</h2>' +
-            '<p class="b18-hint">采购项由已确认的报价行推导；进入施工后逐项下单、到货、验收入场，节点完成推进进度。</p>' +
+            '<h2 class="b18-section-title">下一步：签订合同</h2>' +
+            '<p class="b18-hint">合同由装修业务员生成并双方签署；合同生效后进入施工：采购项逐项下单、到货、验收入场，12 道工序依次推进。</p>' +
           '</div>' +
           '<div class="b18-actions onsite-next-actions">' +
-            '<button class="b18-btn b18-btn-primary" type="button" data-action="go-build">进入施工 ' + ICON_ARROW + '</button>' +
+            '<button class="b18-btn b18-btn-primary" type="button" data-action="go-build">去签合同 ' + ICON_ARROW + '</button>' +
             '<button class="b18-btn b18-btn-ghost" type="button" data-action="go-quote">查看更新后的暂估单</button>' +
           '</div>' +
         '</div>' +
@@ -784,7 +785,8 @@
                 '<span class="b18-hint">进度为演示登记，非工地实时监控。</span></div>' +
               '</div>' +
             '</div>' +
-            '<button class="b18-btn b18-btn-primary b18-btn-block onsite-confirm-btn" type="button" data-action="confirm-onsite">确认现场记录（不改变演示合计）</button>' +
+            '<button class="b18-btn b18-btn-primary b18-btn-block onsite-confirm-btn" type="button" data-action="confirm-onsite"' + (api.config.roles.can(api.config.session.role, 'confirmOnsite') ? '' : ' disabled') + '>确认现场记录（不改变演示合计）</button>' +
+            (api.config.roles.can(api.config.session.role, 'confirmOnsite') ? '' : '<p class="b18-hint role-hint">当前角色：' + api.ui.esc(api.config.roles.currentLabel()) + ' · 确认现场核查由工程管家操作（本地演示可在页头切换角色）</p>') +
             '<p class="b18-hint onsite-impact-foot">确认后仍可回看现场记录；待核价项不会变成已定价。</p>' +
             '<p class="b18-hint onsite-impact-foot">本页为扩展模板演示，不构成真实报价或施工承诺。</p>' +
           '</aside>' +
@@ -858,7 +860,7 @@
               '<div class="onsite-detail-tile">' +
                 '<span class="onsite-detail-tile-label">施工进度</span>' +
                 '<strong>已核查 → 待采购</strong>' +
-                '<span>下一步：进入施工，采购项进场后按节点开工</span>' +
+                '<span>下一步：签订合同，合同生效后进入施工</span>' +
               '</div>' +
             '</div>' +
             (verifiedAt ? '<p class="onsite-verified-time">确认时间：' + ui.esc(verifiedAt) + '</p>' : '') +
@@ -877,11 +879,11 @@
 
         '<div class="b18-card b18-card--soft onsite-next">' +
           '<div>' +
-            '<h2 class="b18-section-title">下一步：进入施工</h2>' +
+            '<h2 class="b18-section-title">下一步：签订合同</h2>' +
             '<p class="b18-hint">扩展模板的采购项只来自已定价项目；未填写数量或单价的项目不会生成采购项。</p>' +
           '</div>' +
           '<div class="b18-actions onsite-next-actions">' +
-            '<button class="b18-btn b18-btn-primary" type="button" data-action="go-build">进入施工 ' + ICON_ARROW + '</button>' +
+            '<button class="b18-btn b18-btn-primary" type="button" data-action="go-build">去签合同 ' + ICON_ARROW + '</button>' +
             '<button class="b18-btn b18-btn-ghost" type="button" data-action="go-quote">查看更新后的暂估单</button>' +
           '</div>' +
         '</div>' +

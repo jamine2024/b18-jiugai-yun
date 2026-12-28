@@ -44,7 +44,10 @@
       keepFloor: a.keepFloor === true,
       deadline: text(a.deadline, 16),
       code: text(a.code, 24),
-      createdAt: Number(a.createdAt) || 0
+      createdAt: Number(a.createdAt) || 0,
+      status: a.status === 'confirmed' ? 'confirmed' : 'pending',
+      confirmedAt: Number(a.confirmedAt) || 0,
+      confirmedBy: text(a.confirmedBy, 30)
     };
     return out.date || out.slot || out.address || out.contact ? out : null;
   }
@@ -172,6 +175,47 @@
 
   // v1.4 / v1.5 施工单：nodes 只认 catalog.BUILD_NODES 里的节点 id（名称与默认工期由目录重算），
   // purchase 只认白名单字段与枚举状态；计划 / 进度填报 / 日报 / 材料消耗 / 单价 / 验收都做白名单清洗。
+  // v1.6：合同（合同编号 / 双方 / 金额大写 / 工期 / 付款节点 / 已定价行快照 / 双方签署）。
+  function cleanContract(c) {
+    if (!c || typeof c !== 'object') return null;
+    var code = text(c.code, 24);
+    if (!code) return null;
+    var signA = null;
+    var signB = null;
+    if (c.signA && typeof c.signA === 'object' && text(c.signA.name, 30)) signA = { name: text(c.signA.name, 30), at: Number(c.signA.at) || 0 };
+    if (c.signB && typeof c.signB === 'object' && text(c.signB.name, 30)) signB = { name: text(c.signB.name, 30), at: Number(c.signB.at) || 0 };
+    var signed = !!(signA && signB);
+    var payPlan = [];
+    (Array.isArray(c.payPlan) ? c.payPlan : []).forEach(function (p) {
+      if (!p || typeof p !== 'object' || payPlan.length >= 6) return;
+      var name = text(p.name, 20);
+      var pct = Number(p.pct);
+      if (!name || !isFinite(pct) || pct < 0 || pct > 100) return;
+      payPlan.push({ name: name, pct: Math.round(pct * 100) / 100, amount: Math.round((Number(p.amount) || 0) * 100) / 100 });
+    });
+    var rows = [];
+    (Array.isArray(c.rows) ? c.rows : []).forEach(function (r) {
+      if (!r || typeof r !== 'object' || rows.length >= 60) return;
+      var name = text(r.name, 60);
+      if (!name) return;
+      var qty = Number(r.qty);
+      rows.push({
+        name: name, qty: isFinite(qty) ? Math.round(qty * 100) / 100 : 0, unit: text(r.unit, 12),
+        price: Math.round((Number(r.price) || 0) * 100) / 100, amount: Math.round((Number(r.amount) || 0) * 100) / 100
+      });
+    });
+    return {
+      code: code, at: Number(c.at) || 0,
+      partyA: text(c.partyA, 30), partyB: text(c.partyB, 60), address: text(c.address, 160),
+      contentLabel: text(c.contentLabel, 80),
+      amount: Math.round((Number(c.amount) || 0) * 100) / 100, amountUpper: text(c.amountUpper, 60),
+      days: Math.max(0, Math.round(Number(c.days) || 0)),
+      startDate: dateOrEmpty(c.startDate), endDate: dateOrEmpty(c.endDate),
+      payPlan: payPlan, rows: rows, pendingCount: Math.max(0, Math.round(Number(c.pendingCount) || 0)),
+      signA: signA, signB: signB, status: signed ? 'signed' : 'draft', signedAt: signed ? (Number(c.signedAt) || 0) : 0
+    };
+  }
+
   function cleanBuild(b) {
     if (!b || typeof b !== 'object') return null;
     var code = text(b.code, 24);
@@ -181,10 +225,19 @@
     (Array.isArray(b.nodes) ? b.nodes : []).forEach(function (n) {
       if (!n || typeof n !== 'object') return;
       var id = text(n.id, 20);
+      if (id === 'redo') id = 'demolish'; // v1.5 旧节点 id → v1.6 标准工序「主体拆改」
       var meta = B18.catalog && B18.catalog.BUILD_NODES ? B18.catalog.BUILD_NODES[id] : null;
       if (!meta || seenNode[id]) return;
       seenNode[id] = true;
       var status = BUILD_NODE_STATUS.indexOf(n.status) >= 0 ? n.status : 'todo';
+      var doneItems = [];
+      if (Array.isArray(n.doneItems)) {
+        var validItem = {};
+        (meta.items || []).forEach(function (it) { validItem[it.id] = true; });
+        n.doneItems.forEach(function (x) {
+          if (typeof x === 'string' && validItem[x] && doneItems.indexOf(x) < 0 && doneItems.length < 20) doneItems.push(x);
+        });
+      }
       nodes.push({
         id: id,
         name: meta.name,
@@ -193,10 +246,30 @@
         doneAt: Number(n.doneAt) || 0,
         planStart: dateOrEmpty(n.planStart),
         planEnd: dateOrEmpty(n.planEnd),
-        progress: status === 'done' ? 100 : (status === 'doing' ? Math.max(0, Math.min(99, Math.round(Number(n.progress) || 0))) : 0)
+        progress: status === 'done' ? 100 : (status === 'doing' ? Math.max(0, Math.min(99, Math.round(Number(n.progress) || 0))) : 0),
+        doneItems: doneItems
       });
     });
     if (!nodes.length) return null;
+    // 先归一化完工时间：finishedAt 是非法字符串时按「未完工」处理，否则会跳过补齐却把完工时间清零。
+    var doneAt = Number(b.finishedAt) || 0;
+    // v4 → v5：未完工的旧施工单补齐 12 道标准工序（新增工序 todo，计划日期在下面按顺序补）；已完工的保持原节点不变。
+    if (!doneAt) {
+      B18.catalog.BUILD_NODE_ORDER.forEach(function (id) {
+        if (seenNode[id]) return;
+        var meta = B18.catalog.BUILD_NODES[id];
+        if (!meta) return;
+        seenNode[id] = true;
+        nodes.push({ id: id, name: meta.name, status: 'todo', startedAt: 0, doneAt: 0, planStart: '', planEnd: '', progress: 0, doneItems: [] });
+      });
+    }
+    var orderIdx = {};
+    B18.catalog.BUILD_NODE_ORDER.forEach(function (id, i) { orderIdx[id] = i; });
+    nodes.sort(function (x, y) {
+      var ix = orderIdx[x.id] == null ? 99 : orderIdx[x.id];
+      var iy = orderIdx[y.id] == null ? 99 : orderIdx[y.id];
+      return ix - iy;
+    });
 
     // v3 → v4：旧施工单没有计划日期时，按施工单生成日 + catalog 工期补默认计划；缺失的从上一个节点结束日顺延。
     var cursor = B18.quote.build.ymd(Number(b.at) || Date.now());
@@ -307,7 +380,7 @@
       orderCode: text(b.orderCode, 24),
       nodes: nodes,
       purchase: purchase,
-      finishedAt: Number(b.finishedAt) || 0,
+      finishedAt: doneAt,
       progressEntries: progressEntries,
       reports: reports,
       materialUses: materialUses,
@@ -500,7 +573,7 @@
     if (!state || typeof state !== 'object') return out;
 
     var fromVersion = Number(state.version) || 1;
-    out.version = 4;
+    out.version = 5;
     var templateId = typeof state.templateId === 'string' && has(B18.catalog.TEMPLATE_BY_ID, state.templateId) ? state.templateId : 'official';
     out.templateId = templateId;
     if (B18.STEP_ORDER.indexOf(state.step) >= 0) out.step = state.step;
@@ -524,6 +597,8 @@
     out.journal = cleanJournal(state.journal);
     out.order = cleanOrder(state.order);
     out.build = cleanBuild(state.build);
+    out.contract = cleanContract(state.contract);
+    if (!out.onsiteConfirmed) out.contract = null;
     out.customItems = cleanCustomItems(state.customItems);
     out.officialEdits = cleanOfficialEdits(state.officialEdits);
     out.history = cleanHistory(state.history);
@@ -663,7 +738,7 @@
   // 切换模板/恢复官方样例：允许重置流程状态（step 可回退），由 actions 负责组装完整 next。
   function replace(nextState, meta) {
     if (!nextState || typeof nextState !== 'object') return current;
-    var next = Object.assign({}, current, nextState, { updatedAt: Date.now(), version: 4 });
+    var next = Object.assign({}, current, nextState, { updatedAt: Date.now(), version: 5 });
     var normalized = normalize(next);
     if (sameState(normalized, current)) return current;
     pushUndo(meta);
@@ -671,6 +746,25 @@
     save();
     notify();
     return current;
+  }
+
+  // v1.6 联机模式：用服务端返回的 state / undo 接管本地（不进回退栈、不再二次落盘）。
+  function applyServer(state, undoRaw) {
+    current = normalize(state);
+    undoStack = [];
+    try {
+      if (undoRaw) {
+        var obj = typeof undoRaw === 'string' ? JSON.parse(undoRaw) : undoRaw;
+        var list = obj && Array.isArray(obj.stack) ? obj.stack : [];
+        list.slice(-UNDO_MAX).forEach(function (it) {
+          if (!it || typeof it !== 'object' || !it.state) return;
+          undoStack.push({ label: text(it.label, 80) || '上一步操作', at: Number(it.at) || 0, coalesce: text(it.coalesce, 60), state: it.state });
+        });
+      }
+    } catch (err) { undoStack = []; }
+    save();
+    saveUndo();
+    notify();
   }
 
   function reset() {
@@ -696,5 +790,5 @@
   current = read();
   readUndo();
 
-  B18.store = { get: get, patch: patch, replace: replace, reset: reset, subscribe: subscribe, undo: undo, undoInfo: undoInfo };
+  B18.store = { get: get, patch: patch, replace: replace, reset: reset, subscribe: subscribe, undo: undo, undoInfo: undoInfo, applyServer: applyServer };
 })();
