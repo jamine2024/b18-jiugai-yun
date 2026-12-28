@@ -34,6 +34,7 @@
 覆盖：目录 16/4/5/25/6/10；官方 960/1,080 与 3 项待核查；16 色选择与非法色拒绝；对比色 3 上限与 1 下限；官方行锁定；官方+加项不改官方小计；扩展项填写规则与非法值拒绝；删除；切换厨房模板 8 项全待核；扩展模板确认不加 120、采购按 18㎡ 推导；切换回官方/恢复官方样例；v1→v2 迁移；坏存储；刷新恢复；重置。
 
 执行：`node tests/e2e.mjs` → **86 checks, 0 failed**（本地 file://，2026-12-28 实测）
+执行：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **86 checks, 0 failed**（线上版、无痕 profile 实测）
 
 覆盖：
 
@@ -54,8 +55,8 @@
 - [x] README 更新 v1.1（16 色 / 25 项 / 6 模板 / 历史 / 边界 / 测试）
 - [x] 一页落地说明 `docs/one-page.html` 更新 v1.1
 - [x] 3 分钟备份视频按 v1.1 界面重录：`deliverables/b18-demo-3min.mp4`（180s，1440×900，H.264 + AAC）
-- [x] tag `v1.1` 与 GitHub Release
-- [x] 远端 `main` 已核对包含本轮提交
+- [x] tag `v1.1`（提交 `5d41f0f`）与 GitHub Release（含重录视频附件 5,147,383 字节）
+- [x] 远端 `main` 已核对包含本轮提交（`5d41f0f`）
 
 ## G4 封版（按赛程执行）
 
