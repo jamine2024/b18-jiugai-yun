@@ -364,6 +364,35 @@ async function main() {
   await click('#reset-demo', '扩展后重置');
   await waitFor("location.hash==='#/knowledge'", 'ext reset knowledge');
 
+  // v1.2 官方样例行可编辑：待核查行填价、已计价行改数量、单行还原、整份恢复
+  await goto('#/quote');
+  await waitFor("document.querySelector('[data-qty=\"paint\"]') && document.querySelector('[data-note=\"edge\"]')", 'editable official quote');
+  ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('960'), '编辑前官方 960');
+  ok((await evaluate('document.querySelectorAll(".b18-table tr.is-pending").length')) === 3, '编辑前 3 项待核查');
+  ok((await evaluate('document.querySelectorAll("[data-note]").length')) >= 4, '官方每行都有记录输入');
+  ok(await evaluate('!document.querySelector(\'[data-qty="date"]\')'), '可施工日期不参与计价输入');
+  await setValue('[data-qty="edge"]', '2'); await sleep(300);
+  await setValue('[data-price="edge"]', '50'); await sleep(350);
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 1060, '官方待核查行填价后 1,060');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialPending')) === 2, '官方待核查剩 2 项');
+  ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('1,060'), '页面主 KPI 1,060');
+  ok((await evaluate('document.querySelectorAll(".b18-table tr.is-pending").length')) === 2, '页面 pending 行变 2');
+  ok((await evaluate('document.body.innerText')).includes('已修改'), '出现已修改标记');
+  ok(await evaluate("!!document.querySelector('[data-reset-official=\"edge\"]')"), '出现单行还原');
+  ok(await evaluate("!!document.querySelector('.quote-edit-note')"), '出现官方改写提示');
+  ok(!(await evaluate('document.body.innerText')).match(/¥\s*0\b/), '官方改写后无 ¥0');
+  await shot('10g-official-edited');
+  await click('[data-reset-official="edge"]', '还原窗边起皮行');
+  await waitFor('B18.quote.totals(B18.store.get()).officialTotal===960', 'reset edge row');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialPending')) === 3, '单行还原后 3 项待核查');
+  await setValue('[data-qty="paint"]', '40'); await sleep(350);
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 1200, '官方墙面涂刷改 40㎡ 后 1,200');
+  ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('1,200'), '页面主 KPI 1,200');
+  await click('.quote-edit-note [data-restore-official]', '恢复整份官方样例');
+  await waitFor("location.hash==='#/knowledge'", 'restore official from quote');
+  ok((await evaluate('B18.quote.totals(B18.store.get()).officialTotal')) === 960, '整份恢复后官方 960');
+  ok((await evaluate('Object.keys(B18.store.get().officialEdits).length')) === 0, '整份恢复后无官方改写');
+
   // 375 视图：初始态各屏
   await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
   for (const id of ['knowledge', 'design', 'quote', 'appointment', 'onsite', 'progress']) {

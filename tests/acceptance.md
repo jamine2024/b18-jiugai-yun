@@ -1,10 +1,17 @@
-# B18 演示原型 v1.1 验收记录
+# B18 演示原型 v1.1 / v1.2 验收记录
 
 验收人：总控（root）  
 验收日期：2026-12-28  
-验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（`feat/v1.1` → `main`，tag `v1.1`）
+验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（`main` `ebde99b`，tag `v1.2`）
 
-结论：**v1.1 功能与发布验收通过；巡审反馈与最终提交按赛程次日执行。**
+结论：**v1.1、v1.2 功能与发布验收通过；巡审反馈与最终提交按赛程次日执行。**
+
+## v1.2 增量（官方样例行可编辑）
+
+- 核心提交 `17b7c04`：`officialEdits` 状态、`calc` 官方行叠加改写、`actions.updateItem()` / `resetOfficialItem()`、全局提示条；C 线 `47f67e3`：暂估单官方行与扩展行全部可编辑、已修改徽标、单行还原、整份恢复、打印与移动端适配。
+- 可编辑字段：数量、单位、单价、记录；可施工日期只改记录不参与计价；现场确认后的基层局部修补可改；未确认前不可改。
+- 官方 `窗边起皮` 2×50 → 官方合计 1,060、待核查 2 项；单行还原回 960/3；`墙面涂刷` 改 40㎡ → 1,200；官方改写后采购数量与行金额联动；整份恢复回官方初始并清空改写。
+- 验收：`node tests/calc.test.js` → **23 组、339 条断言通过**；`node tests/e2e.mjs` → **103 条检查通过**（本地 + 线上）；确认态打印 PDF 1 页（未改写/改写后均 1 页）。
 
 ## 本轮新增（相对 v1.0）
 
@@ -29,12 +36,12 @@
 
 ## G2 自动化验收（通过）
 
-执行：`node tests/calc.test.js` → **21 test groups passed, 295 assertions.**
+执行：`node tests/calc.test.js` → **23 test groups passed, 339 assertions.**
 
 覆盖：目录 16/4/5/25/6/10；官方 960/1,080 与 3 项待核查；16 色选择与非法色拒绝；对比色 3 上限与 1 下限；官方行锁定；官方+加项不改官方小计；扩展项填写规则与非法值拒绝；删除；切换厨房模板 8 项全待核；扩展模板确认不加 120、采购按 18㎡ 推导；切换回官方/恢复官方样例；v1→v2 迁移；坏存储；刷新恢复；重置。
 
-执行：`node tests/e2e.mjs` → **86 checks, 0 failed**（本地 file://，2026-12-28 实测）
-执行：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **86 checks, 0 failed**（线上版、无痕 profile 实测）
+执行：`node tests/e2e.mjs` → **103 checks, 0 failed**（本地 file://，2026-12-28 实测）
+执行：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **103 checks, 0 failed**（线上版、无痕 profile 实测）
 
 覆盖：
 
@@ -52,11 +59,12 @@
 
 - [x] GitHub Pages：<https://jamine2024.github.io/b18-jiugai-yun/> 返回 200，静态资源全部 200
 - [x] 线上版 `B18_E2E_URL=... node tests/e2e.mjs` → 见下方线上复跑记录
-- [x] README 更新 v1.1（16 色 / 25 项 / 6 模板 / 历史 / 边界 / 测试）
-- [x] 一页落地说明 `docs/one-page.html` 更新 v1.1
+- [x] README 更新 v1.2（全行可编辑 / 16 色 / 25 项 / 6 模板 / 历史 / 边界 / 测试）
+- [x] 一页落地说明 `docs/one-page.html` 更新 v1.2
 - [x] 3 分钟备份视频按 v1.1 界面重录：`deliverables/b18-demo-3min.mp4`（180s，1440×900，H.264 + AAC）
 - [x] tag `v1.1`（提交 `5d41f0f`）与 GitHub Release（含重录视频附件 5,147,383 字节）
-- [x] 远端 `main` 已核对包含本轮提交（`5d41f0f`）
+- [x] tag `v1.2`（提交 `ebde99b`）与 GitHub Release：暂估单全行可编辑
+- [x] 远端 `main` 已核对包含 v1.2 提交（`ebde99b`）
 
 ## G4 封版（按赛程执行）
 
@@ -67,7 +75,7 @@
 ## 口径与红线复核
 
 - [x] 官方样例唯一数字来源仍为组委会 7 条模拟记录；960 / 120 / 1,080 / 3 项待核查 / 2 行采购与 CSV 一致
-- [x] 官方行 `source=official` 且锁定；扩展行 `source=library`；`totals.officialTotal` 只累计官方行
+- [x] 官方原始行来自 7 条模拟记录，可被 `officialEdits` 覆盖并标「已修改」，可还原；扩展行 `source=library`；`totals.officialTotal` 只累计官方行（含演示改写）
 - [x] 扩展模板未填价显示「待核价」，从不出现 `¥0`；未编造规格、品牌、单价
 - [x] 页面页脚「组委会模拟数据 · 仅作演示」；配色「预置配色示意 · 非实拍」；演示色卡标「不代表真实色号」
 - [x] 未使用云南第一家 / 唯一 / 最先进 / 最低价 / 保证不超预算 / 按暂估价结算 / 周五前一定完工等表述

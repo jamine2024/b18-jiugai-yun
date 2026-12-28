@@ -22,29 +22,52 @@
     return map[row.status] || map.pending;
   }
 
-  function officialRowHtml(row, ui) {
-    var pending = row.status === 'pending';
-    var st = statusOf(row);
-    var item = row.item || row.name;
-    return '<tr class="quote-row quote-row--official quote-row--' + ui.esc(row.status) + (pending ? ' is-pending' : '') + '" data-row-id="' + ui.esc(row.id) + '">' +
-      '<td class="item-name">' +
-        '<span class="quote-item-name">' + ui.esc(item) + '</span>' +
-        '<span class="quote-source-tag quote-source-tag--official">官方样例</span>' +
-        (row.note ? '<span class="sub">' + ui.esc(row.note) + '</span>' : '') +
-      '</td>' +
-      '<td class="num">' + (pending ? '<span class="quote-pending-text">待核查</span>' : '<span class="b18-num">' + ui.esc(row.qty) + '</span> <span class="quote-unit">' + ui.esc(row.unit) + '</span>') + '</td>' +
-      '<td class="num">' + (pending ? '<span class="quote-pending-text">待核查</span>' : '<span class="b18-num">' + ui.money(row.price) + '</span>') + '</td>' +
-      '<td class="num">' + (pending ? '<span class="quote-pending-text">待核查</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</td>' +
-      '<td class="quote-status-cell"><span class="b18-badge ' + st.cls + '">' + st.label + '</span></td>' +
-    '</tr>';
-  }
-
   function unitOptions(units, current, esc) {
     var list = units.slice();
     if (current && list.indexOf(current) < 0) list.push(current);
-    return list.map(function (u) {
+    return (current ? '' : '<option value="" selected>待选</option>') + list.map(function (u) {
       return '<option value="' + esc(u) + '"' + (u === current ? ' selected' : '') + '>' + esc(u) + '</option>';
     }).join('');
+  }
+
+  function noteInput(row, ui, name) {
+    return '<input class="quote-note-input" type="text" maxlength="80" data-note="' + ui.esc(row.id) + '" value="' + ui.esc(text(row.note)) + '" placeholder="记录 / 备注" aria-label="记录：' + ui.esc(name) + '">';
+  }
+
+  function qtyUnitCell(row, units, ui, name) {
+    return '<td class="num quote-edit-cell">' +
+      '<span class="quote-edit-pair">' +
+        '<input class="quote-input b18-num quote-input--qty" type="number" min="0.01" step="any" inputmode="decimal" data-qty="' + ui.esc(row.id) + '" value="' + ui.esc(text(row.qty)) + '" placeholder="待核" aria-label="数量：' + ui.esc(name) + '">' +
+        '<select class="quote-select" data-unit="' + ui.esc(row.id) + '" aria-label="单位：' + ui.esc(name) + '">' + unitOptions(units, row.unit, ui.esc) + '</select>' +
+      '</span>' +
+    '</td>';
+  }
+
+  function priceCell(row, ui, name, placeholder) {
+    return '<td class="num quote-edit-cell">' +
+      '<span class="quote-price-edit"><span class="quote-yen" aria-hidden="true">¥</span><input class="quote-input b18-num" type="number" min="0.01" step="any" inputmode="decimal" data-price="' + ui.esc(row.id) + '" value="' + ui.esc(text(row.price)) + '" placeholder="' + ui.esc(placeholder) + '" aria-label="单价：' + ui.esc(name) + '"></span>' +
+    '</td>';
+  }
+
+  function officialRowHtml(row, units, ui) {
+    var pending = row.status === 'pending';
+    var st = statusOf(row);
+    var name = row.item || row.name;
+    var pricingEditable = row.id !== 'date';
+    var editBadge = row.edited ? '<span class="b18-badge b18-badge-clay quote-edited-badge">已修改</span>' : '';
+    var resetBtn = row.edited ? '<button class="quote-reset-row" type="button" data-reset-official="' + ui.esc(row.id) + '" aria-label="还原官方样例：' + ui.esc(name) + '">还原</button>' : '';
+    return '<tr class="quote-row quote-row--official quote-row--' + ui.esc(row.status) + (pending ? ' is-pending' : '') + (row.edited ? ' is-edited' : '') + '" data-row-id="' + ui.esc(row.id) + '">' +
+      '<td class="item-name">' +
+        '<span class="quote-item-name">' + ui.esc(name) + '</span>' +
+        '<span class="quote-source-tag quote-source-tag--official">官方样例</span>' + editBadge +
+        noteInput(row, ui, name) +
+      '</td>' +
+      (pricingEditable
+        ? qtyUnitCell(row, units, ui, name) + priceCell(row, ui, name, '待核')
+        : '<td class="num"><span class="quote-pending-text">—</span></td><td class="num"><span class="quote-pending-text">—</span></td>') +
+      '<td class="num">' + (pending ? '<span class="quote-pending-text">待核查</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</td>' +
+      '<td class="quote-status-cell"><span class="b18-badge ' + st.cls + '">' + st.label + '</span>' + resetBtn + '</td>' +
+    '</tr>';
   }
 
   function customRowHtml(row, units, ui) {
@@ -56,17 +79,10 @@
       '<td class="item-name">' +
         '<span class="quote-item-name">' + ui.esc(name) + '</span>' +
         '<span class="quote-source-tag quote-source-tag--library">' + ui.esc(origin) + ' · 演示</span>' +
-        (row.note ? '<span class="sub">' + ui.esc(row.note) + '</span>' : '') +
+        noteInput(row, ui, name) +
       '</td>' +
-      '<td class="num quote-edit-cell">' +
-        '<span class="quote-edit-pair">' +
-          '<input class="quote-input b18-num quote-input--qty" type="number" min="0.01" step="any" inputmode="decimal" data-qty="' + ui.esc(row.id) + '" value="' + ui.esc(text(row.qty)) + '" aria-label="数量：' + ui.esc(name) + '">' +
-          '<select class="quote-select" data-unit="' + ui.esc(row.id) + '" aria-label="单位：' + ui.esc(name) + '">' + unitOptions(units, row.unit, ui.esc) + '</select>' +
-        '</span>' +
-      '</td>' +
-      '<td class="num quote-edit-cell">' +
-        '<span class="quote-price-edit"><span class="quote-yen" aria-hidden="true">¥</span><input class="quote-input b18-num" type="number" min="0.01" step="any" inputmode="decimal" data-price="' + ui.esc(row.id) + '" value="' + ui.esc(text(row.price)) + '" placeholder="演示单价" aria-label="演示单价：' + ui.esc(name) + '"></span>' +
-      '</td>' +
+      qtyUnitCell(row, units, ui, name) +
+      priceCell(row, ui, name, '演示单价') +
       '<td class="num">' + (pending ? '<span class="quote-pending-text">待核价</span>' : '<span class="b18-num quote-amount">' + ui.money(row.amount) + '</span>') + '</td>' +
       '<td class="quote-status-cell">' +
         '<span class="b18-badge ' + st.cls + '">' + st.label + '</span>' +
@@ -77,7 +93,7 @@
 
   function rowsHtml(rows, units, ui) {
     return rows.map(function (row) {
-      return row.source === 'official' ? officialRowHtml(row, ui) : customRowHtml(row, units, ui);
+      return row.source === 'official' ? officialRowHtml(row, units, ui) : customRowHtml(row, units, ui);
     }).join('');
   }
 
@@ -173,19 +189,29 @@
       var stateLabel = officialMode ? (done ? '现场核查后 · 已更新' : '核查前 · 暂估') : '扩展模板 · 演示';
       var stateBadge = officialMode ? (done ? 'b18-badge-ok' : 'b18-badge-pending') : 'b18-badge-info';
       var addLibraryLabel = (!officialMode || (state.customItems && state.customItems.length)) ? '＋ 从项目库添加项目' : '＋ 添加项目';
+      var hasOfficialEdits = totals.hasOfficialEdits === true;
+      var editNoteHtml = (officialMode && hasOfficialEdits)
+        ? '<div class="b18-note quote-edit-note no-print" role="status">' +
+            '<span><strong>官方样例已被手动修改；</strong>当前数字为演示修改，不是组委会原始数据。</span>' +
+            '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-restore-official>恢复整份官方样例</button>' +
+          '</div>'
+        : '';
 
       var primaryAction = (officialMode && done)
         ? '<button class="b18-btn b18-btn-primary b18-btn-block" type="button" data-go="progress">查看采购与进度 →</button>'
         : '<button class="b18-btn b18-btn-primary b18-btn-block" type="button" id="quote-go-appointment">' + (officialMode ? '预约现场核查 →' : '去预约现场核查 →') + '</button>';
 
-      var totalKpi = officialMode ? ui.money(totals.officialTotal) : (totals.hasPriced ? ui.money(totals.total) : '待核价');
+      // 官方样例被全部清空时也不能显示 ¥0：未核价项目按「待核查」口径展示。
+      var officialBlank = officialMode && !(totals.officialTotal > 0);
+      var totalKpi = officialMode ? (officialBlank ? '待核查' : ui.money(totals.officialTotal)) : (totals.hasPriced ? ui.money(totals.total) : '待核价');
       var totalCap = officialMode
-        ? (done ? '现场核查后 · 官方样例暂估' : '官方样例暂估 · 核查前')
+        ? (hasOfficialEdits ? ((done ? '现场核查后 · ' : '') + '官方样例暂估 · 已修改（演示）') : (done ? '现场核查后 · 官方样例暂估' : '官方样例暂估 · 核查前'))
         : '演示合计 · 价格由填写者确定';
       var totalNote = officialMode
-        ? '不含 ' + totals.officialPending + ' 项待核查费用，核查后更新。' + (customPending > 0 ? ' 另有 ' + customPending + ' 项扩展待核价。' : '')
+        ? (hasOfficialEdits ? '官方样例经手动修改，非组委会原始数据，可恢复。' : '') +
+          '不含 ' + totals.officialPending + ' 项待核查费用，核查后更新。' + (customPending > 0 ? ' 另有 ' + customPending + ' 项扩展待核价。' : '')
         : '扩展模板：数量为示例，单价由填写者确定；未填价项目不计入。';
-      var totalKpiClass = 'quote-total b18-num' + (!officialMode && !totals.hasPriced ? ' quote-total--pending' : '');
+      var totalKpiClass = 'quote-total b18-num' + (officialBlank || (!officialMode && !totals.hasPriced) ? ' quote-total--pending' : '');
 
       var tableHtml;
       if (!officialMode && rows.length === 0) {
@@ -195,7 +221,7 @@
           '<button class="b18-btn b18-btn-primary b18-btn-sm" type="button" data-open-library>＋ 从项目库添加项目</button>' +
         '</div>';
       } else {
-        var hasEditable = rows.some(function (r) { return r.source !== 'official'; });
+        var hasEditable = rows.length > 0;
         tableHtml = '<p class="quote-scroll-hint" aria-hidden="true">表格可左右滑动查看全部列 →</p>' +
           '<div class="b18-table-wrap quote-table-wrap">' +
             '<table class="b18-table quote-table' + (hasEditable ? ' quote-table--editable' : '') + '">' +
@@ -213,7 +239,7 @@
       }
 
       var versionHtml = '';
-      if (officialMode && done) {
+      if (officialMode && done && !hasOfficialEdits) {
         versionHtml = '<section class="b18-card b18-card--soft quote-version-card no-print" aria-label="报价版本对比">' +
           '<p class="eyebrow">版本对比</p>' +
           '<div class="quote-version-flow">' +
@@ -244,13 +270,13 @@
             '<div class="quote-policy" aria-label="报价口径"><span class="quote-policy-dot" aria-hidden="true"></span><span>未检查项目不写 0 元</span></div>' +
           '</header>' +
 
-          schemeStripHtml(state, api) +
+          schemeStripHtml(state, api) + editNoteHtml +
 
           '<div class="quote-toolbar no-print">' +
             '<div class="quote-toolbar-copy">' +
               '<span class="quote-toolbar-kicker">项目库</span>' +
               '<span class="b18-hint">' + (officialMode
-                ? '官方样例锁定 7 条；可追加扩展项目，单价留空即待核价，不影响官方小计。'
+                ? '官方样例 7 条可手动改写，改动会标「已修改」并可还原；也可追加扩展项目，单价留空即待核价。'
                 : '当前为扩展模板：数量为示例，单价留空即待核价，填写后进入演示小计。') + '</span>' +
             '</div>' +
             '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-open-library>' + esc(addLibraryLabel) + '</button>' +
@@ -260,7 +286,7 @@
             '<section class="b18-card quote-sheet" aria-labelledby="quote-sheet-title">' +
               '<div class="quote-print-only">' +
                 '<strong>旧改云 · 免拆翻新在线估价</strong>' +
-                '<span>' + (officialMode ? '暂估单 · 组委会模拟数据 · 仅作演示' : '暂估单 · 扩展演示模板 · 非组委会数据') + '</span>' +
+                '<span>' + (officialMode ? '暂估单 · 组委会模拟数据 · 仅作演示' + (hasOfficialEdits ? ' · 已手动修改（演示）' : '') : '暂估单 · 扩展演示模板 · 非组委会数据') + '</span>' +
               '</div>' +
               '<div class="quote-sheet-head">' +
                 '<div>' +
@@ -284,7 +310,7 @@
               tableHtml +
 
               '<p class="quote-print-foot">' + (officialMode
-                ? '组委会模拟数据 · 仅作演示。暂估金额不构成最终报价或结算承诺。'
+                ? (hasOfficialEdits ? '官方样例经手动修改 · 演示数据，非组委会原始记录。' : '') + '组委会模拟数据 · 仅作演示。暂估金额不构成最终报价或结算承诺。'
                 : '扩展演示模板 · 非组委会数据。数量为示例，单价由填写者确定，不构成报价或承诺。') + '</p>' +
             '</section>' +
 
@@ -312,9 +338,9 @@
               '<section class="b18-card b18-card--soft quote-check-card" aria-labelledby="quote-check-title">' +
                 '<div class="quote-check-head">' +
                   '<h2 class="b18-section-title" id="quote-check-title">' + (officialMode ? '待核查清单' : '待核价清单') + '</h2>' +
-                  '<span class="b18-badge b18-badge-pending">' + totals.pendingCount + ' 项</span>' +
+                  '<span class="b18-badge b18-badge-pending">' + (officialMode ? totals.officialPending : totals.pendingCount) + ' 项</span>' +
                 '</div>' +
-                pendingListHtml(rows, ui) +
+                pendingListHtml(officialMode ? rows.filter(function (r) { return r.source === 'official'; }) : rows, ui) +
                 '<p class="b18-hint">' + (officialMode
                   ? '核查后，未核价项才进入报价；在此之前不写 0 元，也不写成免费。'
                   : '数量与演示单价都填好后，才进入演示小计；在此之前显示待核价，不写 0 元。') + '</p>' +
@@ -345,22 +371,37 @@
         });
       });
 
+      Array.prototype.forEach.call(root.querySelectorAll('[data-reset-official]'), function (btn) {
+        btn.addEventListener('click', function () {
+          var id = btn.getAttribute('data-reset-official');
+          var row = rows.filter(function (r) { return r.id === id; })[0];
+          var res = api.actions.resetOfficialItem(id);
+          if (res && res.ok === false) api.ui.toast(res.error || '还原失败', 'error');
+          else api.ui.toast('已还原官方样例：' + (row ? (row.item || row.name) : id));
+        });
+      });
+
       function onEditChange(e) {
         var t = e.target;
-        var id = t.getAttribute('data-qty') || t.getAttribute('data-price') || t.getAttribute('data-unit');
+        var id = t.getAttribute('data-qty') || t.getAttribute('data-price') || t.getAttribute('data-unit') || t.getAttribute('data-note');
         if (!id) return;
-        var qtyEl = root.querySelector('[data-qty="' + id + '"]');
-        var priceEl = root.querySelector('[data-price="' + id + '"]');
-        var unitEl = root.querySelector('[data-unit="' + id + '"]');
-        var res = api.actions.updateCustomItem(id, {
-          qty: qtyEl ? qtyEl.value : '',
-          price: priceEl ? priceEl.value : '',
-          unit: unitEl ? unitEl.value : ''
-        });
-        if (res && res.ok === false) api.ui.toast(res.error || '更新失败', 'error');
+        var patch = {};
+        if (t.hasAttribute('data-qty')) patch.qty = t.value;
+        else if (t.hasAttribute('data-price')) patch.price = t.value;
+        else if (t.hasAttribute('data-unit')) patch.unit = t.value;
+        else if (t.hasAttribute('data-note')) patch.note = t.value;
+        var res = api.actions.updateItem(id, patch);
+        if (res && res.ok === false) {
+          api.ui.toast(res.error || '更新失败', 'error');
+          tabQuoteRerender();
+        }
       }
 
-      Array.prototype.forEach.call(root.querySelectorAll('[data-qty],[data-price],[data-unit]'), function (el) {
+      function tabQuoteRerender() {
+        if (typeof B18.__render === 'function') B18.__render();
+      }
+
+      Array.prototype.forEach.call(root.querySelectorAll('[data-qty],[data-price],[data-unit],[data-note]'), function (el) {
         el.addEventListener('change', onEditChange);
       });
 
