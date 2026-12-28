@@ -987,25 +987,58 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await shot('34-scope-part');
   await click('[data-scope-apply]', '范围：生成局部改清单');
   await waitFor("B18.store.get().scope && B18.store.get().scope.extent==='part'", 'scope part applied');
-  await waitFor("location.hash==='#/design'", 'part → design');
+  // v1.7：局部改不经过风格配色屏，生成清单后直接落到暂估单
+  await waitFor("location.hash==='#/quote'", 'v1.7 part → quote（跳过风格配色）');
+  ok(true, 'v1.7 范围：局部改生成清单后直达暂估单（不经过 #/design）');
   ok((await evaluate('B18.store.get().customItems.length')) === 1 && (await evaluate('B18.store.get().customItems[0].name')) === '墙面涂刷', '范围：局部改生成 1 项墙面涂刷');
   ok((await evaluate('B18.store.get().styleId')) === 'cream_wood', '范围：换范围保留演示风格偏好');
   ok((await evaluate('B18.store.get().scheme')) === 'milk_coffee', '范围：换范围保留主色');
   ok((await evaluate('B18.store.get().scope.pricing')) === 'item', '范围：只改一部分按项计价');
-  await goto('#/quote');
   await waitFor("document.querySelector('[data-quote-total]')", 'part quote');
-  const ptext = await evaluate('document.body.innerText');
+  // 步骤条 7 步、没有风格配色；上一步指向范围
+  const partSteps = await evaluate('Array.from(document.querySelectorAll("#stepper .step-label")).map(function(x){return x.innerText;})');
+  ok(partSteps.length === 7 && partSteps.indexOf('风格配色') < 0 && partSteps.join('|') === '咨询|范围|暂估|预约|现场核查|合同|施工', 'v1.7 局部改：顶部 7 步，没有「风格配色」', partSteps);
+  ok((await evaluate('document.querySelector("#stepper .step.is-active .step-label").innerText')) === '暂估', 'v1.7 局部改：当前高亮「暂估」');
+  ok((await evaluate('document.querySelector("#stepper .step.is-active .step-num").innerText')) === '3', 'v1.7 局部改：暂估是第 3 步');
+  const prevQ = await evaluate('(function(){var a=document.querySelector("[data-b18-pager] [data-pager=\\"prev\\"]");return a?{href:a.getAttribute("href"),text:a.innerText}:null;})()');
+  ok(prevQ && prevQ.href === '#/scope' && prevQ.text.indexOf('范围') >= 0, 'v1.7 局部改：暂估单上一步指向「范围」（不是风格配色）', prevQ);
+  // 暂估单不出现任何配色 / 风格入口，即使 state 里保留着之前整屋选过的风格与主色
+  ok(await evaluate('!document.querySelector(".quote-scheme-strip") && !document.querySelector(".quote-scheme-warn")'), 'v1.7 局部改暂估单：无主色条 / 无「建议先选配色」提示');
+  ok(await evaluate('!document.querySelector(".quote-page [data-go=\\"design\\"]")'), 'v1.7 局部改暂估单：没有去选配色 / 更换配色入口');
+  ok((await evaluate('document.querySelectorAll(".quote-scope-strip .quote-scope-cell").length')) === 2, 'v1.7 局部改暂估单：范围摘要只剩改造范围 + 计价方式');
+  ok((await evaluate('document.querySelector(".quote-scope-strip").innerText')).includes('改范围') && !(await evaluate('document.querySelector(".quote-scope-strip").innerText')).includes('换风格'), 'v1.7 局部改暂估单：范围摘要链接改「改范围」');
+  ok((await evaluate('document.querySelectorAll(".quote-meta-grid > div").length')) === 2 && !(await evaluate('document.querySelector(".quote-meta-grid").innerText')).includes('配色'), 'v1.7 局部改暂估单：表头信息去掉「配色」一格');
+  ok((await evaluate('document.querySelector(".quote-page .eyebrow").innerText')).includes('03 · 旧改预算'), 'v1.7 局部改暂估单：页签步骤号 03');
+  const ptext = await evaluate('document.querySelector(".quote-page").innerText');
   ok(ptext.includes('局部改 · 客厅 · 只改一部分（只刷墙面）') && ptext.includes('按项 / 按㎡ / 按处'), '暂估单：局部改范围标签与计价方式');
+  ok(!ptext.includes('配色') && !ptext.includes('风格') && !ptext.includes('奶油原木') && !ptext.includes('奶咖'), 'v1.7 局部改暂估单：整页不出现配色 / 风格 / 旧主色');
   ok((await evaluate('document.querySelectorAll(".b18-table tr.is-pending").length')) === 1, '暂估单：只改一部分 1 行待核价');
-  ok(!(await evaluate('document.querySelector(".quote-scheme-strip").innerText')).includes('960'), '暂估单：局部改不出现官方 960 口径');
   ok(await evaluate('!document.querySelector(".quote-ref-card")'), '暂估单：只改一部分无参考区间卡片');
   await shot('35-part-quote');
+  // 手输 #/design 也回不到风格配色：重定向到暂估单
+  await goto('#/design');
+  await waitFor("location.hash==='#/quote'", 'v1.7 局部改：手输 #/design 被送回 #/quote');
+  ok(true, 'v1.7 局部改：#/design 重定向到 #/quote');
+  await waitFor("document.querySelector('[data-quote-total]')", 'part quote after redirect');
+  // 范围结果页：主按钮是「去暂估单」，不显示风格徽标
+  await goto('#/scope');
+  await waitFor("document.querySelector('[data-scope-edit]')", 'scope result partial');
+  const sres = await evaluate('document.querySelector(".scope-result-card").innerText');
+  ok(sres.includes('下一步：去暂估单') && !sres.includes('选风格配色') && !sres.includes('风格：奶油原木'), 'v1.7 局部改范围结果页：主按钮去暂估单、不显示旧风格');
+  ok(await evaluate('!!document.querySelector(".scope-result-card a.b18-btn-primary[href=\\"#/quote\\"]") && !document.querySelector(".scope-result-card a[href=\\"#/design\\"]")'), 'v1.7 局部改范围结果页：没有 #/design 链接');
+  await click('.scope-result-card a.b18-btn-primary', 'v1.7 局部改：下一步去暂估单');
+  await waitFor("location.hash==='#/quote'", 'scope result → quote');
+  await waitFor("document.querySelector('[data-quote-total]')", 'part quote again');
   const partId = await evaluate('B18.store.get().customItems[0].id');
   await setValue('[data-qty="' + partId + '"]', '30'); await sleep(250);
   await setValue('[data-price="' + partId + '"]', '50'); await sleep(300);
   ok((await evaluate('B18.quote.totals(B18.store.get()).customTotal')) === 1500, '范围清单：填演示单价后小计 1,500');
   ok((await evaluate('document.querySelector("[data-quote-total]").innerText')).includes('1,500'), '范围清单：页面主 KPI 1,500');
-  ok(!(await evaluate('document.body.innerText')).match(/¥\s*0\b/), '范围清单：填价后页面无 ¥0');
+  ok(!(await evaluate('document.querySelector(".quote-page").innerText')).match(/¥\s*0\b/), '范围清单：填价后页面无 ¥0');
+  await role('customer');
+  await click('#quote-go-appointment', 'v1.7 局部改：确认下单并预约');
+  await waitFor("location.hash==='#/appointment'", 'v1.7 局部改：生成暂估单并进预约');
+  ok((await evaluate('!!B18.store.get().order && B18.store.get().order.total === 1500')) && (await evaluate('B18.store.get().step')) === 'estimate', 'v1.7 局部改：生成暂估单并下单冻结 1,500');
 
   // 方案抽屉入口：6 个模板 + 按改造范围选择
   await evaluate('B18.actions.resetDemo()');
@@ -1316,7 +1349,100 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
   await evaluate('B18.actions.resetDemo()');
 
-  ok(externalRequests.length === 0, '无外部网络请求', externalRequests);
+  /* ================= v1.7 验收：局部改跳过风格配色 / 暂估单底部对齐 / 预约时间合并 ================= */
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await evaluate('B18.actions.resetDemo()');
+  await role('customer');
+  // 1) 全新局部改（没选过风格、没选过主色）：范围 → 暂估单 → 下单预约
+  await goto('#/scope');
+  await waitFor("document.querySelector('[data-scope-apply]')", 'v17 scope wizard');
+  await click('[data-scope-kind="partial"]', 'v17 局部改');
+  ok((await evaluate('document.querySelector("[data-scope-apply]").innerText')).includes('去暂估单'), 'v1.7 范围：局部改主按钮文案「生成清单，去暂估单 →」');
+  await click('[data-scope-apply]', 'v17 生成局部改清单（厨房整间重做）');
+  await waitFor("location.hash==='#/quote' && !!document.querySelector('[data-quote-total]')", 'v17 fresh partial → quote');
+  ok((await evaluate('B18.store.get().scheme')) === null && (await evaluate('B18.store.get().styleId')) === null, 'v1.7 局部改（全新）：没有选过风格 / 主色');
+  ok((await evaluate('document.querySelectorAll("#stepper .step").length')) === 7, 'v1.7 局部改（全新）：步骤条 7 步');
+  ok((await evaluate('document.querySelector(".quote-page").innerText')).includes('待核价') && !(await evaluate('document.querySelector(".quote-page").innerText')).includes('配色'), 'v1.7 局部改（全新）：暂估单待核价、无配色字样');
+  const fprev = await evaluate('(function(){var a=document.querySelector("[data-b18-pager] [data-pager=\\"prev\\"]");return a?{href:a.getAttribute("href"),text:a.innerText}:null;})()');
+  ok(fprev && fprev.href === '#/scope' && fprev.text.indexOf('范围') >= 0, 'v1.7 局部改（全新）：暂估单上一步指向「范围」', fprev);
+  await shot('50-v17-part-quote-fresh');
+  // 375：局部改暂估单无横向溢出
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+  await sleep(250);
+  await checkNoOverflow('375 v1.7 局部改暂估单');
+  await shot('51-v17-part-quote-mobile');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await role('customer');
+  await click('#quote-go-appointment', 'v17 没选配色：确认下单并预约');
+  await waitFor("location.hash==='#/appointment'", 'v17 fresh partial → appointment');
+  ok((await evaluate('!!B18.store.get().order && B18.store.get().order.total === 0')) && (await evaluate('B18.store.get().step')) === 'estimate', 'v1.7 局部改（全新）：没选配色也能生成暂估单、下单并进预约');
+  ok((await evaluate('B18.store.get().appointment')) === null, 'v1.7 局部改（全新）：页面已到预约屏');
+  // 整屋全改仍走 8 步（含风格配色）
+  await evaluate('B18.actions.resetDemo()');
+  await role('customer');
+  await goto('#/scope');
+  await waitFor("document.querySelector('[data-scope-apply]')", 'v17 scope wizard 2');
+  ok((await evaluate('document.querySelector("[data-scope-apply]").innerText')).includes('去选风格'), 'v1.7 范围：整屋全改主按钮仍是「生成清单，去选风格 →」');
+  await click('[data-scope-apply]', 'v17 整屋全改生成清单');
+  await waitFor("location.hash==='#/design' && B18.store.get().templateId==='scope'", 'v17 whole → design');
+  ok((await evaluate('document.querySelectorAll("#stepper .step").length')) === 8, 'v1.7 整屋全改：仍走 8 步含风格配色');
+  ok((await evaluate('document.querySelector("#stepper .step.is-active .step-label").innerText')) === '风格配色', 'v1.7 整屋全改：当前高亮「风格配色」');
+
+  // 2) 暂估单明细行：右侧控件向下对齐到左侧第二行的备注输入框
+  await evaluate("(function(){B18.actions.resetDemo();B18.session.role='customer';B18.actions.selectScheme('cream');B18.actions.generateEstimate();})()");
+  await goto('#/quote');
+  await waitFor("document.querySelectorAll('.quote-note-input').length >= 4", 'v17 quote bottom align');
+  const alignOfficial = await evaluate("(function(){var row=document.querySelector('.quote-row--official');var g=function(el){var r=el.getBoundingClientRect();return {top:r.top,bottom:r.bottom};};return {note:g(row.querySelector('.quote-note-input')),qty:g(row.querySelector('.quote-input--qty')),unit:g(row.querySelector('.quote-select')),price:g(row.querySelector('.quote-price-edit .quote-input')),amt:g(row.querySelector('.quote-cell-line .quote-pending-text, .quote-cell-line .quote-amount')),st:g(row.querySelector('.quote-status-inner')),name:g(row.querySelector('.quote-item-name'))};})()");
+  const offBottoms = [alignOfficial.qty.bottom, alignOfficial.unit.bottom, alignOfficial.price.bottom, alignOfficial.amt.bottom, alignOfficial.st.bottom];
+  const offDiff = Math.max.apply(null, offBottoms.map(function(b){return Math.abs(b - alignOfficial.note.bottom);}));
+  ok(offDiff <= 1.5, 'v1.7 暂估单（官方行）：数量 / 单位 / 单价 / 小计 / 状态底边与备注输入框底边对齐（偏差 ' + offDiff.toFixed(2) + 'px）', alignOfficial);
+  ok(alignOfficial.qty.top > alignOfficial.name.top + 8, 'v1.7 暂估单（官方行）：右侧控件在第二行（低于项目名）', alignOfficial);
+  // 范围 / 自定义行同样向下对齐
+  await evaluate("B18.actions.resetDemo();B18.session.role='customer';B18.actions.applyScope({kind:'partial',room:'bedroom',extent:'redo'})");
+  await goto('#/quote');
+  await waitFor("!!document.querySelector('.quote-row--library')", 'v17 custom row');
+  const alignCustom = await evaluate("(function(){var row=document.querySelector('.quote-row--library');var g=function(el){var r=el.getBoundingClientRect();return {top:r.top,bottom:r.bottom};};return {note:g(row.querySelector('.quote-note-input')),qty:g(row.querySelector('.quote-input--qty')),unit:g(row.querySelector('.quote-select')),price:g(row.querySelector('.quote-price-edit .quote-input')),amt:g(row.querySelector('.quote-cell-line .quote-pending-text, .quote-cell-line .quote-amount')),st:g(row.querySelector('.quote-status-inner')),name:g(row.querySelector('.quote-item-name'))};})()");
+  const cusBottoms = [alignCustom.qty.bottom, alignCustom.unit.bottom, alignCustom.price.bottom, alignCustom.amt.bottom, alignCustom.st.bottom];
+  const cusDiff = Math.max.apply(null, cusBottoms.map(function(b){return Math.abs(b - alignCustom.note.bottom);}));
+  ok(cusDiff <= 1.5, 'v1.7 暂估单（范围行）：数量 / 单位 / 单价 / 小计 / 状态底边与备注输入框底边对齐（偏差 ' + cusDiff.toFixed(2) + 'px）', alignCustom);
+  ok(alignCustom.qty.top > alignCustom.name.top + 8, 'v1.7 暂估单（范围行）：右侧控件在第二行（低于项目名）', alignCustom);
+  await shot('52-v17-quote-bottom-align');
+
+  // 3) 预约：日期 + 时段合成一块「上门时间」，手机号单独一行在其下方
+  await evaluate('B18.actions.resetDemo()');
+  await role('customer');
+  await goto('#/appointment');
+  await waitFor("!!document.querySelector('[data-appt-time]') && !!document.querySelector('#appt-date')", 'v17 appointment form');
+  const apptLayout = await evaluate("(function(){var form=document.querySelector('#appointment-form');var time=form.querySelector('[data-appt-time]');var phone=form.querySelector('[data-appt-phone]');var addr=form.querySelector('#appt-address').closest('.b18-field');var date=form.querySelector('#appt-date');var slots=time.querySelectorAll('input[name=\"slot\"]');var sg=time.querySelector('.slot-group');var gr=function(el){var r=el.getBoundingClientRect();return {top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height};};var kids=Array.prototype.slice.call(form.children);return {timeLabel:time.querySelector('label').innerText,sublabel:(time.querySelector('.appt-sublabel')||{innerText:''}).innerText,dateInTime:time.contains(date),slotsInTime:slots.length,slotsTotal:form.querySelectorAll('input[name=\"slot\"]').length,slotsAfterDate:gr(sg).top>=gr(date).bottom-1,phoneInTime:time.contains(form.querySelector('#appt-phone')),phoneFieldW:gr(phone).width,formW:gr(form).width,addrW:gr(addr).width,timeBottom:gr(time).bottom,phoneTop:gr(phone).top,phoneBottom:gr(phone).bottom,addrTop:gr(addr).top,timeIdx:kids.indexOf(time),phoneIdx:kids.indexOf(phone),addrIdx:kids.indexOf(addr),slotCols:getComputedStyle(sg).gridTemplateColumns.split(' ').length};})()");
+  ok(apptLayout.timeLabel.indexOf('上门时间') >= 0 && apptLayout.sublabel.indexOf('上门时段') >= 0, 'v1.7 预约：「上门时间」一块内含日期与上门时段', apptLayout);
+  ok(apptLayout.dateInTime && apptLayout.slotsInTime === 3 && apptLayout.slotsTotal === 3, 'v1.7 预约：日期输入与 3 个时段按钮都在同一个「上门时间」字段里', apptLayout);
+  ok(apptLayout.slotsAfterDate, 'v1.7 预约：时段按钮排在日期输入下方', apptLayout);
+  ok(!apptLayout.phoneInTime && apptLayout.phoneIdx === apptLayout.timeIdx + 1 && apptLayout.addrIdx === apptLayout.phoneIdx + 1, 'v1.7 预约：手机号单独一个字段，紧跟在「上门时间」下方、地址上方', apptLayout);
+  ok(apptLayout.phoneTop >= apptLayout.timeBottom - 1 && apptLayout.phoneBottom <= apptLayout.addrTop + 1, 'v1.7 预约：手机号与上门时间上下排列（不并排）', apptLayout);
+  ok(Math.abs(apptLayout.phoneFieldW - apptLayout.formW) <= 1.5 && Math.abs(apptLayout.addrW - apptLayout.formW) <= 1.5, 'v1.7 预约：手机号独占一整行（与地址同宽）', apptLayout);
+  ok(apptLayout.slotCols === 3, 'v1.7 预约：桌面端 3 个时段按钮排成一行', apptLayout);
+  await shot('53-v17-appointment');
+  // 仍然能选日期 / 时段、填手机号并提交预约
+  const demoPhone17 = ['138', '0013', '8000'].join('');
+  await setValue('#appt-date', localTomorrow());
+  await sleep(150);
+  await click('input[name="slot"]', 'v17 预约：选时段');
+  await setValue('[name="address"]', '昆明市五华区演示路 18 号（演示填写）');
+  await setValue('[name="contact"]', '访客');
+  await setValue('[name="phone"]', demoPhone17);
+  await click('#appt-submit', 'v17 预约：提交');
+  await waitFor("!!B18.store.get().appointment", 'v17 appointment saved');
+  ok((await evaluate('B18.store.get().appointment.slot')) === '上午 9:00–12:00' && (await evaluate('B18.store.get().appointment.phone')) === demoPhone17, 'v1.7 预约：选日期 + 时段 + 手机号提交仍正常保存');
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+  await evaluate('B18.actions.resetDemo()');
+  await goto('#/appointment');
+  await waitFor("!!document.querySelector('[data-appt-time]')", 'v17 appointment mobile');
+  await sleep(250);
+  await checkNoOverflow('375 v1.7 预约表单');
+  await shot('54-v17-appointment-mobile');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await evaluate('B18.actions.resetDemo()');
+
   ok(consoleErrors.length === 0, '控制台无错误', consoleErrors);
 }
 

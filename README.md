@@ -1,14 +1,24 @@
 # 旧改云 · 免拆翻新在线估价
 
-B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v1.6 把「下单 → 现场核查 → 合同签订 → 采购进场 → 12 道标准工序 → 竣工验收」串成完整流程，并补上角色与后端：第 7 屏「合同签订」（装修业务员生成合同 → 客户签甲方 / 业务员签乙方 → 合同生效才进施工）、12 道标准工序（开工交底 → 成品保护 → 主体拆改 → 水电改造 → 防水工程 → 泥瓦铺贴 → 木工工程 → 墙面施工 → 定制安装 → 主材安装 → 开荒保洁 → 竣工验收，共 55 个可勾选施工项）、三种演示角色（客户 / 装修业务员 / 工程管家，动作白名单 + 越权文案）、零依赖 Node 演示后端（node:sqlite 四张表 + node:vm 同构引擎 + HttpOnly 会话）与管理系统 `admin.html`（工作台 / 预约确认 / 合同签订 / 工地进度 / 材料与成本 / 账号与角色）。界面三修：暂估单数量 / 单价 / 小计 / 状态同一行居中对齐、范围屏主按钮改米白底品牌绿字、预约成功卡主按钮改为「确定预约」。v1.5 的全屏「← 上一步 / ↺ 回退」与现场核查、施工进度扩展，v1.4 的采购 → 进场 → 节点 → 进度，v1.3 的改造范围，v1.2 的可扩展配色库 / 项目库 / 模板与全行可编辑暂估单全部保留。
+B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v1.7 改了四件事：局部改（整间重做 / 只改一部分）不再经过「风格配色」屏、生成清单后直达暂估单（整屋全改与官方样例照旧先选风格配色）；暂估单明细右侧的数量 / 单位 / 单价 / 小计 / 状态改为向下对齐到第二行的备注输入框；预约表单把「上门时段」并入日期成为一块「上门时间」，手机号单独一行；后端管理系统只保留独立员工账号（装修业务员 / 工程管家 / 管理员），客户系统改为免登录的共用「访客」，不再有 customer / 王女士 这个单独用户。v1.6 的合同签订屏、12 道标准工序（55 个施工项）、角色权限、Node 后端与管理系统，v1.5 的全屏「← 上一步 / ↺ 回退」与现场核查、施工进度扩展，v1.4 的采购 → 进场 → 节点 → 进度，v1.3 的改造范围，v1.2 的可扩展配色库 / 项目库 / 模板与全行可编辑暂估单全部保留。
 
 **在线体验：** https://jamine2024.github.io/b18-jiugai-yun/  
 **仓库：** https://github.com/jamine2024/b18-jiugai-yun  
 **一页落地说明：** [`docs/one-page.html`](docs/one-page.html)  
 **3 分钟备份视频：** [`deliverables/b18-demo-3min.mp4`](deliverables/b18-demo-3min.mp4)  
-**版本标签：** `v1.6`（`v1.5` / `v1.4` / `v1.3` / `v1.2` / `v1.1` / `v1.0` 保留历史版本）
+**版本标签：** `v1.7`（`v1.6` / `v1.5` / `v1.4` / `v1.3` / `v1.2` / `v1.1` / `v1.0` 保留历史版本）
 
 > 官方样例之外的颜色、项目、模板均为演示选项，不是企业真实报价或服务清单。
+
+## v1.7 有什么
+
+- **局部改不选风格**：范围向导选「局部改」（整间重做 / 只改一部分）生成清单后直接进暂估单（`#/quote`），不经过「风格配色」屏；顶部步骤条与「上一步」在局部改下只有 7 步（咨询 → 范围 → 暂估 → 预约 → 现场核查 → 合同 → 施工），手输 `#/design` 会重定向回暂估单。暂估单在局部改下不显示主色条、范围摘要里的风格 / 主色、表头「配色」格与「去选配色 / 返回看配色」入口，未选过配色也能生成暂估单并下单预约。整屋全改与官方样例照旧先选风格配色；此前整屋选过的风格 / 主色作为偏好保留在 state 里，局部改下不校验不展示，切回整屋全改仍在。
+- **暂估单明细行向下对齐**：可编辑行（官方样例行、范围 / 自定义行）的项目名在第一行，数量输入 + 单位下拉、单价输入、小计、状态 + 移除按钮整体底部对齐，贴到左侧第二行的备注输入框底边（实测底边偏差 0.25px，e2e 断言 ≤1.5px）。
+- **预约：上门时间合并、手机号独占一行**：「上门日期」与「上门时段」合成一块「上门时间 *」——快捷日期 → 日期输入 → 虚线分隔的「上门时段」三个按钮；「手机号（选填）」从时段右侧移出，单独占满一行，其后仍是上门地址、联系人 / 备注。字段名与校验不变。
+- **员工账号独立、客户系统共用访客**：管理系统只保留 3 个独立员工账号 `sales`（装修业务员 · 李顾问）/ `manager`（工程管家 · 张工）/ `admin`（管理员，只读），密码 `b18demo`；`customer` 账号删除，`/api/auth/login` 只接受员工角色，账号表只列 3 个员工。客户系统是免登录的共用「访客」（`guest`，角色仍是客户）：打开就直接进入流程，没有登录卡；`GET /api/guest/state` 取共用订单，`POST /api/guest/sync` 按客户角色复核并落库，`POST /api/guest/actions` 服务端执行（接口测试用）。访客接口忽略任何 Cookie（员工在同一浏览器登录管理系统不影响客户系统），联机模式角色条显示「当前身份 访客 · 客户（共用）」，不可切换；静态托管的本地演示模式（localStorage + 角色切换）不变。
+- **旧库迁移**：v1.6 的 `customer / 王女士` 账号行在 `seed` 时原地改造成 `guest / 访客`（密码散列写成不可校验值，谁也不能用访客登录），`id` 不动、名下订单与状态保留、旧事件 actor 记为 `guest`、旧客户会话清空；重复 seed 幂等。
+- **接口变化**：新增公开的 `/api/guest/state` `/api/guest/sync` `/api/guest/actions`；删除 `/api/state` 与 `/api/sync`；员工接口 `/api/auth/*` `/api/actions` `/api/orders` `/api/orders/:id` `/api/summary` `/api/accounts` `/api/events` 不变（未登录 401）。`/api/health` 与前端版本 1.7.0；`state.version` 仍是 5，无新状态字段。
+- **测试**：`tests/calc.test.js` 80 组 / 1717 条断言；`tests/api.test.js` 11 组 / 383 条断言；`tests/e2e.mjs` 471 条检查；`tests/admin.e2e.mjs` 79 条检查。
 
 ## v1.6 有什么
 
@@ -142,11 +152,11 @@ python -m http.server 8080
 node server/server.js        # 或 npm start；默认 http://127.0.0.1:8787/
 ```
 
-- 客户系统：<http://127.0.0.1:8787/>（客户登录：`customer` / `b18demo`）
-- 管理系统：<http://127.0.0.1:8787/admin.html>（`sales` 装修业务员 · 李顾问 / `manager` 工程管家 · 张工 / `admin` 管理员，密码都是 `b18demo`）
+- 客户系统：<http://127.0.0.1:8787/>（免登录，自动进入共用「访客」）
+- 管理系统：<http://127.0.0.1:8787/admin.html>（独立员工账号：`sales` 装修业务员 · 李顾问 / `manager` 工程管家 · 张工 / `admin` 管理员，密码都是 `b18demo`）
 - 环境变量：`PORT`（默认 8787）、`HOST`（默认 127.0.0.1）、`B18_DB`（默认 `server/data/b18.db`，SQLite 文件，已加入 `.gitignore`）。
 
-客户系统打开时先探测 `/api/health`：`file://` 或探测失败 → 本地演示模式（角色条可切换）；同源后端可达 → 联机模式：客户登录后进入客户流程，员工登录会提示去 `/admin.html`；写操作经 `/api/sync` 或 `/api/actions` 落库，刷新后从 `/api/state` 恢复。接口、表结构、角色 × 动作矩阵见 [`docs/backend.md`](docs/backend.md)。
+客户系统打开时先探测 `/api/health`：`file://` 或探测失败 → 本地演示模式（角色条可切换）；同源后端可达 → 联机访客模式：免登录自动载入共用访客订单，写操作经 `/api/guest/sync` 落库，刷新后从 `/api/guest/state` 恢复。员工只在管理系统 `/admin.html` 用独立账号登录，动作走 `/api/actions`。旧 `customer` 账号不再存在；v1.6 的本地库会在启动时自动把 `customer / 王女士` 迁移为共用访客 `guest / 访客`。接口、表结构、角色 × 动作矩阵见 [`docs/backend.md`](docs/backend.md)。
 
 ## 官方数据口径（唯一来源）
 
@@ -191,7 +201,7 @@ assets/js/data.js             7 条官方模拟记录
 assets/js/calc.js             rows / totals / procurement / moneyUpper（人民币大写）/ quote.build（newCode / nodesFor（固定 12 道）/ makeBuild / view：含施工项 items、节点 pct = max(手动, 施工项比)、计划 / 甘特 / S 曲线 / 成本 / 进度记录）
 assets/js/store.js            localStorage、v1–v4 → v5 迁移（旧施工单自动补 12 工序、redo → demolish）、patch / replace / reset、多步回退栈（undo / undoInfo，最多 20 步）、applyServer（联机接管）、styleId / scope / onsite / contract / cleanOrder / cleanBuild 白名单清洗
 assets/js/actions.js          配色、风格、改造范围、模板、加项、改价、现场核查、下单 placeOrder、预约确认 confirmAppointment、合同 createContract / signContract、采购 / 节点 / 施工项 toggleWorkItem、进度填报 / 计划 / 日报 / 材料消耗 / 单价 / 验收、undo；全部经 guard 角色复核
-assets/js/api.js              联机探测（/api/health）→ 登录卡 → /api/auth/* /api/state /api/sync；本地模式零请求
+assets/js/api.js              联机探测（/api/health）→ 访客免登录（/api/guest/state · /api/guest/sync）；本地模式零请求
 assets/js/item-picker.js      项目库抽屉（暂估单与现场共用）
 assets/js/workspace.js        方案模板 + 变更记录抽屉
 assets/js/ui.js               esc / money / when / toast
@@ -201,15 +211,15 @@ assets/js/admin.js            管理系统（vanilla，无依赖）：登录、6
 server/server.js              演示后端入口：静态托管仓库根目录 + /api/*（PORT / HOST / B18_DB）
 server/db.js                  node:sqlite：users / sessions / orders / events 四张表
 server/auth.js                sha256(salt:密码)、HttpOnly 会话 Cookie（7 天）
-server/seed.js                演示账号（customer / sales / manager / admin，密码 b18demo）+ 客户预置空订单
+server/seed.js                独立员工账号（sales / manager / admin，密码 b18demo）+ 共用访客 guest（不可登录）+ 访客预置空订单；v1.6 旧客户账号迁移
 server/engine.js              node:vm 同构引擎：加载前端 roles / catalog / contract / data / calc / store / actions；runAction / normalize / analyze / can / deny
-server/api.js                 /api/health · /api/auth/{login,logout,me} · /api/state · /api/sync · /api/actions · /api/orders[/:id] · /api/summary · /api/accounts · /api/events
+server/api.js                 /api/health · /api/guest/{state,sync,actions} · /api/auth/{login,logout,me} · /api/actions · /api/orders[/:id] · /api/summary · /api/accounts · /api/events
 assets/img/room-<id>.webp     16 张配色示意 + room-base.jpg + favicon
 tools/build-colors.py         从底图批量生成 16 张配色 webp
-tests/calc.test.js            纯 Node 数据/状态/角色断言（1680 条 / 78 组）
-tests/api.test.js             纯 Node 后端 API 断言（350 条 / 10 组，临时 SQLite）
-tests/e2e.mjs                 Chrome headless + CDP 客户系统全链路验收（433 条，file:// 本地模式）
-tests/admin.e2e.mjs           Chrome headless + CDP 管理系统 + 客户系统联机模式验收（72 条，真后端 + 临时 SQLite）
+tests/calc.test.js            纯 Node 数据/状态/角色断言（1717 条 / 80 组）
+tests/api.test.js             纯 Node 后端 API 断言（383 条 / 11 组，临时 SQLite）
+tests/e2e.mjs                 Chrome headless + CDP 客户系统全链路验收（471 条，file:// 本地模式）
+tests/admin.e2e.mjs           Chrome headless + CDP 管理系统 + 客户系统联机模式验收（79 条，真后端 + 临时 SQLite）
 tests/acceptance.md           总控验收记录
 docs/one-page.html            一页落地说明（可打印）
 docs/backend.md               演示后端说明：接口 / 表 / 角色矩阵 / 同构引擎 / 双模式
@@ -220,12 +230,20 @@ deliverables/b18-demo-3min.mp4 3 分钟演示视频（v1.1 重录）
 ## 测试与验收
 
 ```powershell
-node tests/calc.test.js         # 数据 / 状态 / 角色（78 组 / 1680 条断言）
-node tests/api.test.js          # 演示后端 API（10 组 / 350 条断言）
-node tests/e2e.mjs              # 客户系统全链路（433 条检查，file:// 本地模式）
-node tests/admin.e2e.mjs        # 管理系统 + 客户系统联机模式（72 条检查，真后端 + Chrome headless）
+node tests/calc.test.js         # 数据 / 状态 / 角色（80 组 / 1717 条断言）
+node tests/api.test.js          # 演示后端 API（11 组 / 383 条断言）
+node tests/e2e.mjs              # 客户系统全链路（471 条检查，file:// 本地模式）
+node tests/admin.e2e.mjs        # 管理系统 + 客户系统联机模式（79 条检查，真后端 + Chrome headless）
 # 或：npm test · npm run test:api · npm run test:e2e · npm run test:admin
 ```
+
+2026-12-28 实测（v1.7）：
+
+- `tests/calc.test.js`：**80 组、1717 条断言全部通过**（v1.6 的 78 组基础上更新版本断言并新增 2 组：局部改跳过风格配色 / screensFor 7 屏 / 没选配色也能生成暂估单 / 整屋与官方仍要求配色；局部改保留旧偏好但切回整屋仍可用）。
+- `tests/api.test.js`：**11 组、383 条断言全部通过**（员工 3 账号登录 / customer 与 guest 登录 401、访客免登录 `/api/guest/state`、`/api/guest/sync` 角色复核与 normalize / 越权 403 / 忽略员工 Cookie、`/api/guest/actions` 走完访客全流程、`/api/state` 与 `/api/sync` 已删除、账号表只有 3 个员工、SQLite 持久化、**v1.6 旧库迁移**（customer → guest 保留订单与状态 / 旧会话失效 / 两个账号都登不进）、退出登录与会话失效、静态托管与目录穿越拒绝）。
+- `tests/e2e.mjs`：**471 条检查全部通过**（局部改生成清单直达暂估单、7 步步骤条无「风格配色」、上一步指向范围、暂估单整页无配色 / 风格 / 旧主色、`#/design` 重定向、范围结果页主按钮去暂估单、全新局部改没选配色也能下单预约、整屋全改仍 8 步含风格配色；暂估单官方行与范围行右侧控件底边与备注输入框底边偏差 0.25px 且位于第二行；预约「上门时间」一块含日期与 3 个时段、手机号独占一行紧跟其下、提交仍正常；375px 局部改暂估单 / 预约表单无横向溢出）。
+- `tests/admin.e2e.mjs`：**79 条检查全部通过**（登录卡只有 3 个员工快捷按钮、错误密码、customer 登录被拒且不再出现「当前登录的是客户账号」提示、业务员 / 管家 / 管理员全流程不变、账号表 3 个员工不含 customer / 访客、权限矩阵列标「访客（客户）」、客户系统联机模式免登录自动成为共用访客（没有登录卡）、角色条显示「访客 · 客户（共用）」、改配色后 `/api/guest/sync` 落库、同浏览器登录员工后客户系统刷新仍是访客、375px 无溢出、控制台零错误、无外部请求）。
+- 线上地址同脚本验收：见 `tests/acceptance.md`。
 
 2026-12-28 实测（v1.6）：
 
@@ -266,7 +284,9 @@ node tests/admin.e2e.mjs        # 管理系统 + 客户系统联机模式（72 �
 - **合同是快照（v1.6）**：`createContract()` 只在现场确认 + 施工单存在后由装修业务员调用；价款 = 下单冻结金额（`order.total`），大写用 `moneyUpper`，明细只快照已定价行，工期 = 各工序计划天数之和，付款节点 30/30/30/10（尾款补差）；`signContract('owner')` 只允许客户且必须 `agree:true`，`signContract('sales')` 只允许装修业务员；两方齐才 `status='signed'`、`signedAt` 生效、step → `updated`；合同生成后改清单不影响合同。
 - **12 道标准工序 + 施工项（v1.6）**：`BUILD_NODE_ORDER` 固定 12 道（工期 26 天、55 个施工项）；`nodesFor()` 任何施工单都返回全部 12 道（不再只按采购项挑节点）；节点进度 = `done ? 100 : doing ? min(99, max(progress, round(施工项完成数 / 总数 × 100))) : 0`；`toggleWorkItem` 只对 doing 节点、只认目录里有的施工项；完成节点后 `doneItems` 保留但视图视为全部完成。旧 v1.5 施工单（`protect / paint / final`、节点 id `redo`）在 `cleanBuild` 里补齐缺失工序并映射 `redo → demolish`，未完工才补、已完工保持原节点。
 - **同构后端不重写业务（v1.6）**：`server/engine.js` 用 `node:vm` 加载前端同一套 `roles / catalog / contract / data / calc / store / actions`，用内存 `localStorage` 包住该订单的 `storage_json`（与浏览器两个键同构），所以 `runAction`、`normalize`、`analyze` 的结果和前端本地算完全一致；`/api/sync` 信任客户端算好的 state 但不信任角色（先 `engine.can` 再 `normalize` 再落库）；只有 actions.js 真实导出的动作名才能通过（`knownAction`，避免未列出的字符串被 `roles.can` 默认放行）。
-- **双模式（v1.6）**：`assets/js/api.js` 只在 `http(s)` 下探测 `/api/health`（1.5s 超时），不可达即本地演示模式（零请求，file:// 可用）；可达则登录 → `/api/state` 恢复 → 每个动作成功后 150ms 防抖 `POST /api/sync`（403 时 toast + 重新拉取服务端状态）；管理系统所有动作直接 `POST /api/actions` 由服务端执行。401 一律回登录卡。
+- **双模式（v1.6，v1.7 改为访客）**：`assets/js/api.js` 只在 `http(s)` 下探测 `/api/health`（1.5s 超时），不可达即本地演示模式（零请求，file:// 可用）；可达则免登录载入共用访客订单（`GET /api/guest/state`）→ 每个动作成功后 150ms 防抖 `POST /api/guest/sync`（403 时 toast + 重新拉取访客状态）；管理系统所有动作直接 `POST /api/actions` 由服务端按员工角色执行。
+- **局部改跳过风格配色（v1.7）**：`B18.isPartialScope(state)` = `templateId === 'scope' && scope.kind === 'partial'`；`B18.screensFor(state)` 在局部改下过滤掉 `design` 屏，步骤条 / 上一步 / 完成态（按 `STEP_ORDER` 排名比较）都按它取；`generateEstimate()` 只对非局部改要求已选 `scheme`；`styleId / scheme` 偏好不因切局部改而清空，只是不校验、不渲染。手输 `#/design` 在 `app.js` 里重定向到 `#/quote`。
+- **访客与员工账号分离（v1.7）**：`roles.js` 的 `customer` 角色不变（动作白名单照旧），变的是「谁在用它」——客户系统固定以共用访客 `guest`（`role = 'customer'`）的身份免登录操作同一份订单（`users` 表里一行不可登录的占位账号，`seed` 负责创建 / 把 v1.6 的 `customer` 行原地迁移）；管理系统只认 `sales / manager / admin` 三个员工账号（`auth.STAFF_ROLES`），`/api/auth/login` 与 `userByToken` 都拒绝非员工；访客接口 `/api/guest/*` 不读 Cookie，一律按 `customer` 角色走 `engine.can`（所以拿着员工 Cookie 打访客接口也提不了权），`/api/guest/sync` 只做角色复核 + `normalize`，`/api/guest/actions` 走服务端 `engine.runAction`。
 - **回退整份快照（v1.5）**：`B18.store.patch / replace` 在写入前把当前状态深拷贝入栈（同 coalesce 键 8 秒内合并），`undo()` 弹栈整份还原并重新 normalize —— 所以 step 可回退、onsiteConfirmed 可还原、施工单可撤销；栈存 `<STORAGE_KEY>.undo`，不做 redo。
 - **进度是派生的（v1.5）**：`pct = round(Σ node.pct / 节点数)`，节点 pct 只在 doing 时取 0–99 的填报值（done = 100），没填报时与 v1.4 的 done / total 完全一致；甘特 / S 曲线 / 延期 / 成本全部在 `calc.build.view` 里派生，不写存储。
 - **成本不编价（v1.5）**：人材机单价全由使用者填写，留空 = 不计成本并列入「未填单价」；预算取下单金额，不改写。
@@ -278,7 +298,7 @@ node tests/admin.e2e.mjs        # 管理系统 + 客户系统联机模式（72 �
 
 - 扩展项目库 / 模板 / 配色均为演示目录，不是企业真实服务、报价或色号；官方数据仍是唯一带组委会数字的路径。
 - 演示参考区间只用于「这个范围大概长什么样」的量级参考，不是任何企业的报价；清单里的数量也是示例，需现场核查与填写者确认。
-- 演示后端是 SQLite 单机 + HttpOnly 会话 Cookie + 固定演示密码 `b18demo`（登录卡直接写出），不是生产账号体系：没有注册 / 找回密码 / 短信 / 支付 / 对象存储 / 权限管理后台，也没有 HTTPS 终止与速率限制；`/api/sync` 信任客户端算的 state（只做角色复核 + normalize），`/api/actions` 才是服务端权威执行。
+- 演示后端是 SQLite 单机 + HttpOnly 会话 Cookie（只发给员工）+ 固定演示密码 `b18demo`（登录卡直接写出），不是生产账号体系：没有注册 / 找回密码 / 短信 / 支付 / 对象存储 / 权限管理后台，也没有 HTTPS 终止与速率限制；客户系统只有一个免登录的共用访客和一份共用订单（所有访客看到并修改同一份数据）；`/api/guest/sync` 信任客户端算的 state（只做客户角色复核 + normalize），`/api/actions` 才是员工的服务端权威执行。
 - 合同是原型文本（价款 / 工期 / 四笔付款 / 5 条固定条款 + 双方名字签字），不是可签署的电子合同：没有 CA 签名、时间戳或附件上传。
 - 不接真实支付、短信、地图、LLM、实时图像生成与工地摄像头；施工进度仍是人工勾选 / 填报 + 服务端落库。
 - 下一步：把官方 7 条计价口径换成企业真实口径并接入真实 SKU / 工单 / 采购接口；给演示后端补上 HTTPS、登录限流与审计导出；合同签发接电子签；施工项与进度对接现场拍照 / 视频留证。

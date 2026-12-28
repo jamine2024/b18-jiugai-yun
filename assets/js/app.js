@@ -19,23 +19,18 @@
     return i < 0 ? 0 : i;
   }
 
-  function screenIndex(id) {
-    for (var i = 0; i < B18.SCREEN_LIST.length; i++) {
-      if (B18.SCREEN_LIST[i].id === id) return i;
-    }
-    return -1;
-  }
-
   function truncate(s, n) {
     s = String(s == null ? '' : s);
     return s.length > n ? s.slice(0, n) + '…' : s;
   }
 
   // v1.5：每屏统一注入「← 上一步：<上一屏>」+「↺ 回退」（多步撤销）。
-  // 上一步按固定 7 屏顺序（不依赖浏览器历史）；knowledge 是第一屏，不渲染 prev。
-  function renderPager(section, id) {
-    var idx = screenIndex(id);
-    var prev = idx > 0 ? B18.SCREEN_LIST[idx - 1] : null;
+  // v1.7：上一步按 screensFor(state) 的顺序取（局部改没有「风格配色」屏）；knowledge 是第一屏，不渲染 prev。
+  function renderPager(section, id, state) {
+    var list = B18.screensFor ? B18.screensFor(state) : B18.SCREEN_LIST;
+    var idx = -1;
+    for (var k = 0; k < list.length; k++) { if (list[k].id === id) { idx = k; break; } }
+    var prev = idx > 0 ? list[idx - 1] : null;
     var info = B18.store.undoInfo();
     var html = '<div class="b18-pager no-print" data-b18-pager>' +
       (prev
@@ -52,17 +47,19 @@
 
   function renderStepper(activeId, state) {
     if (!stepper) return;
+    // v1.7：局部改少一屏，完成态改按 STEP_ORDER 排名比较（不能再用数组下标，否则少一屏后错位）。
+    var list = B18.screensFor ? B18.screensFor(state) : B18.SCREEN_LIST;
     var doneIdx = stepIndex(state.step);
     var html = '';
-    B18.SCREEN_LIST.forEach(function (item, i) {
+    list.forEach(function (item, i) {
       var active = item.id === activeId;
-      var done = i <= doneIdx && !active;
+      var done = stepIndex(item.step) <= doneIdx && !active;
       var cls = 'step' + (active ? ' is-active' : '') + (done ? ' is-done' : '');
       html += '<a class="' + cls + '" href="#/' + item.id + '"' + (active ? ' aria-current="page"' : '') + '>' +
         '<span class="step-num">' + (done ? '✓' : (i + 1)) + '</span>' +
         '<span class="step-label">' + ui.esc(item.label) + '</span>' +
         '</a>';
-      if (i < B18.SCREEN_LIST.length - 1) html += '<span class="step-line" aria-hidden="true"></span>';
+      if (i < list.length - 1) html += '<span class="step-line" aria-hidden="true"></span>';
     });
     stepper.innerHTML = html;
   }
@@ -74,7 +71,8 @@
     var sess = B18.session || {};
     if (sess.mode === 'server') {
       bar.hidden = false;
-      bar.innerHTML = '<span class="role-bar-cap">当前登录</span><span class="role-current">' + ui.esc(sess.name || sess.username || '') + ' · ' + ui.esc(B18.roles.label(sess.role)) + '</span>';
+      var shared = sess.username === 'guest' || sess.role === 'customer';
+      bar.innerHTML = '<span class="role-bar-cap">' + (shared ? '当前身份' : '当前登录') + '</span><span class="role-current">' + ui.esc(sess.name || sess.username || '') + ' · ' + ui.esc(B18.roles.label(sess.role)) + (shared ? '（共用）' : '') + '</span>';
       return;
     }
     bar.hidden = false;
@@ -127,6 +125,8 @@
     var def = screenDef(id);
     var state = B18.store.get();
     var screen = B18.screens[id];
+    // v1.7：局部改不选风格配色。手输 #/design 或旧链接进来时直接送去暂估单。
+    if (id === 'design' && B18.isPartialScope && B18.isPartialScope(state)) { B18.go('quote'); return; }
 
     root.innerHTML = '';
     var section = document.createElement('section');
@@ -161,7 +161,7 @@
       section.innerHTML = '<div class="b18-card b18-note">页面出了点问题，请点右上角「重置」后重试。</div>';
     }
 
-    renderPager(section, id);
+    renderPager(section, id, state);
 
     if (lastScreen !== id) {
       lastScreen = id;

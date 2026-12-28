@@ -263,7 +263,9 @@
 
   function generateEstimate() {
     var s = B18.store.get();
-    if (!s.scheme) return { ok: false, error: '先选择一版配色，再生成暂估单。' };
+    // v1.7：局部改不选风格配色，不要求已选主色；整屋全改与官方样例仍要先选定一版主色。
+    var partial = !!(B18.isPartialScope && B18.isPartialScope(s));
+    if (!partial && !s.scheme) return { ok: false, error: '先选择一版配色，再生成暂估单。' };
     var was = rank(s.step) >= rank('estimate');
     var t = B18.quote.totals(s);
     var text = B18.quote.isOfficialTemplate(s)

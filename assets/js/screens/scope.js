@@ -162,7 +162,7 @@
             '<p class="scope-summary-pricing">计价方式：' + esc(api.catalog.PRICING_LABELS[sum.pricing] || '—') + '</p>' +
             '<p class="scope-summary-count">' + (sum.valid ? ('清单 ' + sum.count + ' 项 · 单价待核价') : '') + '</p>' +
             (sum.refs && sum.refs.length ? '<div class="scope-summary-refs">' + refsHtml(api, sum.refs) + '</div>' : '') +
-            '<button class="b18-btn b18-btn-primary b18-btn-block scope-apply-btn" type="button" data-scope-apply' + (sum.valid ? '' : ' disabled') + '>生成清单，去选风格 →</button>' +
+            '<button class="b18-btn b18-btn-primary b18-btn-block scope-apply-btn" type="button" data-scope-apply' + (sum.valid ? '' : ' disabled') + '>' + (FORM.kind === 'partial' ? '生成清单，去暂估单 →' : '生成清单，去选风格 →') + '</button>' +
             '<p class="scope-summary-hint">' + esc(sum.valid ? sum.hint : (sum.hint || '请先把范围选完整。')) + '</p>' +
             '<p class="scope-summary-note">清单只带入示例数量，单价为空=待核价；不写 0 元，不代表企业报价。</p>' +
           '</aside>' +
@@ -174,6 +174,7 @@
     var esc = api.ui.esc;
     var sc = state.scope;
     var pricing = api.catalog.PRICING_LABELS[sc.pricing] || '';
+    var partial = !!(api.config.isPartialScope && api.config.isPartialScope(state));
     var rows = api.quote.rows(state).filter(function (r) { return r.source !== 'official'; });
     return '' +
       '<div class="b18-page scope-page">' +
@@ -186,13 +187,15 @@
               '<p class="scope-result-meta">' +
                 '<span class="b18-badge b18-badge-info">' + esc('计价方式：' + pricing) + '</span>' +
                 '<span class="b18-badge b18-badge-pending">' + esc(rows.length + ' 项 · 单价待核价') + '</span>' +
-                (api.config.styleLabel(state) ? '<span class="b18-badge b18-badge-ok">风格：' + esc(api.config.styleLabel(state)) + '</span>' : '') +
+                (!partial && api.config.styleLabel(state) ? '<span class="b18-badge b18-badge-ok">风格：' + esc(api.config.styleLabel(state)) + '</span>' : '') +
               '</p>' +
             '</div>' +
             '<div class="b18-actions scope-result-actions">' +
-              '<a class="b18-btn b18-btn-primary" href="#/design">下一步：选风格配色 →</a>' +
+              (partial
+                ? '<a class="b18-btn b18-btn-primary" href="#/quote">下一步：去暂估单 →</a>'
+                : '<a class="b18-btn b18-btn-primary" href="#/design">下一步：选风格配色 →</a>') +
               '<button class="b18-btn b18-btn-ghost" type="button" data-scope-edit>重新选择范围</button>' +
-              '<a class="b18-btn b18-btn-ghost" href="#/quote">看暂估单</a>' +
+              (partial ? '' : '<a class="b18-btn b18-btn-ghost" href="#/quote">看暂估单</a>') +
             '</div>' +
           '</div>' +
           '<ul class="scope-item-list">' + rows.map(function (r) {
@@ -268,8 +271,9 @@
         var res = api.actions.applyScope(buildSel());
         if (res && res.ok) {
           editing = false;
-    api.ui.toast('已生成清单：' + res.label);
-          api.go('design');
+          // v1.7：局部改不经过风格配色屏，生成清单后直接去暂估单；整屋全改照旧去选风格。
+          api.ui.toast('已生成清单：' + res.label);
+          api.go(FORM.kind === 'partial' ? 'quote' : 'design');
         } else {
           api.ui.toast((res && res.error) || '请先把范围选完整。', 'error');
         }

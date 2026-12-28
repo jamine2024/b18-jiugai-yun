@@ -150,6 +150,8 @@
   }
 
   function schemeStripHtml(state, api) {
+    // v1.7：局部改不选风格配色，整条主色提示都不出现（哪怕 state 里保留着之前整屋选过的配色）。
+    if (api.config.isPartialScope && api.config.isPartialScope(state)) return '';
     var esc = api.ui.esc;
     var scheme = state.scheme && B18.SCHEMES[state.scheme] ? B18.SCHEMES[state.scheme] : null;
     if (scheme) {
@@ -175,14 +177,16 @@
     var esc = api.ui.esc;
     var sc = state.scope;
     var pricing = api.catalog.PRICING_LABELS[sc.pricing] || '—';
+    var partial = !!(api.config.isPartialScope && api.config.isPartialScope(state));
     var styleName = api.config.styleLabel ? api.config.styleLabel(state) : '';
     var scheme = state.scheme && B18.SCHEMES[state.scheme] ? B18.SCHEMES[state.scheme] : null;
     return '<div class="quote-scope-strip" aria-label="改造范围摘要">' +
       '<div class="quote-scope-cell"><span>改造范围</span><strong>' + esc(sc.label) + '</strong></div>' +
       '<div class="quote-scope-cell"><span>计价方式</span><strong>' + esc(pricing) + '</strong></div>' +
-      '<div class="quote-scope-cell"><span>风格</span><strong>' + esc(styleName || '未选') + '</strong></div>' +
-      '<div class="quote-scope-cell"><span>主色</span><strong>' + (scheme ? esc(scheme.name) : '未选') + '</strong></div>' +
-      '<button class="b18-textlink" type="button" data-go="scope">改范围 / 换风格</button>' +
+      (partial ? '' :
+        '<div class="quote-scope-cell"><span>风格</span><strong>' + esc(styleName || '未选') + '</strong></div>' +
+        '<div class="quote-scope-cell"><span>主色</span><strong>' + (scheme ? esc(scheme.name) : '未选') + '</strong></div>') +
+      '<button class="b18-textlink" type="button" data-go="scope">' + (partial ? '改范围' : '改范围 / 换风格') + '</button>' +
     '</div>';
   }
 
@@ -212,6 +216,12 @@
       var esc = ui.esc;
       var state = api.state;
       var officialMode = api.quote.isOfficialTemplate(state);
+      var partial = !!(api.config.isPartialScope && api.config.isPartialScope(state));
+      // 页签步骤号按实际屏序算：局部改跳过「风格配色」后暂估单是第 3 步。
+      var flow = api.config.screensFor ? api.config.screensFor(state) : api.config.SCREEN_LIST;
+      var stepNo = 1;
+      for (var si = 0; si < flow.length; si++) { if (flow[si].id === 'quote') { stepNo = si + 1; break; } }
+      stepNo = (stepNo < 10 ? '0' : '') + stepNo;
       var tpl = api.catalog.TEMPLATE_BY_ID[state.templateId || 'official'] || api.catalog.TEMPLATE_BY_ID.official;
       // 按范围生成的清单用范围标签当案例名（整屋全改 · 轻改 · 半包 …），其它模板仍是模板名。
       var caseName = api.config.scopeLabel ? api.config.scopeLabel(state) : tpl.name;
@@ -301,7 +311,7 @@
         '<div class="b18-page quote-page">' +
           '<header class="b18-page-head quote-page-head">' +
             '<div>' +
-              '<p class="eyebrow">04 · 旧改预算</p>' +
+              '<p class="eyebrow">' + stepNo + ' · 旧改预算</p>' +
               '<div class="quote-title-row">' +
                 '<h1>暂估单</h1>' +
                 (officialMode ? '<span class="b18-badge ' + stateBadge + '">' + esc(stateLabel) + '</span>' : '') +
@@ -346,9 +356,9 @@
                 '</div>' +
               '</div>' +
 
-              '<div class="quote-meta-grid">' +
+              '<div class="quote-meta-grid' + (partial ? ' quote-meta-grid--partial' : '') + '">' +
                 '<div><span>案例</span><strong>' + esc(caseName) + '</strong></div>' +
-                '<div><span>配色</span><strong>' + (scheme ? esc(scheme.name) : '未选择') + '</strong></div>' +
+                (partial ? '' : '<div><span>配色</span><strong>' + (scheme ? esc(scheme.name) : '未选择') + '</strong></div>') +
                 '<div><span>' + (officialMode ? '官方待核查' : '待核价') + '</span><strong>' + (officialMode ? totals.officialPending : totals.pendingCount) + ' 项</strong></div>' +
               '</div>' +
 
@@ -371,7 +381,7 @@
                   primaryAction +
                   '<div class="quote-actions-row">' +
                     '<button class="b18-btn b18-btn-ghost b18-btn-sm" type="button" data-print-quote>打印暂估单</button>' +
-                    '<button class="b18-textlink" type="button" data-go="design">' + (scheme ? '返回看配色' : '去选配色') + '</button>' +
+                    (partial ? '' : '<button class="b18-textlink" type="button" data-go="design">' + (scheme ? '返回看配色' : '去选配色') + '</button>') +
                   '</div>' +
                 '</div>' +
                 '<p class="quote-disclaimer">' + (officialMode

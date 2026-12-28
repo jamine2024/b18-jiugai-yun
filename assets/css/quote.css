@@ -77,6 +77,8 @@
   margin: 16px 26px 0; padding: 14px 0;
   border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
 }
+/* v1.7：局部改没有「配色」一格，剩两格 */
+.quote-meta-grid--partial { grid-template-columns: 1.4fr .7fr; }
 .quote-meta-grid > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .quote-meta-grid span { color: var(--muted); font-size: 11.5px; letter-spacing: .1em; }
 .quote-meta-grid strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
@@ -94,6 +96,8 @@
 .quote-table--editable .quote-price-edit .quote-input { width: 62px; }
 .quote-table thead th { padding-top: 14px; }
 .quote-table td { vertical-align: top; }
+/* v1.7：可编辑行的右侧控件（数量 / 单位 / 单价 / 小计 / 状态 / 移除）改为底部对齐，贴到左侧第二行的备注输入框上 */
+.quote-table--editable td { vertical-align: bottom; }
 /* 每行第一行对齐：项目名 / 数量 / 单价 / 小计 / 状态共用 30px 行高 */
 .quote-name-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 30px; }
 /* v1.6：可编辑单元格内容放进固定 30px 的 flex 行，避免 inline-flex 走行盒基线在不同宽度/字体下错位 */
@@ -112,7 +116,7 @@
 .quote-pending-text { color: var(--pending); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .quote-row.is-pending td { background: rgba(251, 241, 226, .58); }
 .quote-row.is-pending .quote-item-name { color: var(--ink-2); }
-.quote-row--library td { vertical-align: top; }
+.quote-row--library td { vertical-align: bottom; }
 .quote-row--library.is-pending td { background: rgba(251, 241, 226, .42); }
 
 /* v1.2 · 官方样例行内可编辑（数量 / 单位 / 单价 / 记录） */

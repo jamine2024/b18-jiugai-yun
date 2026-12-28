@@ -950,7 +950,7 @@ test('v1.6 八屏顺序：咨询 → 范围 → 风格配色 → 暂估 → 预�
   eq(B18.SCREEN_LIST[2].title, '风格与配色');
   deep(B18.STEP_ORDER, ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'contract', 'updated']);
   eq(B18.STEP_LABELS.scope, '已定范围');
-  eq(B18.version, '1.6.0');
+  eq(B18.version, '1.7.0');
   eq(B18.SCREEN_LIST[6].label, '合同');
   eq(B18.SCREEN_LIST[6].title, '合同签订');
   eq(B18.SCREEN_LIST[7].label, '施工');
@@ -1452,7 +1452,7 @@ test('v1.4 存储清洗：订单与施工单按白名单重建，未知节点 / 
 /* ================= v1.5：全屏上一步 / 多步回退 + 现场核查扩展 + 施工进度扩展 ================= */
 
 test('v1.6 版本与默认状态：version=5，新增 contract；12 道标准工序目录', () => {
-  eq(B18.version, '1.6.0');
+  eq(B18.version, '1.7.0');
   eq(B18.DEFAULT_STATE.version, 5);
   const s = B18.store.get();
   eq(s.version, 5);
@@ -2464,6 +2464,78 @@ test('v1.6 联机接管：applyServer 用服务端 state / undo 覆盖本地并�
   eq(r.ok, true);
   eq(B18.store.get().scheme, 'cream', '回退栈来自服务端');
   eq(B18.store.undoInfo().depth, 0);
+});
+
+/* ================= v1.7：局部改跳过风格配色 ================= */
+
+test('v1.7 局部改跳过风格配色：screensFor 7 屏、没选配色也能生成暂估单', () => {
+  eq(B18.SCREEN_LIST.length, 8, '静态屏表仍是 8 屏');
+  deep(B18.screensFor(B18.store.get()).map((x) => x.id), ['knowledge', 'scope', 'design', 'quote', 'appointment', 'onsite', 'contract', 'build']);
+  eq(B18.isPartialScope(B18.store.get()), false);
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    ok(B18.actions.applyScope({ kind: 'partial', room: 'bedroom', extent: 'redo' }).ok);
+    let s = B18.store.get();
+    eq(B18.isPartialScope(s), true);
+    deep(B18.screensFor(s).map((x) => x.id), ['knowledge', 'scope', 'quote', 'appointment', 'onsite', 'contract', 'build']);
+    eq(s.scheme, null);
+    eq(s.styleId, null);
+    eq(B18.actions.generateEstimate().ok, true, '局部改没选配色也能生成暂估单');
+    eq(B18.store.get().step, 'estimate');
+    // 局部改 · 只改一部分同样不要求配色
+    ok(B18.actions.applyScope({ kind: 'partial', room: 'living', extent: 'part', parts: ['wall_paint'] }).ok);
+    eq(B18.store.get().scheme, null);
+    eq(B18.actions.generateEstimate().ok, true);
+    // 整屋全改仍要先选配色
+    ok(B18.actions.applyScope({ kind: 'whole', level: 'light', pack: 'half' }).ok);
+    s = B18.store.get();
+    eq(B18.isPartialScope(s), false);
+    eq(B18.screensFor(s).length, 8);
+    const bad = B18.actions.generateEstimate();
+    eq(bad.ok, false, '整屋全改未选配色不能生成暂估单');
+    ok(/配色/.test(bad.error));
+    ok(B18.actions.selectScheme('cream').ok);
+    eq(B18.actions.generateEstimate().ok, true);
+    // 官方样例照旧要先选配色
+    B18.session.role = 'customer';
+    B18.actions.resetDemo();
+    B18.session.role = 'customer';
+    eq(B18.actions.generateEstimate().ok, false, '官方样例未选配色仍不能生成暂估单');
+    eq(B18.screensFor(B18.store.get()).length, 8);
+  } finally {
+    autoRole.on = true;
+    B18.session.role = 'customer';
+  }
+});
+
+test('v1.7 局部改保留旧风格偏好但不校验；切回整屋全改后用回原主色', () => {
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    ok(B18.actions.applyScope({ kind: 'whole', level: 'light', pack: 'half' }).ok);
+    ok(B18.actions.selectStyle('natural_nordic').ok);
+    ok(B18.actions.selectScheme('cream').ok);
+    eq(B18.actions.generateEstimate().ok, true);
+    // 整屋 → 局部改：偏好（styleId / scheme）还在 state 里，但局部改不校验、不展示
+    ok(B18.actions.applyScope({ kind: 'partial', room: 'kitchen', extent: 'redo' }).ok);
+    let s = B18.store.get();
+    eq(B18.isPartialScope(s), true);
+    eq(s.styleId, 'natural_nordic', '换范围保留风格偏好');
+    eq(s.scheme, 'cream', '换范围保留主色');
+    eq(s.step, 'scope');
+    eq(B18.actions.generateEstimate().ok, true, '局部改直接生成暂估单，不再要求选配色');
+    eq(B18.store.get().step, 'estimate');
+    // 局部改 → 整屋全改：沿用保留的偏好，无需重选
+    ok(B18.actions.applyScope({ kind: 'whole', level: 'standard', pack: 'half' }).ok);
+    s = B18.store.get();
+    eq(B18.isPartialScope(s), false);
+    eq(s.scheme, 'cream');
+    eq(B18.actions.generateEstimate().ok, true);
+  } finally {
+    autoRole.on = true;
+    B18.session.role = 'customer';
+  }
 });
 
 console.log('\n' + passed + ' test groups passed, ' + assertions + ' assertions.');

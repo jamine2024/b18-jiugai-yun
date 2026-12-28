@@ -1,6 +1,7 @@
-/* 旧改云 · B18 v1.6 管理系统（admin.html）
-   纯静态页面 + 同源 /api/*：登录态是 HttpOnly Cookie；按钮的 disabled 只是界面提示，
-   真正的权限由服务端 /api/actions 用同一套 roles.js 复核（越权返回 403）。 */
+/* 旧改云 · B18 v1.7 管理系统（admin.html）
+   纯静态页面 + 同源 /api/*：登录态是 HttpOnly Cookie，只有独立员工账号（sales / manager / admin）能登录；
+   客户系统是免登录的共用访客，不在管理系统登录。按钮的 disabled 只是界面提示，
+   真正的权限由服务端 /api/actions（员工）/ /api/guest/sync（访客）用同一套 roles.js 复核（越权返回 403）。 */
 (function () {
   'use strict';
 
@@ -158,16 +159,6 @@
     if (el) { el.textContent = msg || ''; el.hidden = !msg; }
   }
 
-  // 客户账号（或管理员停用的员工）登录到管理体系时：客户请回客户系统。
-  function renderCustomerNotice() {
-    root.innerHTML =
-      '<div class="admin-login"><div class="admin-login-card">' +
-        '<div class="admin-login-brand"><span class="admin-logo" aria-hidden="true">旧</span><div><strong>旧改云 · 管理系统</strong><small>员工工作台</small></div></div>' +
-        '<p class="admin-notice">当前登录的是客户账号「' + esc(S.user.name || S.user.username) + '」。客户流程（咨询 → 预约 → 签合同甲方）请在客户系统完成；员工请退出后换账号登录。</p>' +
-        '<div class="admin-login-actions"><a class="admin-btn admin-btn-primary" href="index.html">前往客户系统</a><button type="button" class="admin-btn admin-btn-ghost" data-logout>退出登录</button></div>' +
-      '</div></div>';
-  }
-
   function logout() {
     call('POST', '/api/auth/logout', {}).then(function () {
       S.user = null; S.detail = null; S.detailId = 0; S.accounts = null; S.accountsError = '';
@@ -186,7 +177,6 @@
     return call('POST', '/api/auth/login', { username: username, password: password }).then(function (r) {
       if (r.status === 200 && r.body && r.body.ok && r.body.user) {
         S.user = r.body.user;
-        if (S.user.role === 'customer') { renderCustomerNotice(); return; }
         S.accounts = null; S.accountsError = ''; S.detail = null; S.detailId = 0; S.loaded = false;
         render();
         return afterLogin();
@@ -241,7 +231,7 @@
   }
 
   function applyRoute() {
-    if (!S.user || S.user.role === 'customer') return Promise.resolve();
+    if (!S.user) return Promise.resolve();
     var r = parseRoute();
     S.view = r.view;
     S.detailId = r.id;
@@ -340,7 +330,7 @@
     if (!S.events.length) return '<p class="admin-empty">暂无动态。</p>';
     return '<ul class="admin-feed">' + S.events.map(function (e) {
       return '<li><time>' + esc(fmtTime(e.at)) + '</time>' +
-        '<span class="admin-feed-actor">' + esc(e.actor || '—') + '（' + esc(roleName(e.role)) + '）</span>' +
+        '<span class="admin-feed-actor">' + esc(e.actor === 'guest' ? '访客' : (e.actor || '—')) + '（' + esc(roleName(e.role)) + '）</span>' +
         '<span>' + esc(ACTION_LABEL[e.action] || e.action || '—') + '</span>' +
         '<span class="admin-feed-code">' + esc(e.code || '—') + '</span></li>';
     }).join('') + '</ul>';
@@ -544,7 +534,7 @@
 
   /* ---------- 账号与角色 ---------- */
   function matrixHtml() {
-    var head = '<tr><th>环节 / 动作</th><th>客户</th><th>装修业务员</th><th>工程管家</th><th>管理员</th></tr>';
+    var head = '<tr><th>环节 / 动作</th><th>访客（客户）</th><th>装修业务员</th><th>工程管家</th><th>管理员</th></tr>';
     var body = MATRIX.map(function (r) {
       var cells = [1, 2, 3, 4].map(function (i) {
         return '<td class="' + (r[i] === '✓' ? 'is-yes' : 'is-no') + '">' + esc(r[i]) + '</td>';
@@ -553,7 +543,7 @@
     }).join('');
     return '<section class="admin-card admin-table-wrap"><h3>角色权限矩阵</h3>' +
       '<table class="admin-table admin-matrix" data-role-matrix><thead>' + head + '</thead><tbody>' + body + '</tbody></table>' +
-      '<p class="admin-muted">管理员在管理系统里只读查看汇总与账号；业务动作由装修业务员 / 工程管家完成，服务端 /api/actions 会按登录角色复核。</p></section>';
+      '<p class="admin-muted">管理员在管理系统里只读查看汇总与账号；业务动作由装修业务员 / 工程管家完成，服务端 /api/actions 会按登录角色复核。访客在客户系统免登录下单、预约与签合同甲方，动作走 /api/guest/sync，按「客户」角色复核。</p></section>';
   }
 
   function accountsHtml() {
@@ -565,7 +555,7 @@
         h = '<section class="admin-card"><p class="admin-empty">正在加载账号…</p></section>';
       } else {
         var rows = S.accounts.map(function (a) {
-          return '<tr data-account-row="' + esc(a.username) + '"><td class="admin-mono">' + esc(a.username) + '</td><td>' + esc(a.name) + '</td><td><span class="admin-badge ' + (a.role === 'admin' ? 'is-brand' : (a.role === 'customer' ? '' : 'is-ok')) + '">' + esc(roleName(a.role)) + '</span></td><td>' + esc(fmtTime(a.created_at)) + '</td></tr>';
+          return '<tr data-account-row="' + esc(a.username) + '"><td class="admin-mono">' + esc(a.username) + '</td><td>' + esc(a.name) + '</td><td><span class="admin-badge ' + (a.role === 'admin' ? 'is-brand' : 'is-ok') + '">' + esc(roleName(a.role)) + '</span></td><td>' + esc(fmtTime(a.created_at)) + '</td></tr>';
         }).join('');
         h = '<section class="admin-card admin-table-wrap"><h3>账号列表 <span class="admin-count">' + S.accounts.length + '</span></h3>' +
           '<table class="admin-table" data-account-table><thead><tr><th>账号</th><th>姓名</th><th>角色</th><th>创建时间</th></tr></thead><tbody>' + rows + '</tbody></table></section>';
@@ -573,7 +563,7 @@
     } else {
       h = '<section class="admin-card"><p class="admin-notice">仅管理员可查看全部账号。当前登录：' + esc(roleName(S.user.role)) + ' · ' + esc(S.user.name || S.user.username) + '。</p></section>';
     }
-    return pageHead('账号与角色', '客户系统：客户自助下单与预约；管理系统：装修业务员确认预约并签合同，工程管家现场核查并推进施工。') + h + matrixHtml();
+    return pageHead('账号与角色', '管理系统只保留独立员工账号（装修业务员 / 工程管家 / 管理员）；客户系统是免登录的共用访客，不占账号。') + h + matrixHtml();
   }
 
   /* ---------- 工地详情（现场核查 / 合同 / 12 工序 / 采购 / 竣工验收） ---------- */
@@ -824,7 +814,7 @@
   });
 
   window.addEventListener('hashchange', function () {
-    if (!S.user || S.user.role === 'customer') return;
+    if (!S.user) return;
     applyRoute();
   });
 
@@ -832,7 +822,6 @@
     call('GET', '/api/auth/me').then(function (r) {
       if (r.status === 200 && r.body && r.body.ok && r.body.user) {
         S.user = r.body.user;
-        if (S.user.role === 'customer') { renderCustomerNotice(); return; }
         render();
         afterLogin();
         return;

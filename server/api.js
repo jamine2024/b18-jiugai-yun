@@ -1,6 +1,8 @@
 'use strict';
 
-// B18 演示后端 API：/api/health · /api/auth/* · /api/state · /api/sync · /api/actions · /api/orders · /api/summary · /api/accounts · /api/events
+// B18 演示后端 API（v1.7）：
+//   公开（共用访客）：/api/health · /api/guest/state · /api/guest/sync · /api/guest/actions
+//   员工（管理系统）：/api/auth/* · /api/actions · /api/orders · /api/orders/:id · /api/summary · /api/accounts · /api/events
 const engine = require('./engine');
 const auth = require('./auth');
 
@@ -37,6 +39,15 @@ function createApi(db) {
     }
     return row;
   }
+  // v1.7：共用访客 = users 表里 role = 'customer' 的那一行（seed 保证存在；缺了就补一个不可登录的占位）。
+  function guestUser() {
+    let row = db.prepare("SELECT id, username, role, name FROM users WHERE role = 'customer' ORDER BY id LIMIT 1").get();
+    if (!row) {
+      const info = db.prepare('INSERT INTO users(username, password_hash, salt, role, name, created_at) VALUES (?, ?, ?, ?, ?, ?)').run('guest', '!locked', 'locked', 'customer', '访客', Date.now());
+      row = { id: Number(info.lastInsertRowid), username: 'guest', role: 'customer', name: '访客' };
+    }
+    return row;
+  }
   function loadOrder(user, idParam) {
     if (user.role === 'customer') return ownOrder(user);
     const id = Number(idParam);
@@ -69,7 +80,7 @@ function createApi(db) {
     const p = url.pathname;
     const method = req.method || 'GET';
 
-    if (p === '/api/health') { json(res, 200, { ok: true, name: 'b18-jiugai-yun', version: '1.6.0' }); return true; }
+    if (p === '/api/health') { json(res, 200, { ok: true, name: 'b18-jiugai-yun', version: '1.7.0' }); return true; }
 
     if (p === '/api/auth/login' && method === 'POST') {
       const body = await readBody(req);
@@ -87,6 +98,42 @@ function createApi(db) {
       return true;
     }
 
+    // ---- v1.7 客户系统 ↔ 共用访客：免登录，忽略任何 Cookie（员工在同一浏览器登录了管理系统也不影响客户系统） ----
+    if (p === '/api/guest/state' && method === 'GET') {
+      const guest = guestUser();
+      json(res, 200, statePayload(ownOrder(guest), guest));
+      return true;
+    }
+    if (p === '/api/guest/sync' && method === 'POST') {
+      const body = await readBody(req);
+      const action = String(body.action || '');
+      if (!engine.can('customer', action)) { json(res, 403, { ok: false, error: engine.deny('customer', action) }); return true; }
+      const guest = guestUser();
+      const row = ownOrder(guest);
+      const norm = engine.normalize(body.state);
+      const undo = body.undo ? (typeof body.undo === 'string' ? body.undo : JSON.stringify(body.undo)) : null;
+      saveOrder(row.id, JSON.stringify({ state: JSON.stringify(norm.state), undo: undo }), norm.code);
+      addEvent(row.id, guest, action);
+      json(res, 200, { ok: true, code: norm.code });
+      return true;
+    }
+    if (p === '/api/guest/actions' && method === 'POST') {
+      const body = await readBody(req);
+      const action = String(body.action || '');
+      if (!engine.can('customer', action)) { json(res, 403, { ok: false, error: engine.deny('customer', action) }); return true; }
+      const guest = guestUser();
+      const row = ownOrder(guest);
+      const r = engine.runAction(row.storage_json, 'customer', action, body.args);
+      if (r.ok && r.storage) {
+        let code = null;
+        try { code = r.state && r.state.order ? r.state.order.code : null; } catch (err) {}
+        saveOrder(row.id, r.storage, code);
+        addEvent(row.id, guest, action);
+      }
+      json(res, 200, { ok: r.ok, error: r.error, result: r.result, state: r.state, undo: r.undo, id: row.id });
+      return true;
+    }
+
     const user = currentUser(req);
     if (p === '/api/auth/me') {
       if (!user) { json(res, 401, { ok: false, error: '未登录。' }); return true; }
@@ -94,28 +141,6 @@ function createApi(db) {
       return true;
     }
     if (!user) { json(res, 401, { ok: false, error: '未登录。' }); return true; }
-
-    if (p === '/api/state' && method === 'GET') {
-      const row = loadOrder(user, url.searchParams.get('id'));
-      if (!row) { json(res, 404, { ok: false, error: '没有找到订单。' }); return true; }
-      json(res, 200, statePayload(row, user));
-      return true;
-    }
-
-    // 客户系统：本地先算 → 服务端按会话角色复核动作是否允许 → 归一化后落库（含 undo 栈）
-    if (p === '/api/sync' && method === 'POST') {
-      const body = await readBody(req);
-      const action = String(body.action || '');
-      if (!engine.can(user.role, action)) { json(res, 403, { ok: false, error: engine.deny(user.role, action) }); return true; }
-      const row = loadOrder(user, body.id);
-      if (!row) { json(res, 404, { ok: false, error: '没有找到订单。' }); return true; }
-      const norm = engine.normalize(body.state);
-      const undo = body.undo ? (typeof body.undo === 'string' ? body.undo : JSON.stringify(body.undo)) : null;
-      saveOrder(row.id, JSON.stringify({ state: JSON.stringify(norm.state), undo: undo }), norm.code);
-      addEvent(row.id, user, action);
-      json(res, 200, { ok: true, code: norm.code });
-      return true;
-    }
 
     // 管理系统：服务端在同构引擎上执行动作（服务端权威）
     if (p === '/api/actions' && method === 'POST') {
@@ -167,7 +192,8 @@ function createApi(db) {
     }
     if (p === '/api/accounts' && method === 'GET') {
       if (user.role !== 'admin') { json(res, 403, { ok: false, error: '仅管理员可查看账号。' }); return true; }
-      const users = db.prepare('SELECT id, username, role, name, created_at FROM users ORDER BY id').all();
+      // 只列独立员工账号；共用访客不是员工账号，不出现在账号表里
+      const users = db.prepare("SELECT id, username, role, name, created_at FROM users WHERE role != 'customer' ORDER BY id").all();
       json(res, 200, { ok: true, accounts: users });
       return true;
     }

@@ -2,8 +2,9 @@
 
 // B18 演示后端 API 自测：零依赖，Node ≥ 22.5（node:sqlite + fetch）。
 // 运行：node tests/api.test.js
-// 覆盖：登录会话 → 客户下单预约 → 业务员确定预约 → 管家现场确认 → 业务员生成合同并签乙方 →
-//       客户签甲方 → 管家 12 道工序 / 施工项 / 采购 / 竣工验收 → 管理员只读 → 动态流水 → 持久化 → 退出。
+// 覆盖（v1.7）：员工登录会话 → 共用访客免登录（/api/guest/state / sync / actions）→ 业务员确定预约 → 管家现场确认 →
+//       业务员生成合同并签乙方 → 访客签甲方 → 管家 12 道工序 / 施工项 / 采购 / 竣工验收 → 管理员只读 → 动态流水 →
+//       持久化 → v1.6 旧库迁移 → 退出。
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -51,20 +52,33 @@ async function act(cookie, id, action, args) {
 }
 const findP = (st, pid) => st.build.purchase.find((p) => p.id === pid);
 
-const ctx = { customer: '', sales: '', manager: '', admin: '', id: 0 };
+const ctx = { sales: '', manager: '', admin: '', id: 0 };
 let state = null; // 最近一次动作返回的服务端权威 state
 
-test('健康检查 + 登录：4 个演示账号（密码 b18demo），错误密码 401，未登录 401', async () => {
+// v1.7：客户系统是免登录的共用访客。GET 共用订单 / POST 本地算好的 state（/api/guest/sync）/ 服务端动作（/api/guest/actions）。
+async function guestState() {
+  const r = await api('GET', '/api/guest/state');
+  eq(r.status, 200, 'GET /api/guest/state → 200');
+  return r;
+}
+// 访客的服务端权威动作（相当于 v1.6 里客户账号调 /api/actions）；HTTP 必须是 200，业务结果看 body.ok
+async function guestAct(action, args) {
+  const r = await api('POST', '/api/guest/actions', { action, args: args || [] });
+  eq(r.status, 200, 'POST /api/guest/actions ' + action + ' → 200');
+  return r;
+}
+
+test('健康检查 + 登录：只有 3 个独立员工账号（密码 b18demo）；旧 customer 与访客不能登录；未登录 401', async () => {
   const h = await api('GET', '/api/health');
-  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.6.0');
-  const bad = await api('POST', '/api/auth/login', { username: 'customer', password: 'wrong' });
-  eq(bad.status, 401); eq(bad.body.ok, false);
+  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.7.0');
+  eq((await api('POST', '/api/auth/login', { username: 'customer', password: 'b18demo' })).status, 401, 'v1.6 的 customer 账号已不存在');
+  eq((await api('POST', '/api/auth/login', { username: 'guest', password: 'b18demo' })).status, 401, '访客不能登录管理系统');
+  eq((await api('POST', '/api/auth/login', { username: 'sales', password: 'wrong' })).status, 401);
   eq((await api('POST', '/api/auth/login', { username: 'nobody', password: 'b18demo' })).status, 401);
   eq((await api('GET', '/api/auth/me')).status, 401, '未登录 /api/auth/me 401');
   eq((await api('GET', '/api/summary')).status, 401, '未登录 /api/summary 401');
-  eq((await api('GET', '/api/state')).status, 401, '未登录 /api/state 401');
   eq((await api('POST', '/api/actions', { action: 'selectScheme', args: ['cream'] })).status, 401, '未登录 /api/actions 401');
-  for (const u of ['customer', 'sales', 'manager', 'admin']) {
+  for (const u of ['sales', 'manager', 'admin']) {
     const { r, cookie } = await login(u);
     eq(r.status, 200, '登录 ' + u);
     eq(r.body.user.username, u);
@@ -72,79 +86,99 @@ test('健康检查 + 登录：4 个演示账号（密码 b18demo），错误密�
     ok(/HttpOnly/.test(r.setCookie[0]) && /SameSite=Lax/.test(r.setCookie[0]), 'Cookie 带 HttpOnly / SameSite=Lax');
     const me = await api('GET', '/api/auth/me', undefined, cookie);
     eq(me.status, 200); eq(me.body.user.username, u);
-    if (u === 'customer') ctx.customer = cookie; else ctx[u] = cookie;
+    ctx[u] = cookie;
   }
+  // 账号表只有 3 个独立员工，不含访客
+  const acc0 = await api('GET', '/api/accounts', undefined, ctx.admin);
+  eq(acc0.status, 200);
+  deep(acc0.body.accounts.map((a) => a.username), ['sales', 'manager', 'admin']);
 });
 
-test('客户系统：/api/state 初始订单 → 选色 / 暂估 / 预约 / 下单（越权 403 不改状态）', async () => {
-  const st = await api('GET', '/api/state', undefined, ctx.customer);
-  eq(st.status, 200); eq(st.body.ok, true);
-  eq(st.body.owner, true, '客户取自己的订单');
+test('客户系统（共用访客）：/api/guest/state 免登录 → 选色 / 暂估 / 预约 / 下单；只能做客户角色动作', async () => {
+  const st = await guestState();
+  eq(st.body.ok, true);
+  eq(st.body.owner, true, '访客拿到的就是共用订单');
   ctx.id = st.body.id;
   eq(st.body.state.version, 5);
   eq(st.body.state.step, 'inquiry');
   eq(st.body.state.contract, null);
   eq(st.body.state.build, null);
   eq(st.body.undo.depth, 0);
-  // 客户不能用管理系统接口
-  eq((await api('GET', '/api/summary', undefined, ctx.customer)).status, 403);
-  eq((await api('GET', '/api/orders', undefined, ctx.customer)).status, 403);
-  eq((await api('GET', '/api/accounts', undefined, ctx.customer)).status, 403);
-  eq((await api('GET', '/api/events', undefined, ctx.customer)).status, 403);
-  // 客户不能做员工动作：403 + 角色文案 + 不写库
-  const deny = await api('POST', '/api/actions', { id: ctx.id, action: 'confirmOnsite', args: [] }, ctx.customer);
+  // 两个「浏览器」不带 Cookie 看到的是同一份共用订单
+  eq((await guestState()).body.id, ctx.id, '共用访客：同一份订单');
+  // 访客不能用管理接口（不带员工会话一律 401）
+  eq((await api('GET', '/api/summary')).status, 401);
+  eq((await api('GET', '/api/orders')).status, 401);
+  eq((await api('GET', '/api/accounts')).status, 401);
+  eq((await api('GET', '/api/events')).status, 401);
+  // v1.6 的 /api/state 与 /api/sync 已删除：未登录 401，员工登录后 404
+  eq((await api('GET', '/api/state')).status, 401);
+  eq((await api('POST', '/api/sync', { action: 'selectScheme', state: st.body.state })).status, 401);
+  eq((await api('GET', '/api/state?id=' + ctx.id, undefined, ctx.sales)).status, 404, '/api/state 已删除');
+  eq((await api('POST', '/api/sync', { id: ctx.id, action: 'confirmAppointment', state: st.body.state }, ctx.sales)).status, 404, '/api/sync 已删除');
+  // 访客不能做员工动作：403 + 角色文案 + 不写库
+  const deny = await api('POST', '/api/guest/actions', { action: 'confirmOnsite', args: [] });
   eq(deny.status, 403);
   ok(/需由「工程管家」完成（当前角色：客户）/.test(deny.body.error), deny.body.error);
-  const deny2 = await api('POST', '/api/actions', { id: ctx.id, action: 'confirmAppointment', args: [] }, ctx.customer);
+  const deny2 = await api('POST', '/api/guest/actions', { action: 'confirmAppointment', args: [] });
   eq(deny2.status, 403);
   ok(/需由「装修业务员」完成/.test(deny2.body.error));
-  eq((await api('GET', '/api/state', undefined, ctx.customer)).body.state.onsiteConfirmed, false);
+  eq((await guestState()).body.state.onsiteConfirmed, false);
 
-  let r = await act(ctx.customer, ctx.id, 'selectScheme', ['cream']);
+  let r = await guestAct('selectScheme', ['cream']);
   eq(r.body.ok, true);
   eq(r.body.state.scheme, 'cream');
-  eq((await api('GET', '/api/state', undefined, ctx.customer)).body.state.scheme, 'cream', '动作结果已落库');
-  r = await act(ctx.customer, ctx.id, 'generateEstimate', []);
+  eq((await guestState()).body.state.scheme, 'cream', '动作结果已落库');
+  r = await guestAct('generateEstimate', []);
   eq(r.body.ok, true);
-  r = await act(ctx.customer, ctx.id, 'bookAppointment', [{ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示地址', contact: '王女士', note: '保留木地板' }]);
+  r = await guestAct('bookAppointment', [{ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示地址', contact: '访客', note: '保留木地板' }]);
   eq(r.body.ok, true);
   state = r.body.state;
   eq(state.appointment.status, 'pending');
   ok(/^YY-\d{8}-\d{4}$/.test(state.appointment.code), '预约编号 YY-YYYYMMDD-NNNN');
   eq(state.step, 'appointment');
-  r = await act(ctx.customer, ctx.id, 'placeOrder', []);
+  r = await guestAct('placeOrder', []);
   eq(r.body.ok, true);
   state = r.body.state;
   ok(/^DD-\d{8}-\d{4}$/.test(state.order.code), '订单号 DD-YYYYMMDD-NNNN');
   eq(state.order.total, 960, '下单金额按当前暂估 960 冻结');
   ok(state.history.some((e) => e.type === 'order_placed'));
+  // 访客动作记在 guest 名下
+  const ev0 = await api('GET', '/api/events', undefined, ctx.sales);
+  eq(ev0.body.events[0].actor, 'guest');
+  eq(ev0.body.events[0].role, 'customer');
 });
 
-test('/api/sync：客户本地先算 → 服务端按角色复核 + normalize 后落库；越权 403', async () => {
-  const cur = (await api('GET', '/api/state', undefined, ctx.customer)).body;
-  // 合法：客户 sync selectScheme，把 scheme 改成 grey
+test('/api/guest/sync：访客本地先算 → 服务端按客户角色复核 + normalize 后落库；越权 403；忽略员工 Cookie', async () => {
+  const cur = (await guestState()).body;
+  // 合法：访客 sync selectScheme，把 scheme 改成 grey
   const next = JSON.parse(JSON.stringify(cur.state));
   next.scheme = 'grey';
-  const okSync = await api('POST', '/api/sync', { id: ctx.id, action: 'selectScheme', state: next, undo: JSON.stringify({ stack: [] }) }, ctx.customer);
+  const okSync = await api('POST', '/api/guest/sync', { action: 'selectScheme', state: next, undo: JSON.stringify({ stack: [] }) });
   eq(okSync.status, 200); eq(okSync.body.ok, true);
-  eq((await api('GET', '/api/state', undefined, ctx.customer)).body.state.scheme, 'grey', 'sync 已写入数据库');
+  eq((await guestState()).body.state.scheme, 'grey', 'sync 已写入数据库');
   // 归一化：改回 cream，同时塞入未知字段与旧版本号
   next.scheme = 'cream'; next.evil = 'x'; next.version = 1;
-  eq((await api('POST', '/api/sync', { id: ctx.id, action: 'selectScheme', state: next }, ctx.customer)).status, 200);
-  const back = (await api('GET', '/api/state', undefined, ctx.customer)).body.state;
+  eq((await api('POST', '/api/guest/sync', { action: 'selectScheme', state: next })).status, 200);
+  const back = (await guestState()).body.state;
   eq(back.scheme, 'cream'); eq(back.version, 5); ok(!('evil' in back));
-  // 越权：客户 sync confirmOnsite → 403，不落库
+  // 越权：访客 sync confirmOnsite → 403，不落库
   const badState = JSON.parse(JSON.stringify(back));
   badState.onsiteConfirmed = true;
-  const deny = await api('POST', '/api/sync', { id: ctx.id, action: 'confirmOnsite', state: badState }, ctx.customer);
+  const deny = await api('POST', '/api/guest/sync', { action: 'confirmOnsite', state: badState });
   eq(deny.status, 403);
   ok(/需由「工程管家」完成/.test(deny.body.error));
-  eq((await api('GET', '/api/state', undefined, ctx.customer)).body.state.onsiteConfirmed, false, '越权 sync 不改数据库');
+  eq((await guestState()).body.state.onsiteConfirmed, false, '越权 sync 不改数据库');
   // 未知动作不允许（roles.can 对未列出动作默认放行，接口层单独拦）
-  eq((await api('POST', '/api/sync', { id: ctx.id, action: 'dropTable', state: back }, ctx.customer)).status, 403);
-  // 员工也可以走 /api/sync 提交自己有权执行的前端动作（这里只验证放行，预约状态不变）
-  eq((await api('POST', '/api/sync', { id: ctx.id, action: 'confirmAppointment', state: back }, ctx.sales)).status, 200);
-  eq((await api('GET', '/api/state?id=' + ctx.id, undefined, ctx.sales)).body.state.appointment.status, 'pending');
+  eq((await api('POST', '/api/guest/sync', { action: 'dropTable', state: back })).status, 403);
+  // 员工在同一浏览器登录了管理系统 → 带员工 Cookie 打访客接口仍按「客户」角色处理，不能借此提权
+  const viaStaff = await api('POST', '/api/guest/sync', { action: 'confirmAppointment', state: back }, ctx.sales);
+  eq(viaStaff.status, 403);
+  ok(/当前角色：客户/.test(viaStaff.body.error), viaStaff.body.error);
+  eq((await guestState()).body.state.appointment.status, 'pending');
+  // 带员工 Cookie 读访客状态：拿到的仍是访客订单
+  const gs = await api('GET', '/api/guest/state', undefined, ctx.sales);
+  eq(gs.status, 200); eq(gs.body.owner, true); eq(gs.body.id, ctx.id);
 });
 
 test('管理系统 · 预约确认：业务员确定预约；角色越权 403；未现场确认不能生成合同', async () => {
@@ -156,7 +190,7 @@ test('管理系统 · 预约确认：业务员确定预约；角色越权 403；
   const orders = await api('GET', '/api/orders', undefined, ctx.sales);
   eq(orders.status, 200); eq(orders.body.orders.length, 1);
   eq(orders.body.orders[0].id, ctx.id);
-  eq(orders.body.orders[0].customer, '王女士');
+  eq(orders.body.orders[0].customer, '访客');
   eq(orders.body.orders[0].appointment.status, 'pending');
   // 角色拒绝：业务员不能现场确认 / 不能做施工动作 / 不能看账号
   const deny = await api('POST', '/api/actions', { id: ctx.id, action: 'confirmOnsite', args: [] }, ctx.sales);
@@ -230,7 +264,7 @@ test('管理系统 · 合同：业务员生成并签乙方 → 客户在客户�
   ok(/^HT-\d{8}-\d{4}$/.test(c.code), '合同号 HT-YYYYMMDD-NNNN');
   eq(c.amount, 960, '合同金额 = 下单冻结金额 960');
   eq(c.amountUpper, '玖佰陆拾元整');
-  eq(c.partyA, '王女士');
+  eq(c.partyA, '访客');
   eq(c.partyB, '旧改云南家居科技有限公司');
   eq(c.pendingCount, 3, '3 项待核查随合同提示');
   eq(c.status, 'draft');
@@ -253,18 +287,18 @@ test('管理系统 · 合同：业务员生成并签乙方 → 客户在客户�
   eq(state.step, 'onsite');
   // 业务员不能签甲方；客户签甲方必须同意条款
   eq((await act(ctx.sales, ctx.id, 'signContract', ['owner', { name: '王女士', agree: true }])).body.ok, false);
-  eq((await act(ctx.customer, ctx.id, 'signContract', ['owner', { name: '王女士' }])).body.ok, false, '未勾选同意不能签');
-  eq((await act(ctx.customer, ctx.id, 'signContract', ['sales', { name: '李顾问' }])).body.ok, false, '客户不能签乙方');
-  r = await act(ctx.customer, ctx.id, 'signContract', ['owner', { name: '王女士', agree: true }]);
+  eq((await guestAct('signContract', ['owner', { name: '访客' }])).body.ok, false, '未勾选同意不能签');
+  eq((await guestAct('signContract', ['sales', { name: '李顾问' }])).body.ok, false, '访客不能签乙方');
+  r = await guestAct('signContract', ['owner', { name: '访客', agree: true }]);
   eq(r.body.ok, true);
   state = r.body.state;
-  eq(state.contract.signA.name, '王女士');
+  eq(state.contract.signA.name, '访客');
   eq(state.contract.status, 'signed', '两方签完合同生效');
   ok(state.contract.signedAt > 0);
   eq(state.step, 'updated', '合同生效后进入施工阶段');
   const ev = await api('GET', '/api/events', undefined, ctx.sales);
   eq(ev.body.events[0].action, 'signContract', '动态流水记下甲方签字');
-  eq(ev.body.events[0].actor, 'customer');
+  eq(ev.body.events[0].actor, 'guest');
   eq(ev.body.events[0].role, 'customer');
   // 已生效不能重复签
   eq((await act(ctx.sales, ctx.id, 'signContract', ['sales', { name: '李顾问' }])).body.ok, false);
@@ -362,9 +396,9 @@ test('管理员只读：汇总 / 订单 / 账号；任何业务动作 403；动�
   eq((await api('GET', '/api/orders/' + ctx.id, undefined, ctx.admin)).status, 200);
   const acc = await api('GET', '/api/accounts', undefined, ctx.admin);
   eq(acc.status, 200);
-  eq(acc.body.accounts.length, 4);
-  deep(acc.body.accounts.map((a) => a.username), ['customer', 'sales', 'manager', 'admin']);
-  deep(acc.body.accounts.map((a) => a.role), ['customer', 'sales', 'manager', 'admin']);
+  eq(acc.body.accounts.length, 3);
+  deep(acc.body.accounts.map((a) => a.username), ['sales', 'manager', 'admin']);
+  deep(acc.body.accounts.map((a) => a.role), ['sales', 'manager', 'admin']);
   ok(acc.body.accounts.every((a) => a.name && !('password_hash' in a) && !('salt' in a)), '账号列表不含密码散列与盐');
   const probes = [
     ['confirmAppointment', []], ['createContract', []], ['confirmOnsite', []], ['startNode', ['kickoff']],
@@ -390,16 +424,16 @@ test('管理员只读：汇总 / 订单 / 账号；任何业务动作 403；动�
   }
 });
 
-test('持久化：同一个 SQLite 文件用新服务实例读取，订单状态与合同仍在', async () => {
+test('持久化：同一个 SQLite 文件用新服务实例读取，共用访客的订单、合同与验收仍在', async () => {
   const db2 = open(dbFile);
   const srv2 = createServer(db2);
   await new Promise((res) => srv2.listen(0, '127.0.0.1', res));
   const b2 = 'http://127.0.0.1:' + srv2.address().port;
-  const res = await fetch(b2 + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'customer', password: 'b18demo' }) });
+  const res = await fetch(b2 + '/api/guest/state');
   eq(res.status, 200);
-  const cookie2 = res.headers.getSetCookie()[0].split(';')[0];
-  const st2 = await (await fetch(b2 + '/api/state', { headers: { Cookie: cookie2 } })).json();
+  const st2 = await res.json();
   eq(st2.ok, true);
+  eq(st2.id, ctx.id, '重启后还是同一张访客订单');
   eq(st2.state.contract.status, 'signed');
   eq(st2.state.contract.amount, 960);
   ok(st2.state.build.acceptedAt > 0);
@@ -408,6 +442,55 @@ test('持久化：同一个 SQLite 文件用新服务实例读取，订单状态
   eq(st2.state.step, 'updated');
   await new Promise((res2) => srv2.close(res2));
   db2.close();
+});
+
+test('v1.6 旧库迁移：customer / 王女士 → 共用访客 guest，订单保留；旧会话失效；两个账号都登不进', async () => {
+  const crypto = require('node:crypto');
+  const { hashPassword } = require('../server/auth');
+  const oldFile = path.join(tmpDir, 'legacy-v16.db');
+  const oldDb = open(oldFile);
+  const now = Date.now();
+  const salt = 'abcd1234';
+  const ins = oldDb.prepare('INSERT INTO users(username, password_hash, salt, role, name, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+  const cid = Number(ins.run('customer', hashPassword(salt, 'b18demo'), salt, 'customer', '王女士', now).lastInsertRowid);
+  ins.run('sales', hashPassword(salt, 'b18demo'), salt, 'sales', '李顾问', now);
+  ins.run('manager', hashPassword(salt, 'b18demo'), salt, 'manager', '张工', now);
+  ins.run('admin', hashPassword(salt, 'b18demo'), salt, 'admin', '管理员', now);
+  const legacyState = JSON.stringify({ version: 5, step: 'estimate', scheme: 'cream', customItems: [], officialEdits: {} });
+  const oid = Number(oldDb.prepare('INSERT INTO orders(code, owner_id, storage_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run('DD-20261228-0001', cid, JSON.stringify({ state: legacyState, undo: null }), now, now).lastInsertRowid);
+  oldDb.prepare('INSERT INTO sessions(token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)').run('legacytoken', cid, now, now + 86400000);
+  oldDb.prepare('INSERT INTO events(order_id, actor, role, action, at) VALUES (?, ?, ?, ?, ?)').run(oid, 'customer', 'customer', 'selectScheme', now);
+  seed.seed(oldDb);
+  const g = oldDb.prepare("SELECT * FROM users WHERE role = 'customer'").all();
+  eq(g.length, 1, '只剩一个访客账号');
+  eq(g[0].id, cid, '沿用原客户行 id');
+  eq(g[0].username, 'guest');
+  eq(g[0].name, '访客');
+  eq(oldDb.prepare('SELECT COUNT(*) AS n FROM users WHERE username = ?').get('customer').n, 0, 'customer 账号已不存在');
+  const ord = oldDb.prepare('SELECT * FROM orders WHERE id = ?').get(oid);
+  eq(ord.owner_id, cid, '订单仍归访客');
+  eq(JSON.parse(JSON.parse(ord.storage_json).state).scheme, 'cream', '订单状态原样保留');
+  eq(oldDb.prepare('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?').get(cid).n, 0, '旧客户会话清空');
+  eq(oldDb.prepare('SELECT actor FROM events WHERE order_id = ?').get(oid).actor, 'guest', '旧事件 actor 改为 guest');
+  eq(oldDb.prepare('SELECT COUNT(*) AS n FROM orders WHERE owner_id = ?').get(cid).n, 1, '只预置一张访客订单');
+  // 再 seed 一次幂等
+  seed.seed(oldDb);
+  eq(oldDb.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'customer'").get().n, 1);
+  eq(oldDb.prepare('SELECT COUNT(*) AS n FROM users').get().n, 4, '员工 3 + 访客 1');
+  // 起服务验证：访客接口直接拿到旧订单；customer / guest 都登不进
+  const srv = createServer(oldDb);
+  await new Promise((res) => srv.listen(0, '127.0.0.1', res));
+  const b3 = 'http://127.0.0.1:' + srv.address().port;
+  const gs = await (await fetch(b3 + '/api/guest/state')).json();
+  eq(gs.id, oid); eq(gs.state.scheme, 'cream');
+  const lg = await fetch(b3 + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'customer', password: 'b18demo' }) });
+  eq(lg.status, 401);
+  const lg2 = await fetch(b3 + '/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'guest', password: 'b18demo' }) });
+  eq(lg2.status, 401);
+  const meOld = await (await fetch(b3 + '/api/auth/me', { headers: { Cookie: 'b18_sid=legacytoken' } })).json();
+  eq(meOld.ok, false, '旧 customer 会话 Cookie 失效');
+  await new Promise((res) => srv.close(res));
+  oldDb.close();
 });
 
 test('退出登录：logout 清 Cookie 并删会话，旧 Cookie 立即失效；静态托管 admin.html 且拒绝目录穿越', async () => {

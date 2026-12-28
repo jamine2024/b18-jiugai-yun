@@ -223,24 +223,21 @@
             '<span class="b18-badge b18-badge-info">演示预约</span>' +
           '</div>' +
           '<form id="appointment-form" class="appointment-form" novalidate>' +
-            '<div class="b18-field">' +
-              '<label for="appt-date">上门日期 <span class="req">*</span></label>' +
+            // v1.7：日期与上门时段合成一块「上门时间」；手机号从时段右侧移出，单独占一行。
+            '<div class="b18-field appt-time-field" data-appt-time>' +
+              '<label for="appt-date">上门时间 <span class="req">*</span></label>' +
               '<div class="quick-dates" role="group" aria-label="快捷选择日期">' + quick + '</div>' +
               '<input class="b18-input" type="date" id="appt-date" name="date" min="' + minDate + '" value="' + esc(appt.date || '') + '">' +
               '<p class="b18-field-error" data-err="date" hidden></p>' +
+              '<p class="appt-sublabel" id="appt-slot-label">上门时段 <span class="req">*</span></p>' +
+              '<div class="slot-group" role="radiogroup" aria-labelledby="appt-slot-label">' + slotOptions + '</div>' +
+              '<p class="b18-field-error" data-err="slot" hidden></p>' +
             '</div>' +
-            '<div class="appointment-form-grid">' +
-              '<div class="b18-field">' +
-                '<label id="appt-slot-label">上门时段 <span class="req">*</span></label>' +
-                '<div class="slot-group" role="radiogroup" aria-labelledby="appt-slot-label">' + slotOptions + '</div>' +
-                '<p class="b18-field-error" data-err="slot" hidden></p>' +
-              '</div>' +
-              '<div class="b18-field">' +
-                '<label for="appt-phone">手机号 <span class="opt">选填</span></label>' +
-                '<input class="b18-input" type="tel" id="appt-phone" name="phone" inputmode="numeric" maxlength="11" autocomplete="tel" ' +
-                  'placeholder="11 位手机号（演示填写）" value="' + esc(appt.phone || '') + '">' +
-                '<p class="b18-field-error" data-err="phone" hidden></p>' +
-              '</div>' +
+            '<div class="b18-field appt-phone-field" data-appt-phone>' +
+              '<label for="appt-phone">手机号 <span class="opt">选填</span></label>' +
+              '<input class="b18-input" type="tel" id="appt-phone" name="phone" inputmode="numeric" maxlength="11" autocomplete="tel" ' +
+                'placeholder="11 位手机号（演示填写）" value="' + esc(appt.phone || '') + '">' +
+              '<p class="b18-field-error" data-err="phone" hidden></p>' +
             '</div>' +
 
             '<div class="b18-field">' +

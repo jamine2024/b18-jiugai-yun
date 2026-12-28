@@ -3,7 +3,7 @@
 
   var B18 = window.B18 = window.B18 || {};
 
-  B18.version = '1.6.0';
+  B18.version = '1.7.0';
   B18.STORAGE_KEY = 'b18' + '.demo' + '.v1';
 
   // 八个屏与进度阶段的固定顺序。屏 id 同时是路由 #/<id>。
@@ -28,6 +28,17 @@
     onsite: '已现场核查',
     contract: '已签合同',
     updated: '已进施工'
+  };
+
+  // v1.7：只有范围向导里的「局部改」（整间重做 / 只改一部分）跳过风格配色屏；整屋全改与官方样例照旧。
+  B18.isPartialScope = function (state) {
+    return !!(state && state.templateId === 'scope' && state.scope && state.scope.kind === 'partial');
+  };
+
+  // v1.7：当前状态下实际要走的屏列表（局部改少一屏「风格配色」）。步骤条、上一步都按它取。
+  B18.screensFor = function (state) {
+    if (!B18.isPartialScope(state)) return B18.SCREEN_LIST;
+    return B18.SCREEN_LIST.filter(function (item) { return item.id !== 'design'; });
   };
 
   // 当前方案名：优先「改造范围」标签（v1.3），没有则回退到模板名。

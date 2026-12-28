@@ -1,7 +1,8 @@
 // B18 管理系统（admin.html）验收：真实 Node 后端（临时 SQLite）+ 本机 Chrome headless + CDP。
 // 运行：node tests/admin.e2e.mjs
-// 覆盖：登录页 → 装修业务员确定预约 / 生成合同 / 签乙方 → 工程管家现场确认 / 12 道工序 / 施工项 / 采购 →
-//       客户在客户系统签甲方 → 合同生效解锁施工 → 管理员只读看板与账号 → 375 窄屏无横向溢出。
+// 覆盖（v1.7）：登录页（只有 3 个独立员工账号，customer 登不进）→ 装修业务员确定预约 / 生成合同 / 签乙方 →
+//       工程管家现场确认 / 12 道工序 / 施工项 / 采购 → 共用访客签甲方 → 合同生效解锁施工 → 管理员只读看板与 3 个员工账号 →
+//       375 窄屏无横向溢出 → 客户系统联机模式（免登录自动成为共用访客，不再有登录卡）。
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -154,18 +155,18 @@ const stateAttr = (sel, name) => '(' + q(sel) + ' ? ' + q(sel) + '.getAttribute(
 
 /* ---------- 主流程 ---------- */
 async function main() {
-  // 1) 预置：客户（客户系统 /api/actions）选色 → 暂估 → 下单 → 提交预约
-  const cLogin = await apiCall('POST', '/api/auth/login', { username: 'customer', password: 'b18demo' });
-  ok(cLogin.status === 200 && cLogin.cookie.startsWith('b18_sid='), 'API：客户账号登录（b18demo）');
-  const ck = cLogin.cookie;
-  await apiCall('POST', '/api/actions', { action: 'selectScheme', args: ['cream'] }, ck);
-  await apiCall('POST', '/api/actions', { action: 'generateEstimate', args: [] }, ck);
-  let r = await apiCall('POST', '/api/actions', { action: 'bookAppointment', args: [{ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示路 18 号', contact: '王女士', note: '' }] }, ck);
-  ok(r.status === 200 && r.body.ok === true, 'API：客户提交预约（待确认）');
-  r = await apiCall('POST', '/api/actions', { action: 'placeOrder', args: [] }, ck);
-  ok(r.status === 200 && r.body.ok === true && r.body.state.order.total === 960, 'API：客户下单，金额 960 冻结');
-  const orderId = (await apiCall('GET', '/api/state', undefined, ck)).body.id;
-  ok(orderId > 0, 'API：客户订单 id = ' + orderId);
+  // 1) 预置：共用访客（/api/guest/actions，免登录）选色 → 暂估 → 预约 → 下单
+  let r = await apiCall('POST', '/api/guest/actions', { action: 'selectScheme', args: ['cream'] });
+  ok(r.status === 200 && r.body.ok === true, 'API：共用访客选配色 cream（免登录 /api/guest/actions）');
+  await apiCall('POST', '/api/guest/actions', { action: 'generateEstimate', args: [] });
+  r = await apiCall('POST', '/api/guest/actions', { action: 'bookAppointment', args: [{ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示路 18 号', contact: '访客', note: '' }] });
+  ok(r.status === 200 && r.body.ok === true, 'API：访客提交预约（待确认）');
+  r = await apiCall('POST', '/api/guest/actions', { action: 'placeOrder', args: [] });
+  ok(r.status === 200 && r.body.ok === true && r.body.state.order.total === 960, 'API：访客下单，金额 960 冻结');
+  const orderId = (await apiCall('GET', '/api/guest/state')).body.id;
+  ok(orderId > 0, 'API：共用访客订单 id = ' + orderId);
+  ok((await apiCall('POST', '/api/auth/login', { username: 'customer', password: 'b18demo' })).status === 401, 'API：旧 customer 账号已不存在，登录 401');
+  ok((await apiCall('POST', '/api/auth/login', { username: 'guest', password: 'b18demo' })).status === 401, 'API：访客不能登录管理系统（401）');
   const row = '[data-appt-row="' + orderId + '"]';
   const crow = '[data-contract-row="' + orderId + '"]';
   const srow = '[data-site-row="' + orderId + '"]';
@@ -181,6 +182,12 @@ async function main() {
   await evaluate("(function(){document.getElementById('admin-username').value='sales';document.getElementById('admin-password').value='wrong';document.getElementById('admin-login-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));})()");
   await waitFor("document.querySelector('[data-admin-error]') && document.querySelector('[data-admin-error]').hidden === false", 'wrong password error');
   ok((await text('[data-admin-error]')).includes('账号或密码不对'), '错误密码提示：' + (await text('[data-admin-error]')));
+  // v1.7：原 customer 账号不能再登录管理系统，也不再出现「当前登录的是客户账号」提示
+  await evaluate("(function(){document.getElementById('admin-username').value='customer';document.getElementById('admin-password').value='b18demo';document.getElementById('admin-login-form').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));})()");
+  await sleep(450);
+  ok(await evaluate('!!document.querySelector("#admin-login-form")'), 'customer 登录被拒绝：仍停在登录卡');
+  ok(!(await text('body')).includes('当前登录的是客户账号'), '不再出现「当前登录的是客户账号」提示');
+  ok((await text('[data-admin-error]')).includes('账号或密码不对'), 'customer 登录提示：账号或密码不对');
   await shot('a01-admin-login');
 
   /* ---------- 2) 装修业务员：确定预约 ---------- */
@@ -189,7 +196,7 @@ async function main() {
   ok((await text('[data-admin-role]')) === '装修业务员', '顶栏显示当前角色：装修业务员');
   await waitFor("!!document.querySelector('[data-dashboard-todos]')", 'sales dashboard');
   const dash = await text('[data-dashboard-todos]');
-  ok(dash.includes('王女士') && dash.includes('预约待确认'), '工作台待办列客户预约待确认');
+  ok(dash.includes('访客') && dash.includes('预约待确认'), '工作台待办列访客预约待确认');
   await shot('a02-admin-sales-dashboard');
   await click('[data-nav="appointments"]', 'nav appointments');
   await waitFor("!!document.querySelector('[data-appt-table]')", 'appointments table');
@@ -213,7 +220,7 @@ async function main() {
   await waitFor("!!document.querySelector('[data-admin-user-name]') && document.querySelector('[data-admin-user-name]').innerText.indexOf('张工') >= 0", 'manager logged in');
   await click('[data-nav="sites"]', 'nav sites (manager)');
   await waitFor("!!document.querySelector('[data-site-table]')", 'sites table');
-  ok((await text(srow)).includes('王女士'), '工地行显示客户');
+  ok((await text(srow)).includes('访客'), '工地行显示访客');
   await click('[data-open-site="' + orderId + '"]', 'open site detail');
   await waitFor('!!' + q('[data-card="onsite"]'), 'site detail rendered');
   ok((await text('[data-detail-code]')).includes('DD-'), '详情页显示订单号');
@@ -258,9 +265,9 @@ async function main() {
   await click('[data-logout]', 'sales logout 2');
   await waitFor("!!document.querySelector('#admin-login-form')", 'login after sales logout 2');
 
-  /* ---------- 5) 客户在客户系统签甲方（同源 API，同一订单） ---------- */
-  r = await apiCall('POST', '/api/actions', { id: orderId, action: 'signContract', args: ['owner', { name: '王女士', agree: true }] }, ck);
-  ok(r.status === 200 && r.body.ok === true && r.body.state.contract.status === 'signed', 'API：客户在客户系统签甲方 → 合同生效');
+  /* ---------- 5) 访客在客户系统签甲方（同源 API，同一份共用订单，免登录） ---------- */
+  r = await apiCall('POST', '/api/guest/actions', { action: 'signContract', args: ['owner', { name: '访客', agree: true }] });
+  ok(r.status === 200 && r.body.ok === true && r.body.state.contract.status === 'signed', 'API：访客在客户系统签甲方 → 合同生效');
   ok(r.body.state.step === 'updated', 'API：合同生效后流程进入施工阶段');
   ok(r.body.state.contract.amount === 960 && r.body.state.contract.amountUpper === '玖佰陆拾元整', 'API：合同金额大写冻结');
 
@@ -329,15 +336,17 @@ async function main() {
   await waitFor("!!document.querySelector('[data-dashboard-todos]')", 'admin dashboard');
   await click('[data-nav="accounts"]', 'nav accounts (admin)');
   await waitFor("!!document.querySelector('[data-account-table]')", 'accounts table');
-  ok((await evaluate('document.querySelectorAll("[data-account-row]").length')) === 4, '账号表 4 个演示账号');
+  ok((await evaluate('document.querySelectorAll("[data-account-row]").length')) === 3, '账号表 3 个独立员工账号');
   const accText = await text('[data-account-table]');
-  ok(['customer', 'sales', 'manager', 'admin'].every((u) => accText.includes(u)), '账号表含 customer / sales / manager / admin');
+  ok(['sales', 'manager', 'admin'].every((u) => accText.includes(u)), '账号表含 sales / manager / admin');
+  ok(!accText.includes('customer') && !accText.includes('guest'), '账号表不含 customer / 访客');
+  ok((await text('[data-role-matrix]')).includes('访客（客户）'), '权限矩阵客户列标为访客（客户）');
   ok(await evaluate('!!document.querySelector("[data-role-matrix]")'), '账号页有角色权限矩阵');
   ok((await text('[data-role-matrix]')).includes('合同甲方签字'), '权限矩阵含合同甲方签字');
   await shot('a12-admin-accounts');
   await click('[data-nav="materials"]', 'nav materials (admin)');
   await waitFor("!!document.querySelector('[data-material-table]')", 'materials table');
-  ok((await text('[data-material-row="' + orderId + '"]')).includes('王女士'), '材料与成本表有订单行');
+  ok((await text('[data-material-row="' + orderId + '"]')).includes('访客'), '材料与成本表有访客订单行');
   await click('[data-nav="sites"]', 'nav sites (admin)');
   await waitFor("!!document.querySelector('[data-site-table]')", 'sites table (admin)');
   await click('[data-open-site="' + orderId + '"]', 'open site detail (admin)');
@@ -351,31 +360,29 @@ async function main() {
   await waitFor("!!document.querySelector('#admin-login-form')", 'login after admin logout');
   ok(true, '全部角色退出后回到登录卡');
 
-  /* ---------- 9) 客户系统联机模式（同源后端 + api.js）：登录 → 载入服务端状态 → 动作后 /api/sync 落库 ---------- */
+  /* ---------- 9) 客户系统联机模式（同源后端 + api.js）：免登录自动成为共用访客 → 载入共用订单 → 动作后 /api/guest/sync 落库 ---------- */
   await send('Page.navigate', { url: base + '/' });
-  await waitFor("document.readyState==='complete' && !!document.querySelector('#login-form') && !!window.B18 && !!B18.api && B18.api.mode === 'server'", 'client login card (server mode)');
-  ok(true, '客户系统联机模式：/api/health 可达 → 登录卡');
-  ok((await text('body')).includes('演示账号密码都是'), '客户系统登录卡有演示账号提示');
-  await click('[data-demo-user="customer"]', '客户快捷登录');
-  await waitFor("!!document.querySelector('.screen-knowledge') && B18.session.role === 'customer' && B18.session.mode === 'server'", 'client logged in as customer');
+  await waitFor("document.readyState==='complete' && !!document.querySelector('.screen-knowledge') && !!window.B18 && !!B18.api && B18.api.mode === 'server'", 'client guest screen (server mode)');
+  ok(true, '客户系统联机模式：/api/health 可达 → 免登录直接进入访客界面');
+  ok(await evaluate('!document.querySelector("#login-form")'), '客户系统没有登录卡');
+  await waitFor("B18.session.role === 'customer' && B18.session.mode === 'server' && B18.session.username === 'guest'", 'client guest session');
   ok((await evaluate('B18.api.mode')) === 'server', '客户系统：B18.api.mode = server');
   ok((await evaluate('document.querySelectorAll(".role-btn").length')) === 0, '联机模式：不提供角色切换按钮');
-  ok((await text('#role-bar')).includes('王女士'), '联机模式：角色条显示当前登录 王女士 · 客户');
-  ok((await evaluate('B18.store.get().scheme')) === 'cream', '联机模式：登录后从 /api/state 载入服务端订单（scheme=cream）');
+  const roleBarText = await text('#role-bar');
+  ok(roleBarText.includes('访客') && roleBarText.includes('共用') && roleBarText.includes('客户'), '联机模式：角色条显示访客 · 客户（共用）');
+  ok((await evaluate('B18.store.get().scheme')) === 'cream', '联机模式：从 /api/guest/state 载入共用订单（scheme=cream）');
   await evaluate("location.hash='#/design'");
   await waitFor("document.querySelectorAll('.design-card').length===2", 'design screen (server mode)');
   await click('.design-card[data-scheme="grey"]', '联机模式：改选浅灰');
   await waitFor("B18.store.get().scheme === 'grey'", 'scheme grey in client store');
-  await waitFor("fetch('/api/state',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){return !!(j.state && j.state.scheme === 'grey' && j.state.order && /^DD-/.test(j.state.order.code))})", 'client sync persisted scheme grey');
-  ok(true, '联机模式：客户动作后 /api/sync 已落库（scheme=grey，订单号保留）');
-  // 员工账号登录客户系统 → 提示去管理系统
-  await evaluate("fetch('/api/auth/logout',{method:'POST',credentials:'same-origin'}).then(function(){return true})");
+  await waitFor("fetch('/api/guest/state',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(j){return !!(j.state && j.state.scheme === 'grey' && j.state.order && /^DD-/.test(j.state.order.code))})", 'client sync persisted scheme grey');
+  ok(true, '联机模式：访客动作后 /api/guest/sync 已落库（scheme=grey，订单号保留）');
+  // 员工登录管理系统不影响客户系统：登录 sales 拿到 Cookie 后，客户系统刷新仍是访客（不是员工、也不是登录卡）
+  await evaluate("fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'sales',password:'b18demo'})}).then(function(){return true})");
   await send('Page.reload', { ignoreCache: true });
-  await waitFor("document.readyState==='complete' && !!document.querySelector('#login-form')", 'client login card after logout');
-  await click('[data-demo-user="sales"]', '员工在客户系统登录');
-  await waitFor("document.body.innerText.indexOf('打开管理系统') >= 0", 'staff notice in client');
-  ok(await evaluate('!!document.querySelector(\'a[href="/admin.html"]\')'), '员工登录客户系统：引导去 /admin.html');
-  ok((await text('body')).includes('员工账号请使用管理系统'), '员工提示文案');
+  await waitFor("document.readyState==='complete' && !!document.querySelector('.screen') && !!window.B18 && B18.session.username === 'guest' && B18.session.mode === 'server'", 'client still guest after staff cookie');
+  ok(true, '同浏览器登录了员工账号，客户系统刷新后仍是共用访客');
+  ok(await evaluate('!document.querySelector("#login-form")'), '刷新后也不出登录卡');
 
   ok(consoleErrors.length === 0, '控制台无错误', consoleErrors);
   ok(externalRequests.length === 0, '无外部网络请求（全部同源）', externalRequests);
