@@ -2,7 +2,7 @@
 
 验收人：总控（root）  
 验收日期：2026-12-28  
-验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（main / `v1.0`）  
+验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（main `2ca1a8a` / tag `v1.0`）  
 结论：**功能、发布、提交物验收通过；巡审反馈与最终提交按赛程在次日 10:00 / 12:00 前完成。**
 
 ## G0 骨架（通过）
@@ -26,6 +26,7 @@
 
 执行：`node tests/calc.test.js` → `16 test groups passed, 143 assertions.`  
 执行：`node tests/e2e.mjs` → `51 checks, 0 failed`（2026-12-28 实测）
+执行：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → `51 checks, 0 failed`（线上版、无痕 profile 实测）
 
 - [x] `#/reset-demo` 重置后 step=inquiry、scheme=null
 - [x] 知识问答 6 题；第 6 题切到「最终报价」口径
@@ -43,6 +44,7 @@
 ## G3 发布（通过）
 
 - [x] GitHub Pages：<https://jamine2024.github.io/b18-jiugai-yun/> 返回 200；首页 HTML + 22 个静态资源全部 200（2026-12-28 实测）
+- [x] 线上版 51 条全链路检查通过（含 375px 无横向滚动、控制台零错误、站外请求 0）
 - [x] README 含在线地址、运行步骤、演示路径、数据口径、AI 能力边界、测试命令
 - [x] 一页落地说明：`docs/one-page.html`（单文件、内联样式、离线可开）
 - [x] 3 分钟备份视频：`deliverables/b18-demo-3min.mp4`（180.00s，1440×900，H.264 + AAC，含中文旁白，4.5 MB）
