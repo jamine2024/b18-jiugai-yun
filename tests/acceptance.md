@@ -129,3 +129,11 @@
 
 - node tests/calc.test.js → 34 test groups passed, 464 assertions.
 - node tests/e2e.mjs → 166 checks, 0 failed（含原 86 条 + 新 80 条；无外部网络请求；控制台零错误；375px 无横向溢出）
+
+
+## 发布与线上验收（feat/v12-sections）
+
+- 功能提交：`6a4551b`（v1.2 五屏增强）→ 合并 `origin/main`（7a447f3）后的合并提交 `c9fb70f`。
+- 推送：`feat/v12-sections` 与 `main` 均指向 `c9fb70f`（main 为 fast-forward，无强推）。
+- 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **183 checks, 0 failed**（2026-12-28，GitHub Pages 已切到新版本后实测；无站外请求、控制台零错误）。
+- 合并后本地复跑：`node tests/calc.test.js` → 34 组 / 464 条断言；`node tests/e2e.mjs` → 183 条检查，0 失败（含暂估单官方行编辑 17 条 + 五屏增强 80 条）。
