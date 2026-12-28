@@ -950,7 +950,7 @@ test('v1.6 八屏顺序：咨询 → 范围 → 风格配色 → 暂估 → 预�
   eq(B18.SCREEN_LIST[2].title, '风格与配色');
   deep(B18.STEP_ORDER, ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'contract', 'updated']);
   eq(B18.STEP_LABELS.scope, '已定范围');
-  eq(B18.version, '1.7.0');
+  eq(B18.version, '1.8.0');
   eq(B18.SCREEN_LIST[6].label, '合同');
   eq(B18.SCREEN_LIST[6].title, '合同签订');
   eq(B18.SCREEN_LIST[7].label, '施工');
@@ -1452,7 +1452,7 @@ test('v1.4 存储清洗：订单与施工单按白名单重建，未知节点 / 
 /* ================= v1.5：全屏上一步 / 多步回退 + 现场核查扩展 + 施工进度扩展 ================= */
 
 test('v1.6 版本与默认状态：version=5，新增 contract；12 道标准工序目录', () => {
-  eq(B18.version, '1.7.0');
+  eq(B18.version, '1.8.0');
   eq(B18.DEFAULT_STATE.version, 5);
   const s = B18.store.get();
   eq(s.version, 5);
@@ -2121,15 +2121,17 @@ test('v1.6 角色矩阵：默认客户，ACTIONS 白名单与越权文案', () =
     eq(B18.roles.can('manager', 'confirmAppointment'), false);
     eq(B18.roles.can('manager', 'createContract'), false);
     eq(B18.roles.can('manager', 'bookAppointment'), false);
-    eq(B18.roles.can('admin', 'confirmAppointment'), false, '管理员不参与业务动作');
+    eq(B18.roles.can('admin', 'confirmAppointment'), true, '管理员可确定预约并安排上门人员');
+    eq(B18.roles.can('admin', 'createContract'), false, '管理员其余业务动作只读');
+    eq(B18.roles.can('admin', 'confirmOnsite'), false);
     eq(B18.roles.can('customer', 'undo'), true, 'undo 不限角色');
     eq(B18.roles.need('confirmOnsite'), '工程管家');
-    eq(B18.roles.need('confirmAppointment'), '装修业务员');
+    eq(B18.roles.need('confirmAppointment'), '装修业务员 或 管理员');
     eq(B18.roles.label('admin'), '管理员');
     eq(B18.roles.currentLabel(), '客户');
     const denied = B18.actions.confirmAppointment();
     eq(denied.ok, false);
-    ok(/需由「装修业务员」完成（当前角色：客户）/.test(denied.error), denied.error);
+    ok(/需由「装修业务员 或 管理员」完成（当前角色：客户）/.test(denied.error), denied.error);
     eq(B18.store.get().appointment, null, '越权不改状态');
     B18.session.role = 'sales';
     const denied2 = B18.actions.confirmOnsite();
@@ -2535,6 +2537,125 @@ test('v1.7 局部改保留旧风格偏好但不校验；切回整屋全改后用
   } finally {
     autoRole.on = true;
     B18.session.role = 'customer';
+  }
+});
+
+/* ================= v1.8：后台确定预约 + 安排 / 改派上门人员 ================= */
+
+test('v1.8 确定预约 + 安排 / 改派上门人员：无参兼容、幂等、改派、非法入参', () => {
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    B18.session.name = '';
+    officialReady();
+    eq(B18.store.get().appointment.assignee, '');
+    eq(B18.store.get().appointment.assigneeRole, '');
+    // 无参调用（本地演示预约屏 / 旧调用）仍可确认，confirmedBy 回落默认签名，上门人员留空 = 待安排
+    B18.session.role = 'sales';
+    eq(B18.actions.confirmAppointment().ok, true);
+    let s = B18.store.get();
+    eq(s.appointment.status, 'confirmed');
+    eq(s.appointment.confirmedBy, '装修业务员');
+    eq(s.appointment.assignee, '', '无参确认不写上门人员');
+    ok(s.appointment.confirmedAt > 0);
+    const confirmedAt = s.appointment.confirmedAt;
+    // 已确认后安排上门人员：写四个字段并记「安排上门人员」事件，不改确认时间
+    eq(B18.actions.confirmAppointment({ name: '管理员', assignee: '张工', assigneeRole: 'manager' }).ok, true);
+    s = B18.store.get();
+    eq(s.appointment.status, 'confirmed');
+    eq(s.appointment.confirmedAt, confirmedAt);
+    eq(s.appointment.confirmedBy, '装修业务员');
+    eq(s.appointment.assignee, '张工');
+    eq(s.appointment.assigneeRole, 'manager');
+    eq(s.appointment.assignedBy, '管理员');
+    ok(s.appointment.assignedAt > 0);
+    eq(s.history[s.history.length - 1].type, 'appointment_assigned');
+    ok(s.history[s.history.length - 1].text.includes('安排上门人员：张工（工程管家）'));
+    const assignedAt = s.appointment.assignedAt;
+    // 重复同一人同一角色：幂等，不改时间、不追加事件
+    const histLen = s.history.length;
+    eq(B18.actions.confirmAppointment({ name: '管理员', assignee: '张工', assigneeRole: 'manager' }).ok, true);
+    eq(B18.store.get().appointment.assignedAt, assignedAt);
+    eq(B18.store.get().history.length, histLen, '重复安排不追加事件');
+    // 改派：换成李顾问（装修业务员）
+    eq(B18.actions.confirmAppointment({ name: '李顾问', assignee: '李顾问', assigneeRole: 'sales' }).ok, true);
+    s = B18.store.get();
+    eq(s.appointment.assignee, '李顾问');
+    eq(s.appointment.assigneeRole, 'sales');
+    eq(s.appointment.assignedBy, '李顾问');
+    ok(s.appointment.assignedAt >= assignedAt);
+    // 非法入参：空姓名 / 非法角色被拒绝且不改状态；姓名去空格
+    eq(B18.actions.confirmAppointment({ assignee: '  ', assigneeRole: 'manager' }).ok, false);
+    eq(B18.store.get().appointment.assignee, '李顾问', '空姓名被拒');
+    eq(B18.actions.confirmAppointment({ assignee: '张工', assigneeRole: 'admin' }).ok, false);
+    eq(B18.actions.confirmAppointment({ assignee: '张工', assigneeRole: '' }).ok, false);
+    eq(B18.store.get().appointment.assignee, '李顾问', '非法角色被拒');
+    eq(B18.actions.confirmAppointment({ assignee: ' 王师傅 ', assigneeRole: 'manager' }).ok, true);
+    eq(B18.store.get().appointment.assignee, '王师傅', '姓名去空格');
+    // 客户改约回到待确认，上门人员与安排信息清空
+    B18.session.role = 'customer';
+    eq(B18.actions.bookAppointment({ date: '2026-12-30', slot: '下午 14:00–17:00', address: '昆明市五华区演示地址', contact: '王女士' }).ok, true);
+    s = B18.store.get();
+    eq(s.appointment.status, 'pending');
+    eq(s.appointment.assignee, '');
+    eq(s.appointment.assigneeRole, '');
+    eq(s.appointment.assignedAt, 0);
+  } finally {
+    autoRole.on = true;
+    B18.session.role = 'customer';
+    B18.session.name = '';
+  }
+});
+
+test('v1.8 管理员一次完成确认 + 安排；工程管家不能派工；cleanAppointment 白名单', () => {
+  autoRole.on = false;
+  try {
+    B18.session.role = 'customer';
+    B18.session.name = '';
+    officialReady();
+    B18.session.role = 'admin';
+    B18.session.name = '管理员';
+    eq(B18.actions.confirmAppointment({ name: '管理员', assignee: '张工', assigneeRole: 'manager' }).ok, true);
+    let s = B18.store.get();
+    eq(s.appointment.status, 'confirmed');
+    eq(s.appointment.confirmedBy, '管理员', '管理员确认写入登录人姓名');
+    eq(s.appointment.assignee, '张工');
+    eq(s.appointment.assigneeRole, 'manager');
+    eq(s.appointment.assignedBy, '管理员');
+    eq(s.history[s.history.length - 1].type, 'appointment_confirmed');
+    ok(s.history[s.history.length - 1].text.includes('上门：张工'), '确定预约事件带上门人员');
+    // 工程管家不能确定预约 / 派工
+    B18.session.role = 'manager';
+    const denied = B18.actions.confirmAppointment({ name: '张工', assignee: '李顾问', assigneeRole: 'sales' });
+    eq(denied.ok, false);
+    ok(/需由「装修业务员 或 管理员」完成（当前角色：工程管家）/.test(denied.error), denied.error);
+    eq(B18.store.get().appointment.assignee, '张工', '工程管家越权不改状态');
+    // 存储清洗：非法角色清空、姓名去空格、安排人截断 30 字、时间归零
+    const bad = { version: 5, appointment: { date: '2026-12-29', slot: '上午', address: '演示地址', contact: '访客', code: 'YY-20261229-0001', status: 'confirmed',
+      assignee: ' 张工 ', assigneeRole: 'admin', assignedAt: 'x', assignedBy: 'x'.repeat(40) } };
+    const B2 = boot(makeStorage({ [key]: JSON.stringify(bad) }));
+    const ca = B2.store.get().appointment;
+    eq(ca.assignee, '张工');
+    eq(ca.assigneeRole, '', '非法角色清空');
+    eq(ca.assignedAt, 0);
+    eq(ca.assignedBy.length, 30, '安排人截断 30 字');
+    // 旧 v1.7 数据没有上门人员字段：清洗后缺省为空
+    const old = { version: 5, appointment: { date: '2026-12-29', slot: '上午', address: '演示地址', contact: '访客', code: 'YY-20261229-0002', status: 'pending' } };
+    const B3 = boot(makeStorage({ [key]: JSON.stringify(old) }));
+    eq(B3.store.get().appointment.assignee, '');
+    eq(B3.store.get().appointment.assigneeRole, '');
+    eq(B3.store.get().appointment.assignedAt, 0);
+    eq(B3.store.get().appointment.assignedBy, '');
+    // 已确认但没安排上门人员的历史数据可后补安排
+    const B4 = boot(makeStorage({ [key]: JSON.stringify({ version: 5, templateId: 'official', appointment: { date: '2026-12-29', slot: '上午', address: '演示地址', contact: '访客', code: 'YY-20261229-0003', status: 'confirmed', confirmedAt: 1, confirmedBy: '李顾问' } }) }));
+    B4.session.role = 'sales';
+    eq(B4.actions.confirmAppointment({ name: '李顾问', assignee: '张工', assigneeRole: 'manager' }).ok, true);
+    eq(B4.store.get().appointment.assignee, '张工');
+    eq(B4.store.get().appointment.confirmedAt, 1, '补安排不改原确认时间');
+  } finally {
+    autoRole.on = true;
+    B18.session.role = 'customer';
+    B18.session.name = '';
   }
 });
 

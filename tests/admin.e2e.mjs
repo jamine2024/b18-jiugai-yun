@@ -1,6 +1,7 @@
 // B18 管理系统（admin.html）验收：真实 Node 后端（临时 SQLite）+ 本机 Chrome headless + CDP。
 // 运行：node tests/admin.e2e.mjs
-// 覆盖（v1.7）：登录页（只有 3 个独立员工账号，customer 登不进）→ 装修业务员确定预约 / 生成合同 / 签乙方 →
+// 覆盖（v1.8）：登录页（只有 3 个独立员工账号，customer 登不进）→ 业务员「预约详情 → 确定预约并安排上门人员」→
+//       管理员在预约详情改派上门人员 → 业务员生成合同 / 签乙方 →
 //       工程管家现场确认 / 12 道工序 / 施工项 / 采购 → 共用访客签甲方 → 合同生效解锁施工 → 管理员只读看板与 3 个员工账号 →
 //       375 窄屏无横向溢出 → 客户系统联机模式（免登录自动成为共用访客，不再有登录卡）。
 import { spawn } from 'node:child_process';
@@ -159,8 +160,9 @@ async function main() {
   let r = await apiCall('POST', '/api/guest/actions', { action: 'selectScheme', args: ['cream'] });
   ok(r.status === 200 && r.body.ok === true, 'API：共用访客选配色 cream（免登录 /api/guest/actions）');
   await apiCall('POST', '/api/guest/actions', { action: 'generateEstimate', args: [] });
-  r = await apiCall('POST', '/api/guest/actions', { action: 'bookAppointment', args: [{ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示路 18 号', contact: '访客', note: '' }] });
-  ok(r.status === 200 && r.body.ok === true, 'API：访客提交预约（待确认）');
+  const apptPhone = ['139', '0013', '9000'].join('');
+  r = await apiCall('POST', '/api/guest/actions', { action: 'bookAppointment', args: [{ date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示路 18 号', contact: '访客', phone: apptPhone, note: '保留木地板，期望两周内完成', houseType: 'whole', area: 72, residents: 'yes', keepFloor: true, deadline: 'twoweeks' }] });
+  ok(r.status === 200 && r.body.ok === true && r.body.state.appointment.phone === apptPhone, 'API：访客提交预约（含手机号 / 备注 / 房屋情况，待确认）');
   r = await apiCall('POST', '/api/guest/actions', { action: 'placeOrder', args: [] });
   ok(r.status === 200 && r.body.ok === true && r.body.state.order.total === 960, 'API：访客下单，金额 960 冻结');
   const orderId = (await apiCall('GET', '/api/guest/state')).body.id;
@@ -190,21 +192,51 @@ async function main() {
   ok((await text('[data-admin-error]')).includes('账号或密码不对'), 'customer 登录提示：账号或密码不对');
   await shot('a01-admin-login');
 
-  /* ---------- 2) 装修业务员：确定预约 ---------- */
+  /* ---------- 2) 装修业务员：列表 → 预约详情 → 确定预约并安排上门人员（默认张工） ---------- */
   await click('[data-admin-user="sales"]', 'sales demo login');
   await waitFor("!!document.querySelector('[data-admin-user-name]') && document.querySelector('[data-admin-user-name]').innerText.indexOf('李顾问') >= 0", 'sales logged in');
   ok((await text('[data-admin-role]')) === '装修业务员', '顶栏显示当前角色：装修业务员');
   await waitFor("!!document.querySelector('[data-dashboard-todos]')", 'sales dashboard');
   const dash = await text('[data-dashboard-todos]');
   ok(dash.includes('访客') && dash.includes('预约待确认'), '工作台待办列访客预约待确认');
+  ok((await text('#admin-main')).includes('由装修业务员 / 管理员确认并安排上门'), '工作台 KPI 提示：由装修业务员 / 管理员确认并安排上门');
   await shot('a02-admin-sales-dashboard');
   await click('[data-nav="appointments"]', 'nav appointments');
   await waitFor("!!document.querySelector('[data-appt-table]')", 'appointments table');
   ok((await evaluate(stateAttr(row, 'data-appt-status') + ' === "pending"')), '预约行状态为待确认');
-  ok(await evaluate(q(row + ' [data-action="confirmAppointment"]') + '.disabled === false'), '业务员可点「确定预约」');
-  await click(row + ' [data-action="confirmAppointment"]', '确定预约');
-  await waitFor(stateAttr(row, 'data-appt-status') + ' === "confirmed"', 'appointment confirmed');
+  ok((await text(row)).includes('查看 · 确定预约'), '列表操作：查看 · 确定预约 入口');
+  ok((await evaluate(q(row + ' td[data-appt-assignee-cell]') + '.innerText.trim() === "—"')), '未确认时列表上门人员为 —');
+  const apptLink = row + ' a[href="#/appointments/' + orderId + '"]';
+  ok(await evaluate('!!document.querySelector(' + JSON.stringify(apptLink) + ')'), '列表有进入预约详情的链接');
+  await click(apptLink, '进入预约详情');
+  await waitFor("location.hash==='#/appointments/" + orderId + "' && !!document.querySelector('[data-appt-card=\"info\"]')", 'appointment detail rendered');
+  ok((await evaluate('document.querySelector("[data-appt-detail-status]").getAttribute("data-appt-detail-status")')) === 'pending', '预约详情：状态待确认');
+  const detailText = await text('#admin-main');
+  ok(detailText.includes('YY-') && detailText.includes('2026-12-29 上午 9:00–12:00'), '预约详情：预约编号与上门时间');
+  ok(detailText.includes('访客') && detailText.includes('昆明市五华区演示路 18 号'), '预约详情：联系人与上门地址');
+  ok(detailText.includes(apptPhone), '预约详情：手机号 ' + apptPhone);
+  ok(detailText.includes('保留木地板，期望两周内完成'), '预约详情：备注');
+  ok(detailText.includes('整屋翻新') && detailText.includes('72 平方米') && detailText.includes('有人居住') && detailText.includes('两周内') && detailText.includes('要保留'), '预约详情：房屋类型 / 面积 / 居住状态 / 期望完工 / 木地板');
+  ok(detailText.includes('客户勾选的上门前准备'), '预约详情：上门前准备区块');
+  const selInfo = await evaluate("(function(){var s=document.getElementById('admin-appt-assignee');return s?{value:s.value,options:Array.prototype.map.call(s.options,function(o){return o.textContent;}),disabled:s.disabled}:null;})()");
+  ok(selInfo && selInfo.value === 'manager|张工' && selInfo.options.join('|') === '张工 · 工程管家|李顾问 · 装修业务员' && !selInfo.disabled, '预约详情：上门人员下拉默认张工（工程管家），可选李顾问（装修业务员）', selInfo);
+  const confirmBtn = '[data-appt-card="dispatch"] [data-action="confirmAppointment"]';
+  ok(await evaluate(q(confirmBtn) + '.disabled === false && ' + q(confirmBtn) + '.innerText.indexOf("确定预约并安排上门") >= 0'), '业务员可点「确定预约并安排上门」');
+  await shot('a03a-admin-appt-detail-pre');
+  await click(confirmBtn, '确定预约并安排上门（张工）');
+  await waitFor("document.querySelector('[data-appt-detail-status]') && document.querySelector('[data-appt-detail-status]').getAttribute('data-appt-detail-status') === 'confirmed'", 'appointment confirmed in detail');
+  await waitFor("document.querySelector('[data-appt-detail-assignee]') && document.querySelector('[data-appt-detail-assignee]').innerText.indexOf('张工') >= 0", 'assignee shown in detail');
+  const detailConfirmed = await text('#admin-main');
+  ok(detailConfirmed.includes('已确定预约 · 待现场核查'), '详情确定后：状态已确定预约 · 待现场核查');
+  ok(detailConfirmed.includes('李顾问') && detailConfirmed.includes('已确定预约'), '详情确定后：展示确认人李顾问');
+  ok(detailConfirmed.includes('张工 · 工程管家'), '详情确定后：上门人员 张工 · 工程管家');
+  ok((await evaluate(q(confirmBtn) + '.innerText')).includes('改派上门人员'), '已安排后按钮变「改派上门人员」');
+  await shot('a03b-admin-appt-detail-confirmed');
+  await click('a[href="#/appointments"]', '返回预约确认列表');
+  await waitFor("!!document.querySelector('[data-appt-table]') && " + stateAttr(row, 'data-appt-status') + ' === "confirmed"', 'appointment confirmed in list');
+  ok((await text(row)).includes('张工 · 工程管家'), '列表上门人员列显示 张工 · 工程管家');
   ok((await text(row)).includes('已确定预约'), '确定后行状态：已确定预约 · 待现场核查');
+  ok((await text(row)).includes('查看 · 改派'), '已确认列表操作：查看 · 改派');
   await shot('a03-admin-appt-confirmed');
   // 业务员看账号页：只提示仅管理员可查看
   await click('[data-nav="accounts"]', 'nav accounts (sales)');
@@ -214,6 +246,34 @@ async function main() {
   await click('[data-logout]', 'sales logout');
   await waitFor("!!document.querySelector('#admin-login-form')", 'login after sales logout');
   ok(true, '退出后回到登录卡');
+
+  /* ---------- 2b) 管理员：预约详情可查看、可改派上门人员 ---------- */
+  await click('[data-admin-user="admin"]', 'admin login for dispatch');
+  await waitFor("!!document.querySelector('[data-admin-user-name]') && document.querySelector('[data-admin-user-name]').innerText.indexOf('管理员') >= 0", 'admin logged in for dispatch');
+  await click('[data-nav="appointments"]', 'nav appointments (admin)');
+  await waitFor("!!document.querySelector('[data-appt-table]')", 'appointments table (admin)');
+  ok((await text(row)).includes('张工 · 工程管家'), '管理员列表看到上门人员 张工');
+  await click(row + ' a[href="#/appointments/' + orderId + '"]', '管理员进入预约详情');
+  await waitFor("!!document.querySelector('[data-appt-card=\"dispatch\"]')", 'admin appointment detail');
+  ok((await evaluate('document.getElementById("admin-appt-assignee").value')) === 'manager|张工', '管理员看到当前上门人员预选 张工');
+  const btnAdmin = '[data-appt-card="dispatch"] [data-action="confirmAppointment"]';
+  ok(await evaluate(q(btnAdmin) + '.disabled === false && ' + q(btnAdmin) + '.innerText.indexOf("改派上门人员") >= 0'), '管理员可操作「改派上门人员」');
+  await evaluate("(function(){var s=document.getElementById('admin-appt-assignee');s.value='sales|李顾问';s.dispatchEvent(new Event('change',{bubbles:true}));return true;})()");
+  await click(btnAdmin, '管理员改派上门人员为李顾问');
+  await waitFor("document.querySelector('[data-appt-detail-assignee]') && document.querySelector('[data-appt-detail-assignee]').innerText.indexOf('李顾问') >= 0", 'assignee changed to 李顾问');
+  const afterReassign = await text('#admin-main');
+  ok(afterReassign.includes('李顾问 · 装修业务员'), '管理员改派成功：上门人员 李顾问 · 装修业务员');
+  ok(afterReassign.includes('管理员'), '管理员改派成功：安排人显示管理员');
+  await shot('a03c-admin-appt-reassigned');
+  // 375：预约详情无横向溢出
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+  await sleep(250);
+  const am = await evaluate('({sw:document.documentElement.scrollWidth, iw:window.innerWidth, body:document.body.scrollWidth})');
+  ok(am.sw <= am.iw + 1 && am.body <= am.iw + 1, '375 预约详情无横向溢出 (' + am.sw + '/' + am.body + ' vs ' + am.iw + ')', am);
+  await shot('a03d-admin-appt-detail-mobile');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await click('[data-logout]', 'admin logout after dispatch');
+  await waitFor("!!document.querySelector('#admin-login-form')", 'login after admin dispatch logout');
 
   /* ---------- 3) 工程管家：现场确认 → 施工单 12 道工序 ---------- */
   await click('[data-admin-user="manager"]', 'manager demo login');
@@ -343,6 +403,7 @@ async function main() {
   ok((await text('[data-role-matrix]')).includes('访客（客户）'), '权限矩阵客户列标为访客（客户）');
   ok(await evaluate('!!document.querySelector("[data-role-matrix]")'), '账号页有角色权限矩阵');
   ok((await text('[data-role-matrix]')).includes('合同甲方签字'), '权限矩阵含合同甲方签字');
+  ok((await text('[data-role-matrix]')).includes('安排 / 改派上门人员'), '权限矩阵含安排 / 改派上门人员');
   await shot('a12-admin-accounts');
   await click('[data-nav="materials"]', 'nav materials (admin)');
   await waitFor("!!document.querySelector('[data-material-table]')", 'materials table');

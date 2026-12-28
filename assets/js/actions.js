@@ -860,15 +860,42 @@
 
   /* ---------- v1.6：预约确认 / 合同签订 / 施工项勾选 ---------- */
 
-  // 确定预约：装修业务员确认时段后，预约进入「已确认」，下一步由工程管家上门核查。幂等。
-  function confirmAppointment() {
+  // v1.8：确定预约 + 安排 / 改派上门人员（装修业务员或管理员）。
+  // payload 可省略（本地演示预约屏 / 旧调用）：只确认、不动上门人员。
+  // payload = { name?, assignee?, assigneeRole? }：assignee 为上门人员姓名，assigneeRole 只能是 manager / sales。
+  function confirmAppointment(payload) {
+    var p = payload && typeof payload === 'object' ? payload : {};
     var s = B18.store.get();
     if (!s.appointment) return { ok: false, error: '还没有提交预约，无法确定预约。' };
-    if (s.appointment.status === 'confirmed') return { ok: true };
-    var appt = Object.assign({}, s.appointment, {
-      status: 'confirmed', confirmedAt: Date.now(), confirmedBy: B18.session.name || '装修业务员'
-    });
-    commit({ appointment: appt }, makeEvent('appointment_confirmed', '确定预约：' + appt.date + ' ' + appt.slot + ' · ' + appt.code));
+    var prev = s.appointment;
+    var appt = Object.assign({}, prev);
+    var by = String(p.name == null ? '' : p.name).trim().slice(0, 30) || B18.session.name || '装修业务员';
+    var assignChanged = false;
+    var wantAssign = p.assignee !== undefined && p.assignee !== null && String(p.assignee).trim() !== '';
+    if (p.assignee !== undefined && p.assignee !== null && !wantAssign) return { ok: false, error: '请选择上门人员。' };
+    if (wantAssign) {
+      var an = String(p.assignee).trim().slice(0, 30);
+      var ar = String(p.assigneeRole || '');
+      if (ar !== 'manager' && ar !== 'sales') return { ok: false, error: '上门人员角色只能是工程管家或装修业务员。' };
+      if (prev.assignee !== an || prev.assigneeRole !== ar) assignChanged = true;
+      appt.assignee = an;
+      appt.assigneeRole = ar;
+      if (assignChanged) { appt.assignedAt = Date.now(); appt.assignedBy = by; }
+    }
+    var newlyConfirmed = prev.status !== 'confirmed';
+    if (newlyConfirmed) {
+      appt.status = 'confirmed';
+      appt.confirmedAt = Date.now();
+      appt.confirmedBy = by;
+    }
+    if (!newlyConfirmed && !assignChanged) return { ok: true };
+    var evt;
+    if (newlyConfirmed) {
+      evt = makeEvent('appointment_confirmed', '确定预约：' + appt.date + ' ' + appt.slot + ' · ' + appt.code + (appt.assignee ? ' · 上门：' + appt.assignee : ''));
+    } else {
+      evt = makeEvent('appointment_assigned', '安排上门人员：' + appt.assignee + '（' + B18.roles.label(appt.assigneeRole) + '）· ' + appt.code);
+    }
+    commit({ appointment: appt }, evt);
     return { ok: true };
   }
 

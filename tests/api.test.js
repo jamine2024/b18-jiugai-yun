@@ -70,7 +70,7 @@ async function guestAct(action, args) {
 
 test('健康检查 + 登录：只有 3 个独立员工账号（密码 b18demo）；旧 customer 与访客不能登录；未登录 401', async () => {
   const h = await api('GET', '/api/health');
-  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.7.0');
+  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.8.0');
   eq((await api('POST', '/api/auth/login', { username: 'customer', password: 'b18demo' })).status, 401, 'v1.6 的 customer 账号已不存在');
   eq((await api('POST', '/api/auth/login', { username: 'guest', password: 'b18demo' })).status, 401, '访客不能登录管理系统');
   eq((await api('POST', '/api/auth/login', { username: 'sales', password: 'wrong' })).status, 401);
@@ -92,6 +92,15 @@ test('健康检查 + 登录：只有 3 个独立员工账号（密码 b18demo）
   const acc0 = await api('GET', '/api/accounts', undefined, ctx.admin);
   eq(acc0.status, 200);
   deep(acc0.body.accounts.map((a) => a.username), ['sales', 'manager', 'admin']);
+  // v1.8：可派工上门人员（工程管家在前、装修业务员其次），需要员工登录；不含管理员 / 访客 / 密码
+  eq((await api('GET', '/api/staff')).status, 401, '未登录 /api/staff 401');
+  const stf = await api('GET', '/api/staff', undefined, ctx.sales);
+  eq(stf.status, 200); eq(stf.body.ok, true);
+  deep(stf.body.staff.map((x) => x.username), ['manager', 'sales']);
+  deep(stf.body.staff.map((x) => x.role), ['manager', 'sales']);
+  deep(stf.body.staff.map((x) => x.name), ['张工', '李顾问']);
+  ok(stf.body.staff.every((x) => !('password_hash' in x) && !('salt' in x) && !('id' in x)), 'staff 只给 username / role / name');
+  eq((await api('GET', '/api/staff', undefined, ctx.admin)).status, 200, '管理员也能读可派工人员');
 });
 
 test('客户系统（共用访客）：/api/guest/state 免登录 → 选色 / 暂估 / 预约 / 下单；只能做客户角色动作', async () => {
@@ -122,7 +131,7 @@ test('客户系统（共用访客）：/api/guest/state 免登录 → 选色 / �
   ok(/需由「工程管家」完成（当前角色：客户）/.test(deny.body.error), deny.body.error);
   const deny2 = await api('POST', '/api/guest/actions', { action: 'confirmAppointment', args: [] });
   eq(deny2.status, 403);
-  ok(/需由「装修业务员」完成/.test(deny2.body.error));
+  ok(/需由「装修业务员 或 管理员」完成/.test(deny2.body.error));
   eq((await guestState()).body.state.onsiteConfirmed, false);
 
   let r = await guestAct('selectScheme', ['cream']);
@@ -181,39 +190,74 @@ test('/api/guest/sync：访客本地先算 → 服务端按客户角色复核 + 
   eq(gs.status, 200); eq(gs.body.owner, true); eq(gs.body.id, ctx.id);
 });
 
-test('管理系统 · 预约确认：业务员确定预约；角色越权 403；未现场确认不能生成合同', async () => {
+test('管理系统 · 预约确认：确定预约 + 安排 / 改派上门人员（管理员与业务员）；角色越权 403；未现场确认不能生成合同', async () => {
   const sum = await api('GET', '/api/summary', undefined, ctx.sales);
   eq(sum.status, 200);
   eq(sum.body.summary.orders, 1);
-  eq(sum.body.summary.pendingAppointments, 1, '客户提交的预约待业务员确认');
+  eq(sum.body.summary.pendingAppointments, 1, '客户提交的预约待确认');
   eq(sum.body.summary.pendingContracts, 0);
   const orders = await api('GET', '/api/orders', undefined, ctx.sales);
   eq(orders.status, 200); eq(orders.body.orders.length, 1);
   eq(orders.body.orders[0].id, ctx.id);
   eq(orders.body.orders[0].customer, '访客');
   eq(orders.body.orders[0].appointment.status, 'pending');
-  // 角色拒绝：业务员不能现场确认 / 不能做施工动作 / 不能看账号
+  eq(orders.body.orders[0].appointment.assignee, '', '还没安排上门人员');
+  eq(orders.body.orders[0].appointment.assigneeRole, '');
+  // 角色拒绝：业务员不能现场确认 / 不能做施工动作 / 不能看账号；工程管家不能确定预约或派工
   const deny = await api('POST', '/api/actions', { id: ctx.id, action: 'confirmOnsite', args: [] }, ctx.sales);
   eq(deny.status, 403);
   ok(/需由「工程管家」完成（当前角色：装修业务员）/.test(deny.body.error), deny.body.error);
   eq((await api('POST', '/api/actions', { id: ctx.id, action: 'startNode', args: ['kickoff'] }, ctx.sales)).status, 403);
   eq((await api('GET', '/api/accounts', undefined, ctx.sales)).status, 403);
+  const denyMgr = await api('POST', '/api/actions', { id: ctx.id, action: 'confirmAppointment', args: [{ name: '张工', assignee: '张工', assigneeRole: 'manager' }] }, ctx.manager);
+  eq(denyMgr.status, 403);
+  ok(/需由「装修业务员 或 管理员」完成（当前角色：工程管家）/.test(denyMgr.body.error), denyMgr.body.error);
   // 现场核查前不能生成合同（动作允许，但业务校验失败 → HTTP 200 + ok:false）
   const early = await act(ctx.sales, ctx.id, 'createContract', []);
   eq(early.body.ok, false);
   eq(early.body.error, '现场核查确认后才能生成合同。');
-  // 业务员确定预约（幂等）
-  const r = await act(ctx.sales, ctx.id, 'confirmAppointment', []);
+  // 管理员一次完成「确定预约 + 安排张工（工程管家）」
+  let r = await act(ctx.admin, ctx.id, 'confirmAppointment', [{ name: '管理员', assignee: '张工', assigneeRole: 'manager' }]);
   eq(r.body.ok, true);
   state = r.body.state;
   eq(state.appointment.status, 'confirmed');
-  eq(state.appointment.confirmedBy, '装修业务员', 'engine.runAction 的沙箱里没有登录用户的名字，回落为角色默认签名');
+  eq(state.appointment.confirmedBy, '管理员', '管理员确认写入传入的登录人姓名');
   ok(state.appointment.confirmedAt > 0);
+  eq(state.appointment.assignee, '张工');
+  eq(state.appointment.assigneeRole, 'manager');
+  eq(state.appointment.assignedBy, '管理员');
+  ok(state.appointment.assignedAt > 0);
   const at = state.appointment.confirmedAt;
-  eq((await act(ctx.sales, ctx.id, 'confirmAppointment', [])).body.state.appointment.confirmedAt, at, '重复确定幂等');
-  eq((await api('GET', '/api/summary', undefined, ctx.sales)).body.summary.pendingAppointments, 0, '确认后待确认预约清零');
+  const sum2 = await api('GET', '/api/summary', undefined, ctx.sales);
+  eq(sum2.body.summary.pendingAppointments, 0, '确认后待确认预约清零');
+  eq(sum2.body.orders[0].appointment.assignee, '张工', '摘要带出上门人员');
+  eq(sum2.body.orders[0].appointment.assigneeRole, 'manager');
+  // 装修业务员改派给李顾问（装修业务员）：不改确认时间与确认人
+  r = await act(ctx.sales, ctx.id, 'confirmAppointment', [{ name: '李顾问', assignee: '李顾问', assigneeRole: 'sales' }]);
+  eq(r.body.ok, true);
+  state = r.body.state;
+  eq(state.appointment.confirmedAt, at, '改派不改确认时间');
+  eq(state.appointment.confirmedBy, '管理员');
+  eq(state.appointment.assignee, '李顾问');
+  eq(state.appointment.assigneeRole, 'sales');
+  eq(state.appointment.assignedBy, '李顾问');
+  ok(state.appointment.assignedAt >= at);
+  // 重复同一安排：状态幂等，不改安排 / 确认时间（/api/actions 每次成功仍写一条动态）
+  const arrangedAt = state.appointment.assignedAt;
+  r = await act(ctx.sales, ctx.id, 'confirmAppointment', [{ name: '李顾问', assignee: '李顾问', assigneeRole: 'sales' }]);
+  eq(r.body.ok, true);
+  eq(r.body.state.appointment.assignedAt, arrangedAt, '重复安排幂等：不改安排时间');
+  eq(r.body.state.appointment.confirmedAt, at);
+  // 非法角色 / 空姓名：HTTP 200 + ok:false，且不改状态
+  r = await act(ctx.sales, ctx.id, 'confirmAppointment', [{ name: '李顾问', assignee: '张工', assigneeRole: 'admin' }]);
+  eq(r.body.ok, false);
+  ok(/上门人员角色/.test(r.body.error), r.body.error);
+  r = await act(ctx.sales, ctx.id, 'confirmAppointment', [{ name: '李顾问', assignee: '  ', assigneeRole: 'manager' }]);
+  eq(r.body.ok, false);
+  eq((await api('GET', '/api/orders/' + ctx.id, undefined, ctx.sales)).body.state.appointment.assignee, '李顾问', '被拒绝的派工不改库');
+  // 动态流水记下这次改派
   const ev = await api('GET', '/api/events', undefined, ctx.sales);
-  eq(ev.body.events[0].action, 'confirmAppointment', '动态流水记下确定预约');
+  eq(ev.body.events[0].action, 'confirmAppointment', '动态流水记下改派');
   eq(ev.body.events[0].actor, 'sales');
   eq(ev.body.events[0].role, 'sales');
 });
@@ -221,7 +265,7 @@ test('管理系统 · 预约确认：业务员确定预约；角色越权 403；
 test('管理系统 · 现场核查：工程管家确认后施工单有 12 道标准工序 + 2 个采购项', async () => {
   const deny = await api('POST', '/api/actions', { id: ctx.id, action: 'confirmAppointment', args: [] }, ctx.manager);
   eq(deny.status, 403);
-  ok(/需由「装修业务员」完成（当前角色：工程管家）/.test(deny.body.error));
+  ok(/需由「装修业务员 或 管理员」完成（当前角色：工程管家）/.test(deny.body.error));
   eq((await api('POST', '/api/actions', { id: ctx.id, action: 'createContract', args: [] }, ctx.manager)).status, 403);
 
   const r = await act(ctx.manager, ctx.id, 'confirmOnsite', []);
@@ -383,7 +427,7 @@ test('管理系统 · 施工：12 道工序门禁、施工项勾选、采购进�
   ok(detail.body.undo.depth > 0, '服务端保留 undo 栈');
 });
 
-test('管理员只读：汇总 / 订单 / 账号；任何业务动作 403；动态流水记录每一步', async () => {
+test('管理员权限：只读查看汇总 / 订单 / 账号，可确定预约与派工（已在预约组验证），其余业务动作 403；动态流水记录每一步', async () => {
   const sum = await api('GET', '/api/summary', undefined, ctx.admin);
   eq(sum.status, 200);
   eq(sum.body.summary.orders, 1);
@@ -401,7 +445,7 @@ test('管理员只读：汇总 / 订单 / 账号；任何业务动作 403；动�
   deep(acc.body.accounts.map((a) => a.role), ['sales', 'manager', 'admin']);
   ok(acc.body.accounts.every((a) => a.name && !('password_hash' in a) && !('salt' in a)), '账号列表不含密码散列与盐');
   const probes = [
-    ['confirmAppointment', []], ['createContract', []], ['confirmOnsite', []], ['startNode', ['kickoff']],
+    ['confirmOnsite', []], ['startNode', ['kickoff']], ['createContract', []],
     ['toggleWorkItem', ['kickoff', 'site']], ['orderPurchase', ['mat-paint']], ['acceptBuild', [{ by: 'x' }]]
   ];
   for (const p of probes) {

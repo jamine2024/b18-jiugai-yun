@@ -140,7 +140,8 @@ function analyze(storageJson) {
       appointment: s.appointment ? {
         code: s.appointment.code || '', status: s.appointment.status || 'pending',
         date: s.appointment.date || '', slot: s.appointment.slot || '',
-        address: s.appointment.address || '', contact: s.appointment.contact || ''
+        address: s.appointment.address || '', contact: s.appointment.contact || '',
+        assignee: s.appointment.assignee || '', assigneeRole: s.appointment.assigneeRole || ''
       } : null,
       contract: s.contract ? { code: s.contract.code, status: s.contract.status, amount: s.contract.amount, days: s.contract.days, hasA: !!s.contract.signA, hasB: !!s.contract.signB } : null,
       onsiteConfirmed: s.onsiteConfirmed === true,

@@ -1,4 +1,4 @@
-/* 旧改云 · B18 v1.7 管理系统（admin.html）
+/* 旧改云 · B18 v1.8 管理系统（admin.html）
    纯静态页面 + 同源 /api/*：登录态是 HttpOnly Cookie，只有独立员工账号（sales / manager / admin）能登录；
    客户系统是免登录的共用访客，不在管理系统登录。按钮的 disabled 只是界面提示，
    真正的权限由服务端 /api/actions（员工）/ /api/guest/sync（访客）用同一套 roles.js 复核（越权返回 403）。 */
@@ -20,7 +20,7 @@
   ];
   // 与 assets/js/roles.js 的 ACTIONS 对齐（管理端只放「乙方签字」，甲方签字在客户系统）。
   var CAN = {
-    confirmAppointment: ['sales'],
+    confirmAppointment: ['sales', 'admin'],
     createContract: ['sales'],
     signContract: ['sales'],
     confirmOnsite: ['manager'],
@@ -49,11 +49,20 @@
   };
   var PURCHASE_LABEL = { todo: '待下单', ordered: '已下单', arrived: '已到货', accepted: '已验收入场' };
   var NODE_LABEL = { todo: '未开始', doing: '施工中', done: '已完成' };
+  // v1.8：预约详情里把预约屏存的稳定 id 翻成中文（与 assets/js/screens/appointment.js 的选项一致）。
+  var HOUSE_TYPE_LABEL = { living: '客厅墙面翻新', whole: '整屋翻新', kitchen: '厨房局部', bath: '卫生间局部', other: '其他' };
+  var RESIDENTS_LABEL = { yes: '有人居住', no: '空置', sometimes: '偶尔居住' };
+  var DEADLINE_LABEL = { friday: '周五前', twoweeks: '两周内', flexible: '时间灵活' };
+  var PREP_LABEL = {
+    floor: '给木地板铺好保护垫（或收起易刮蹭物品）', passage: '清出门口到墙边的通道', belongings: '收好易碎与贵重物品',
+    window: '拍下窗边起皮的位置，方便现场对照', contact: '保持电话畅通，留意上门时段'
+  };
   // 权限矩阵是静态说明；真实判定在 roles.js（客户系统）与服务端 /api/actions。
   var MATRIX = [
     ['咨询、改造范围、风格配色、暂估单、下单', '✓', '—', '—', '—'],
     ['提交 / 取消预约、预约准备', '✓', '—', '—', '—'],
-    ['确定预约（再次确认）', '—', '✓', '—', '—'],
+    ['确定预约（再次确认）', '—', '✓', '—', '✓'],
+    ['安排 / 改派上门人员', '—', '✓', '—', '✓'],
     ['现场核查确认（信息 / 核查表 / 实测 / 整改 / 双方签字）', '—', '—', '✓', '—'],
     ['合同甲方签字', '✓', '—', '—', '—'],
     ['生成合同、合同乙方签字', '—', '✓', '—', '—'],
@@ -70,6 +79,7 @@
     orders: [], summary: null, events: [],
     detail: null, detailError: '',
     accounts: null, accountsError: '',
+    staff: [], staffError: '',
     loaded: false, busy: false
   };
 
@@ -162,7 +172,7 @@
   function logout() {
     call('POST', '/api/auth/logout', {}).then(function () {
       S.user = null; S.detail = null; S.detailId = 0; S.accounts = null; S.accountsError = '';
-      S.orders = []; S.events = []; S.summary = null; S.loaded = false;
+      S.orders = []; S.events = []; S.summary = null; S.staff = []; S.staffError = ''; S.loaded = false;
       if (location.hash) history.replaceState(null, '', location.pathname + location.search);
       renderLogin('');
     });
@@ -188,10 +198,13 @@
 
   /* ---------- 数据加载 ---------- */
   function loadAll() {
-    return Promise.all([call('GET', '/api/summary'), call('GET', '/api/events')]).then(function (rs) {
-      if (rs[0].status === 401 || rs[1].status === 401) { handleExpired(); return false; }
+    return Promise.all([call('GET', '/api/summary'), call('GET', '/api/events'), call('GET', '/api/staff')]).then(function (rs) {
+      if (rs[0].status === 401 || rs[1].status === 401 || rs[2].status === 401) { handleExpired(); return false; }
       if (rs[0].status === 200 && rs[0].body.ok) { S.summary = rs[0].body.summary || {}; S.orders = rs[0].body.orders || []; }
       if (rs[1].status === 200 && rs[1].body.ok) { S.events = rs[1].body.events || []; }
+      // v1.8：上门人员候选（工程管家 / 装修业务员），给预约详情的派工下拉用
+      if (rs[2].status === 200 && rs[2].body.ok) { S.staff = rs[2].body.staff || []; S.staffError = ''; }
+      else { S.staff = []; S.staffError = (rs[2].body && rs[2].body.error) || '无法读取上门人员。'; }
       S.loaded = true;
       return true;
     });
@@ -206,7 +219,7 @@
         S.detail = { id: r.body.id, state: r.body.state, summary: r.body.summary || null };
         S.detailError = '';
       }
-      if (S.view === 'sites' && S.detailId === id && S.user) render();
+      if ((S.view === 'sites' || S.view === 'appointments') && S.detailId === id && S.user) render();
     });
   }
 
@@ -219,14 +232,14 @@
     });
   }
 
-  /* ---------- 路由：#/dashboard · #/appointments · #/contracts · #/sites · #/sites/<id> · #/materials · #/accounts ---------- */
+  /* ---------- 路由：#/dashboard · #/appointments[/<id>] · #/contracts · #/sites[/<id>] · #/materials · #/accounts ---------- */
   function parseRoute() {
     var h = String(location.hash || '').replace(/^#\/?/, '');
     var parts = h.split('/');
     var view = parts[0] || 'dashboard';
     var known = NAV.map(function (n) { return n.id; });
     if (known.indexOf(view) < 0) view = 'dashboard';
-    var id = view === 'sites' && parts[1] ? Number(parts[1]) || 0 : 0;
+    var id = (view === 'sites' || view === 'appointments') && parts[1] ? Number(parts[1]) || 0 : 0;
     return { view: view, id: id };
   }
 
@@ -235,7 +248,7 @@
     var r = parseRoute();
     S.view = r.view;
     S.detailId = r.id;
-    if (r.view === 'sites' && r.id) {
+    if ((r.view === 'sites' || r.view === 'appointments') && r.id) {
       if (S.detail && S.detail.id !== r.id) S.detail = null;
       S.detailError = '';
       render();
@@ -257,7 +270,7 @@
   function refresh() {
     return loadAll().then(function (ok) {
       if (!ok) return undefined;
-      if (S.view === 'sites' && S.detailId) return loadDetail(S.detailId).then(function () { if (S.user) render(); });
+      if ((S.view === 'sites' || S.view === 'appointments') && S.detailId) return loadDetail(S.detailId).then(function () { if (S.user) render(); });
       if (S.user) render();
       return undefined;
     });
@@ -289,7 +302,19 @@
     var itemId = btn.getAttribute('data-item') || '';
     var pid = btn.getAttribute('data-purchase') || '';
     if (!id) return;
-    if (action === 'confirmAppointment') { runAction(id, 'confirmAppointment', [], '已确定预约，等待工程管家上门核查。'); return; }
+    if (action === 'confirmAppointment') {
+      // v1.8：预约详情页里必须选中上门人员（下拉 value = 角色|姓名），连同当前登录人姓名一起交给服务端
+      var sel = document.getElementById('admin-appt-assignee');
+      var raw = sel ? String(sel.value || '') : '';
+      var cut = raw.indexOf('|');
+      var roleVal = cut > 0 ? raw.slice(0, cut) : '';
+      var nameVal = cut > 0 ? raw.slice(cut + 1) : '';
+      if (!roleVal || !nameVal) { toast('请选择上门人员。', 'error'); if (sel) sel.focus(); return; }
+      var curAppt = (S.detail && S.detail.state && S.detail.state.appointment) || null;
+      var wasConfirmed = !!(curAppt && curAppt.status === 'confirmed');
+      runAction(id, 'confirmAppointment', [{ name: S.user.name, assignee: nameVal, assigneeRole: roleVal }], (wasConfirmed ? '已安排上门人员：' : '已确定预约并安排上门：') + nameVal + (roleVal === 'manager' ? '（工程管家）' : '（装修业务员）'));
+      return;
+    }
     if (action === 'createContract') { runAction(id, 'createContract', [], '合同已生成。'); return; }
     if (action === 'signContract') { runAction(id, 'signContract', ['sales', { name: S.user.name }], '乙方已签字。'); return; }
     if (action === 'confirmOnsite') { runAction(id, 'confirmOnsite', [], '现场核查已确认，可生成合同。'); return; }
@@ -354,7 +379,7 @@
   function dashboardHtml() {
     var s = S.summary || {};
     var kpis = '<div class="admin-kpis">' +
-      kpi('待确认预约', s.pendingAppointments || 0, '由装修业务员确认', s.pendingAppointments ? 'is-warn' : '') +
+      kpi('待确认预约', s.pendingAppointments || 0, '由装修业务员 / 管理员确认并安排上门', s.pendingAppointments ? 'is-warn' : '') +
       kpi('待签合同', s.pendingContracts || 0, '现场确认后生成并签署') +
       kpi('在建工地', s.inProgress || 0, '合同生效后进入施工') +
       kpi('已验收', s.accepted || 0, '竣工验收完成') +
@@ -365,8 +390,10 @@
     S.orders.forEach(function (o) {
       var a = o.appointment;
       if (!o.onsiteConfirmed) {
-        if (a && a.status === 'confirmed') {
-          todos.push({ tag: '待现场核查', tone: 'is-brand', who: o.customer, text: '预约已确定 · ' + (a.date || '') + ' ' + (a.slot || ''), href: '#/sites/' + o.id, link: '去核查' });
+        if (a && a.status === 'confirmed' && !a.assignee) {
+          todos.push({ tag: '待安排上门', tone: 'is-pending', who: o.customer, text: '预约已确定 · ' + (a.date || '') + ' ' + (a.slot || '') + ' · 待安排上门人员', href: '#/appointments/' + o.id, link: '去安排' });
+        } else if (a && a.status === 'confirmed') {
+          todos.push({ tag: '待现场核查', tone: 'is-brand', who: o.customer, text: '预约已确定 · ' + (a.date || '') + ' ' + (a.slot || '') + ' · 上门：' + (a.assignee || '') + (a.assigneeRole ? '（' + roleName(a.assigneeRole) + '）' : ''), href: '#/sites/' + o.id, link: '去核查' });
         } else if (a) {
           todos.push({ tag: '预约待确认', tone: 'is-pending', who: o.customer, text: (a.date || '') + ' ' + (a.slot || '') + ' · ' + (a.address || ''), href: '#/appointments', link: '去确认' });
         }
@@ -396,37 +423,144 @@
   }
 
   /* ---------- 预约确认 ---------- */
+  function appointmentAssigneeText(o) {
+    var a = o.appointment;
+    if (!a) return '—';
+    if (a.assignee) return esc(a.assignee) + (a.assigneeRole ? ' · ' + esc(roleName(a.assigneeRole)) : '');
+    if (o.onsiteConfirmed || a.status === 'confirmed') return '<span class="admin-muted">待安排</span>';
+    return '—';
+  }
+
+  function appointmentStatusBadge(o) {
+    var a = o.appointment;
+    if (!a) return '<span class="admin-badge">未提交预约</span>';
+    if (o.onsiteConfirmed) return '<span class="admin-badge is-ok">已上门核查</span>';
+    if (a.status === 'confirmed') return '<span class="admin-badge is-brand">已确定预约 · 待现场核查</span>';
+    return '<span class="admin-badge is-pending">待确认</span>';
+  }
+
+  function houseTypeName(v) { return HOUSE_TYPE_LABEL[v] || v || '—'; }
+  function residentsName(v) { return RESIDENTS_LABEL[v] || v || '—'; }
+  function deadlineName(v) { return DEADLINE_LABEL[v] || v || '—'; }
+
   function appointmentsHtml() {
     var rows = S.orders.map(function (o) {
       var a = o.appointment;
-      var status = '—';
-      var action = '—';
+      var ops;
       if (!a) {
-        status = '<span class="admin-badge">未提交预约</span>';
+        ops = '<span class="admin-muted">—</span>';
       } else if (o.onsiteConfirmed) {
-        status = '<span class="admin-badge is-ok">已上门核查</span>';
-        action = '<a class="admin-link" href="#/sites/' + o.id + '">查看工地</a>';
+        ops = '<a class="admin-link" href="#/appointments/' + o.id + '">查看详情</a> <a class="admin-link" href="#/sites/' + o.id + '">查看工地</a>';
       } else if (a.status === 'confirmed') {
-        status = '<span class="admin-badge is-brand">已确定预约 · 待现场核查</span>';
-        action = '<a class="admin-link" href="#/sites/' + o.id + '">查看</a> <span class="admin-muted">待工程管家上门核查</span>';
+        ops = '<a class="admin-btn admin-btn-primary admin-btn-sm" href="#/appointments/' + o.id + '">' + (a.assignee ? '查看 · 改派' : '安排上门') + '</a> <a class="admin-link" href="#/sites/' + o.id + '">查看工地</a>';
       } else {
-        status = '<span class="admin-badge is-pending">待确认</span>';
-        action = '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="confirmAppointment" data-id="' + o.id + '"' + dis('confirmAppointment') + '>确定预约</button>';
+        ops = '<a class="admin-btn admin-btn-primary admin-btn-sm" href="#/appointments/' + o.id + '">查看 · 确定预约</a>';
       }
+      var hint = a && !o.onsiteConfirmed && a.status === 'confirmed' && !a.assignee ? ' <span class="admin-muted">待安排上门人员</span>' : '';
       return '<tr data-appt-row="' + o.id + '" data-appt-status="' + esc(!a ? 'none' : (o.onsiteConfirmed ? 'onsite' : a.status)) + '">' +
         '<td>' + esc(o.customer) + '</td>' +
         '<td class="admin-mono">' + esc(a ? (a.code || '—') : '—') + '</td>' +
         '<td>' + esc(a ? ((a.date || '—') + ' ' + (a.slot || '')) : '—') + '</td>' +
         '<td>' + esc(a ? (a.address || '—') : '—') + '</td>' +
         '<td>' + esc(a ? (a.contact || '—') : '—') + '</td>' +
-        '<td>' + status + '</td>' +
-        '<td class="admin-ops">' + action + '</td>' +
+        '<td data-appt-assignee-cell>' + appointmentAssigneeText(o) + '</td>' +
+        '<td>' + appointmentStatusBadge(o) + hint + '</td>' +
+        '<td class="admin-ops">' + ops + '</td>' +
         '</tr>';
     }).join('');
-    return pageHead('预约确认', '客户提交预约后由装修业务员「确定预约」；确定后由工程管家上门核查，再来本系统确认现场核查。') +
-      '<section class="admin-card admin-table-wrap"><table class="admin-table" data-appt-table><thead><tr><th>客户</th><th>预约编号</th><th>预约时间</th><th>地址</th><th>联系人</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="7" class="admin-empty">暂无订单。</td></tr>') +
+    return pageHead('预约确认', '客户提交预约后由装修业务员或管理员「确定预约」并安排上门人员；工程管家上门核查后，再来本系统确认现场核查。') +
+      '<section class="admin-card admin-table-wrap"><table class="admin-table" data-appt-table><thead><tr><th>客户</th><th>预约编号</th><th>预约时间</th><th>地址</th><th>联系人</th><th>上门人员</th><th>状态</th><th>操作</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="8" class="admin-empty">暂无订单。</td></tr>') +
       '</tbody></table></section>';
+  }
+
+  // v1.8：预约详情（#/appointments/<订单id>）——完整预约信息 + 确定预约 / 安排 / 改派上门人员。
+  function appointmentDetailHtml() {
+    var back = '<p class="admin-backline"><a class="admin-link" href="#/appointments">← 返回预约确认</a></p>';
+    if (S.detailError) {
+      return back + '<section class="admin-card"><p class="admin-notice is-error">' + esc(S.detailError) + '</p></section>';
+    }
+    if (!S.detail || S.detail.id !== S.detailId) return back + '<p class="admin-empty">正在加载预约详情…</p>';
+    var st = S.detail.state || {};
+    var id = S.detail.id;
+    var o = findOrder(id) || {};
+    var a = st.appointment;
+    var customer = o.customer || '访客';
+    if (!a) {
+      return back + '<div class="admin-detail-head"><div><h1>预约详情</h1><p>客户「' + esc(customer) + '」还没有提交预约。</p></div></div>' +
+        '<section class="admin-card" data-appt-card="empty"><p class="admin-notice">客户提交预约后，这里会显示完整预约信息，并可确定预约、安排上门人员。</p></section>';
+    }
+    var onsite = st.onsiteConfirmed === true;
+    var badge = onsite ? '<span class="admin-badge is-ok" data-appt-detail-status="onsite">已上门核查</span>'
+      : a.status === 'confirmed' ? '<span class="admin-badge is-brand" data-appt-detail-status="confirmed">已确定预约 · 待现场核查</span>'
+      : '<span class="admin-badge is-pending" data-appt-detail-status="pending">待确认</span>';
+
+    var info = '<dl class="admin-kv">' +
+      '<dt>预约编号</dt><dd class="admin-mono">' + esc(a.code || '—') + '</dd>' +
+      '<dt>上门时间</dt><dd data-appt-detail-time>' + esc((a.date || '—') + ' ' + (a.slot || '')) + '</dd>' +
+      '<dt>上门人员</dt><dd data-appt-detail-assignee>' + appointmentAssigneeText({ appointment: a, onsiteConfirmed: onsite }) + '</dd>' +
+      '<dt>提交时间</dt><dd>' + esc(fmtTime(a.createdAt)) + '</dd>' +
+      '<dt>确定预约</dt><dd>' + (a.status === 'confirmed' ? esc(a.confirmedBy || '—') + ' · ' + esc(fmtTime(a.confirmedAt)) : '<span class="admin-muted">待确认</span>') + '</dd>' +
+      '<dt>安排上门</dt><dd>' + (a.assignee ? esc(a.assignedBy || '—') + ' · ' + esc(fmtTime(a.assignedAt)) : '<span class="admin-muted">未安排</span>') + '</dd>' +
+      '</dl>';
+
+    var areaText = a.area === null || a.area === undefined || a.area === '' ? '<span class="admin-muted">未填</span>' : esc(a.area) + ' 平方米';
+    var prepIds = (st.apptPrep || []).filter(function (x) { return !!PREP_LABEL[x]; });
+    var prepHtml = prepIds.length
+      ? '<ul class="admin-prep-list">' + prepIds.map(function (x) { return '<li>' + esc(PREP_LABEL[x]) + '</li>'; }).join('') + '</ul>'
+      : '<span class="admin-muted">未勾选</span>';
+    var contact = '<dl class="admin-kv">' +
+      '<dt>联系人</dt><dd>' + esc(a.contact || '—') + '</dd>' +
+      '<dt>手机号</dt><dd>' + (a.phone ? esc(a.phone) : '<span class="admin-muted">未填</span>') + '</dd>' +
+      '<dt>上门地址</dt><dd>' + esc(a.address || '—') + '</dd>' +
+      '<dt>备注</dt><dd>' + (a.note ? esc(a.note) : '<span class="admin-muted">无</span>') + '</dd>' +
+      '<dt>房屋类型</dt><dd>' + esc(houseTypeName(a.houseType)) + '</dd>' +
+      '<dt>房屋面积</dt><dd>' + areaText + '</dd>' +
+      '<dt>居住状态</dt><dd>' + esc(residentsName(a.residents)) + '</dd>' +
+      '<dt>木地板</dt><dd>' + (a.keepFloor ? '要保留（现场按原样保护）' : '未要求保留') + '</dd>' +
+      '<dt>期望完工</dt><dd>' + esc(deadlineName(a.deadline)) + '</dd>' +
+      '</dl>' +
+      '<h4 class="admin-subhead">客户勾选的上门前准备</h4>' + prepHtml;
+
+    var dispatch;
+    if (onsite) {
+      dispatch = '<p class="admin-okline"><span class="admin-badge is-ok">已上门核查</span> 现场核查已确认，预约信息只读。</p>';
+    } else if (!can('confirmAppointment')) {
+      dispatch = '<p class="admin-muted">' + esc(why('confirmAppointment')) + '。现场核查请到 <a class="admin-link" href="#/sites/' + id + '">工地详情</a> 操作。</p>';
+    } else {
+      var hasCurrent = false;
+      var opts = S.staff.map(function (stf) {
+        var sel = a.assignee === stf.name && a.assigneeRole === stf.role;
+        if (sel) hasCurrent = true;
+        return '<option value="' + esc(stf.role + '|' + stf.name) + '"' + (sel ? ' selected' : '') + '>' + esc(stf.name + ' · ' + roleName(stf.role)) + '</option>';
+      }).join('');
+      if (a.assignee && !hasCurrent) {
+        opts = '<option value="' + esc((a.assigneeRole || 'manager') + '|' + a.assignee) + '" selected>' + esc(a.assignee + (a.assigneeRole ? ' · ' + roleName(a.assigneeRole) : '')) + '</option>' + opts;
+      }
+      var noStaff = !S.staff.length;
+      var label = a.status !== 'confirmed' ? '确定预约并安排上门' : (a.assignee ? '改派上门人员' : '安排上门人员');
+      var disAttr = (S.busy || noStaff) ? ' disabled' : '';
+      var title = noStaff ? ' title="暂无可派工人员（需员工账号里的工程管家或装修业务员）"' : '';
+      dispatch = (S.staffError ? '<p class="admin-notice is-error">' + esc(S.staffError) + '</p>' : '') +
+        '<div class="admin-form-row admin-appt-dispatch">' +
+          '<label class="admin-field admin-field-inline" for="admin-appt-assignee">上门人员（工程管家 / 装修业务员）' +
+            '<select class="admin-input" id="admin-appt-assignee" data-appt-assignee' + disAttr + title + '>' + (opts || '<option value="">暂无可派工人员</option>') + '</select>' +
+          '</label>' +
+          '<button type="button" class="admin-btn admin-btn-primary" data-action="confirmAppointment" data-id="' + id + '"' + disAttr + title + '>' + label + '</button>' +
+        '</div>' +
+        '<p class="admin-muted">' + (a.status !== 'confirmed'
+          ? '确定预约后状态变为「已确定预约 · 待现场核查」，由选中的上门人员上门；现场核查确认仍由工程管家在系统登记。'
+          : '现场核查确认前可以改派上门人员；现场核查确认仍由工程管家在系统登记。') + '</p>';
+    }
+
+    return back +
+      '<div class="admin-detail-head"><div><h1>预约详情 <span class="admin-detail-code">' + esc(a.code || '') + '</span></h1>' +
+      '<p>客户：' + esc(customer) + ' · 流程阶段：' + esc(STEP_LABEL[st.step] || st.step || '—') + '</p></div>' + badge + '</div>' +
+      '<div class="admin-detail-grid">' +
+        '<section class="admin-card" data-appt-card="info"><h3>预约信息</h3>' + info + '</section>' +
+        '<section class="admin-card" data-appt-card="contact"><h3>联系与地址</h3>' + contact + '</section>' +
+      '</div>' +
+      '<section class="admin-card" data-appt-card="dispatch"><h3>预约处理</h3>' + dispatch + '</section>';
   }
 
   /* ---------- 合同签订 ---------- */
@@ -543,7 +677,7 @@
     }).join('');
     return '<section class="admin-card admin-table-wrap"><h3>角色权限矩阵</h3>' +
       '<table class="admin-table admin-matrix" data-role-matrix><thead>' + head + '</thead><tbody>' + body + '</tbody></table>' +
-      '<p class="admin-muted">管理员在管理系统里只读查看汇总与账号；业务动作由装修业务员 / 工程管家完成，服务端 /api/actions 会按登录角色复核。访客在客户系统免登录下单、预约与签合同甲方，动作走 /api/guest/sync，按「客户」角色复核。</p></section>';
+      '<p class="admin-muted">管理员只读查看汇总、成本与账号，另可「确定预约」并安排 / 改派上门人员；其余业务动作由装修业务员 / 工程管家完成，服务端 /api/actions 会按登录角色复核。访客在客户系统免登录下单、预约与签合同甲方，动作走 /api/guest/sync，按「客户」角色复核。</p></section>';
   }
 
   function accountsHtml() {
@@ -624,7 +758,7 @@
       var hint;
       if (!appt) hint = '客户还没有提交预约，无法进行现场核查。';
       else if (appt.status !== 'confirmed') hint = '预约已提交但还未由装修业务员确定（' + (appt.date || '') + ' ' + (appt.slot || '') + '）。确定预约后再上门核查。';
-      else hint = '预约已确定（' + (appt.date || '') + ' ' + (appt.slot || '') + '），请工程管家上门核查后确认。现场核查确认后才会生成施工单与合同。';
+      else hint = '预约已确定（' + (appt.date || '') + ' ' + (appt.slot || '') + (appt.assignee ? ' · 上门人员：' + appt.assignee + (appt.assigneeRole ? '（' + roleName(appt.assigneeRole) + '）' : '') : ' · 上门人员待安排') + '），请工程管家上门核查后确认。现场核查确认后才会生成施工单与合同。';
       onsite = '<p class="admin-muted">' + esc(hint) + '</p>' +
         '<button type="button" class="admin-btn admin-btn-primary" data-action="confirmOnsite" data-id="' + id + '"' + dis('confirmOnsite') + '>确认现场核查</button>';
     }
@@ -778,7 +912,7 @@
 
   /* ---------- 渲染 ---------- */
   function viewHtml() {
-    if (S.view === 'appointments') return appointmentsHtml();
+    if (S.view === 'appointments') return S.detailId ? appointmentDetailHtml() : appointmentsHtml();
     if (S.view === 'contracts') return contractsHtml();
     if (S.view === 'sites') return S.detailId ? detailHtml() : sitesHtml();
     if (S.view === 'materials') return materialsHtml();

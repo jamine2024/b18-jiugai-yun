@@ -1,14 +1,22 @@
 # 旧改云 · 免拆翻新在线估价
 
-B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v1.7 改了四件事：局部改（整间重做 / 只改一部分）不再经过「风格配色」屏、生成清单后直达暂估单（整屋全改与官方样例照旧先选风格配色）；暂估单明细右侧的数量 / 单位 / 单价 / 小计 / 状态改为向下对齐到第二行的备注输入框；预约表单把「上门时段」并入日期成为一块「上门时间」，手机号单独一行；后端管理系统只保留独立员工账号（装修业务员 / 工程管家 / 管理员），客户系统改为免登录的共用「访客」，不再有 customer / 王女士 这个单独用户。v1.6 的合同签订屏、12 道标准工序（55 个施工项）、角色权限、Node 后端与管理系统，v1.5 的全屏「← 上一步 / ↺ 回退」与现场核查、施工进度扩展，v1.4 的采购 → 进场 → 节点 → 进度，v1.3 的改造范围，v1.2 的可扩展配色库 / 项目库 / 模板与全行可编辑暂估单全部保留。
+B18 命题「旧房免拆翻新在线服务」的可在线体验网页原型。v1.8 把管理系统「预约确认」补完整：预约列表可进入预约详情（`#/appointments/<订单id>`）查看手机号 / 备注 / 房屋情况 / 上门前准备等完整信息；装修业务员与管理员都能「确定预约」并安排 / 改派上门人员（工程管家张工 · 装修业务员李顾问，现场核查确认前可改派，现场核查确认仍由工程管家登记）。v1.7 改了四件事：局部改（整间重做 / 只改一部分）不再经过「风格配色」屏、生成清单后直达暂估单（整屋全改与官方样例照旧先选风格配色）；暂估单明细右侧的数量 / 单位 / 单价 / 小计 / 状态改为向下对齐到第二行的备注输入框；预约表单把「上门时段」并入日期成为一块「上门时间」，手机号单独一行；后端管理系统只保留独立员工账号（装修业务员 / 工程管家 / 管理员），客户系统改为免登录的共用「访客」，不再有 customer / 王女士 这个单独用户。v1.6 的合同签订屏、12 道标准工序（55 个施工项）、角色权限、Node 后端与管理系统，v1.5 的全屏「← 上一步 / ↺ 回退」与现场核查、施工进度扩展，v1.4 的采购 → 进场 → 节点 → 进度，v1.3 的改造范围，v1.2 的可扩展配色库 / 项目库 / 模板与全行可编辑暂估单全部保留。
 
 **在线体验：** https://jamine2024.github.io/b18-jiugai-yun/  
 **仓库：** https://github.com/jamine2024/b18-jiugai-yun  
 **一页落地说明：** [`docs/one-page.html`](docs/one-page.html)  
 **3 分钟备份视频：** [`deliverables/b18-demo-3min.mp4`](deliverables/b18-demo-3min.mp4)  
-**版本标签：** `v1.7`（`v1.6` / `v1.5` / `v1.4` / `v1.3` / `v1.2` / `v1.1` / `v1.0` 保留历史版本）
+**版本标签：** `v1.8`（`v1.7` / `v1.6` / `v1.5` / `v1.4` / `v1.3` / `v1.2` / `v1.1` / `v1.0` 保留历史版本）
 
 > 官方样例之外的颜色、项目、模板均为演示选项，不是企业真实报价或服务清单。
+
+## v1.8 有什么
+
+- **预约详情（#/appointments/<订单id>）**：管理系统「预约确认」列表新增「上门人员」列与预约详情入口（待确认「查看 · 确定预约」、已确认「查看 · 改派 / 安排上门」、已上门核查「查看详情 + 查看工地」）。详情页展示完整预约信息：预约编号、状态（待确认 / 已确定预约 · 待现场核查 / 已上门核查）、上门时间、上门人员、提交时间、确定预约（人 + 时间）、安排上门（人 + 时间）；联系人、手机号、上门地址、备注；房屋类型、房屋面积、居住状态、是否保留木地板、期望完工；客户勾选的上门前准备清单（旧数据缺省显示「未填 / 未勾选」）。
+- **确定预约 + 安排 / 改派上门人员**：`confirmAppointment(payload)` 接受 `{ name?, assignee?, assigneeRole? }`——未确认时写 `confirmed / confirmedAt / confirmedBy`，同时可写 `assignee / assigneeRole / assignedAt / assignedBy`；已确认后再次调用可改派（现场核查确认前）；无参调用保持旧行为（只确认，上门人员待安排）。`assignee` 必须非空且 ≤30 字，`assigneeRole` 只允许 `manager` / `sales`，非法入参返回 `ok:false` 且不改状态；重复同一安排幂等。
+- **角色**：`confirmAppointment` 允许「装修业务员 或 管理员」——管理员可确定预约并安排 / 改派上门人员，其余业务动作（生成合同、现场确认、施工、验收等）仍只读；工程管家不能确定预约或派工（现场核查确认仍由工程管家）。权限矩阵新增「安排 / 改派上门人员」行。
+- **接口**：新增 `GET /api/staff`（员工登录后读取可派工人员 `[{ username, role, name }]`，工程管家在前、装修业务员其次，不含管理员 / 访客）；`/api/summary` 的 `appointment` 摘要增加 `assignee / assigneeRole`；`/api/health`、前端与 `package.json` 版本 1.8.0；`state.version` 仍为 5。
+- **测试**：`tests/calc.test.js` 82 组 / 1778 条断言；`tests/api.test.js` 11 组 / 416 条断言；`tests/e2e.mjs` 471 条检查；`tests/admin.e2e.mjs` 104 条检查。
 
 ## v1.7 有什么
 
@@ -207,19 +215,19 @@ assets/js/workspace.js        方案模板 + 变更记录抽屉
 assets/js/ui.js               esc / money / when / toast
 assets/js/router.js / app.js  hash 路由、步骤条、角色条、屏渲染、全局提示条
 assets/js/screens/*.js        八个屏模块（render(root, api)）：scope / onsite / contract（合同：草稿预览 / 生成 / 双方签字 / 已生效）/ build（采购 · 进场 / 施工节点 + 施工项 / 进度 + 甘特 / S 曲线 / 日报 / 材料 / 成本 / 验收）
-assets/js/admin.js            管理系统（vanilla，无依赖）：登录、6 个页签、按钮按角色禁用、动作走 /api/actions
+assets/js/admin.js            管理系统（vanilla，无依赖）：登录、6 个页签、预约详情（#/appointments/<id>）与派工、按钮按角色禁用、动作走 /api/actions
 server/server.js              演示后端入口：静态托管仓库根目录 + /api/*（PORT / HOST / B18_DB）
 server/db.js                  node:sqlite：users / sessions / orders / events 四张表
 server/auth.js                sha256(salt:密码)、HttpOnly 会话 Cookie（7 天）
 server/seed.js                独立员工账号（sales / manager / admin，密码 b18demo）+ 共用访客 guest（不可登录）+ 访客预置空订单；v1.6 旧客户账号迁移
 server/engine.js              node:vm 同构引擎：加载前端 roles / catalog / contract / data / calc / store / actions；runAction / normalize / analyze / can / deny
-server/api.js                 /api/health · /api/guest/{state,sync,actions} · /api/auth/{login,logout,me} · /api/actions · /api/orders[/:id] · /api/summary · /api/accounts · /api/events
+server/api.js                 /api/health · /api/guest/{state,sync,actions} · /api/auth/{login,logout,me} · /api/actions · /api/orders[/:id] · /api/summary · /api/staff · /api/accounts · /api/events
 assets/img/room-<id>.webp     16 张配色示意 + room-base.jpg + favicon
 tools/build-colors.py         从底图批量生成 16 张配色 webp
-tests/calc.test.js            纯 Node 数据/状态/角色断言（1717 条 / 80 组）
-tests/api.test.js             纯 Node 后端 API 断言（383 条 / 11 组，临时 SQLite）
+tests/calc.test.js            纯 Node 数据/状态/角色断言（1778 条 / 82 组）
+tests/api.test.js             纯 Node 后端 API 断言（416 条 / 11 组，临时 SQLite）
 tests/e2e.mjs                 Chrome headless + CDP 客户系统全链路验收（471 条，file:// 本地模式）
-tests/admin.e2e.mjs           Chrome headless + CDP 管理系统 + 客户系统联机模式验收（79 条，真后端 + 临时 SQLite）
+tests/admin.e2e.mjs           Chrome headless + CDP 管理系统（含预约详情 / 派工）+ 客户系统联机模式验收（104 条，真后端 + 临时 SQLite）
 tests/acceptance.md           总控验收记录
 docs/one-page.html            一页落地说明（可打印）
 docs/backend.md               演示后端说明：接口 / 表 / 角色矩阵 / 同构引擎 / 双模式
@@ -230,12 +238,20 @@ deliverables/b18-demo-3min.mp4 3 分钟演示视频（v1.1 重录）
 ## 测试与验收
 
 ```powershell
-node tests/calc.test.js         # 数据 / 状态 / 角色（80 组 / 1717 条断言）
-node tests/api.test.js          # 演示后端 API（11 组 / 383 条断言）
+node tests/calc.test.js         # 数据 / 状态 / 角色（82 组 / 1778 条断言）
+node tests/api.test.js          # 演示后端 API（11 组 / 416 条断言）
 node tests/e2e.mjs              # 客户系统全链路（471 条检查，file:// 本地模式）
-node tests/admin.e2e.mjs        # 管理系统 + 客户系统联机模式（79 条检查，真后端 + Chrome headless）
+node tests/admin.e2e.mjs        # 管理系统（含预约详情 / 派工）+ 客户系统联机模式（104 条检查，真后端 + Chrome headless）
 # 或：npm test · npm run test:api · npm run test:e2e · npm run test:admin
 ```
+
+2026-12-28 实测（v1.8）：
+
+- `tests/calc.test.js`：**82 组、1778 条断言全部通过**（v1.7 的 80 组基础上新增 2 组：`confirmAppointment(payload)` 无参兼容 / 一次确认 + 安排 / 改派 / 幂等 / 非法入参拒绝 / 改约清空安排；管理员一次确认 + 安排、工程管家越权文案「装修业务员 或 管理员」、`cleanAppointment` 白名单与旧数据缺省、补安排不改原确认时间）。
+- `tests/api.test.js`：**11 组、416 条断言全部通过**（`/api/staff` 401 / 排序 / 不含管理员与访客 / 不含密码；管理员调 `confirmAppointment` 一次确认并安排张工、业务员改派李顾问、重复安排幂等、非法角色与空姓名不改库、工程管家 403、`/api/summary` 带出 `assignee / assigneeRole`、管理员只读探针去除 confirmAppointment、健康检查 1.8.0）。
+- `tests/e2e.mjs`：**471 条检查全部通过**（本地 file:// 本地演示模式既有流程不变：预约屏业务员「确定预约」无参调用仍可用）。
+- `tests/admin.e2e.mjs`：**104 条检查全部通过**（业务员从列表进入预约详情 → 手机号 / 备注 / 房屋类型 / 面积 / 居住状态 / 期望完工 / 木地板 / 上门前准备全部可见 → 下拉默认张工（工程管家）→「确定预约并安排上门」→ 详情与列表显示张工 · 工程管家；管理员登录同一详情可「改派上门人员」为李顾问（装修业务员）并显示安排人管理员；375px 预约详情无横向溢出；权限矩阵含「安排 / 改派上门人员」；账号表仍 3 个员工；控制台零错误、无外部请求）。
+- 线上地址同脚本验收：见 `tests/acceptance.md`。
 
 2026-12-28 实测（v1.7）：
 
@@ -287,6 +303,7 @@ node tests/admin.e2e.mjs        # 管理系统 + 客户系统联机模式（79 �
 - **双模式（v1.6，v1.7 改为访客）**：`assets/js/api.js` 只在 `http(s)` 下探测 `/api/health`（1.5s 超时），不可达即本地演示模式（零请求，file:// 可用）；可达则免登录载入共用访客订单（`GET /api/guest/state`）→ 每个动作成功后 150ms 防抖 `POST /api/guest/sync`（403 时 toast + 重新拉取访客状态）；管理系统所有动作直接 `POST /api/actions` 由服务端按员工角色执行。
 - **局部改跳过风格配色（v1.7）**：`B18.isPartialScope(state)` = `templateId === 'scope' && scope.kind === 'partial'`；`B18.screensFor(state)` 在局部改下过滤掉 `design` 屏，步骤条 / 上一步 / 完成态（按 `STEP_ORDER` 排名比较）都按它取；`generateEstimate()` 只对非局部改要求已选 `scheme`；`styleId / scheme` 偏好不因切局部改而清空，只是不校验、不渲染。手输 `#/design` 在 `app.js` 里重定向到 `#/quote`。
 - **访客与员工账号分离（v1.7）**：`roles.js` 的 `customer` 角色不变（动作白名单照旧），变的是「谁在用它」——客户系统固定以共用访客 `guest`（`role = 'customer'`）的身份免登录操作同一份订单（`users` 表里一行不可登录的占位账号，`seed` 负责创建 / 把 v1.6 的 `customer` 行原地迁移）；管理系统只认 `sales / manager / admin` 三个员工账号（`auth.STAFF_ROLES`），`/api/auth/login` 与 `userByToken` 都拒绝非员工；访客接口 `/api/guest/*` 不读 Cookie，一律按 `customer` 角色走 `engine.can`（所以拿着员工 Cookie 打访客接口也提不了权），`/api/guest/sync` 只做角色复核 + `normalize`，`/api/guest/actions` 走服务端 `engine.runAction`。
+- **预约派工是记录不是权限（v1.8）**：`appointment.assignee / assigneeRole / assignedAt / assignedBy` 只记录谁上门与谁安排的；`confirmAppointment(payload)` 一次可同时完成确认与安排，`name` 写入 `confirmedBy / assignedBy`（无参仍回落「装修业务员」）；`roles.js` 把 `confirmAppointment` 允许角色改为 `['sales','admin']`，服务端 `/api/staff` 给派工下拉提供候选（`manager` 在前、`sales` 其次），`engine.analyze` 的 `appointment` 摘要带出 `assignee / assigneeRole`；现场核查确认 `confirmOnsite` 仍只允许工程管家，且不会被派工对象影响。
 - **回退整份快照（v1.5）**：`B18.store.patch / replace` 在写入前把当前状态深拷贝入栈（同 coalesce 键 8 秒内合并），`undo()` 弹栈整份还原并重新 normalize —— 所以 step 可回退、onsiteConfirmed 可还原、施工单可撤销；栈存 `<STORAGE_KEY>.undo`，不做 redo。
 - **进度是派生的（v1.5）**：`pct = round(Σ node.pct / 节点数)`，节点 pct 只在 doing 时取 0–99 的填报值（done = 100），没填报时与 v1.4 的 done / total 完全一致；甘特 / S 曲线 / 延期 / 成本全部在 `calc.build.view` 里派生，不写存储。
 - **成本不编价（v1.5）**：人材机单价全由使用者填写，留空 = 不计成本并列入「未填单价」；预算取下单金额，不改写。

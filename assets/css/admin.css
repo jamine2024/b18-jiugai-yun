@@ -1,4 +1,4 @@
-/* 旧改云 · B18 v1.6 管理系统样式（配 base.css 的配色变量；不依赖任何第三方库） */
+/* 旧改云 · B18 v1.8 管理系统样式（配 base.css 的配色变量；不依赖任何第三方库） */
 .admin-body { background: var(--bg); }
 
 /* ---------- 顶栏 ---------- */
@@ -100,6 +100,12 @@
 .admin-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .admin-pays { display: flex; flex-wrap: wrap; gap: 6px; }
 .admin-pay { display: inline-flex; padding: 2px 9px; border-radius: 8px; background: var(--paper-2); border: 1px solid var(--line); font-size: 12.5px; white-space: nowrap; }
+/* v1.8：预约详情（返回链接 / 分组小标题 / 上门前准备 / 派工表单） */
+.admin-backline { margin: 0; }
+.admin-subhead { margin: 14px 0 6px; font-size: 13.5px; color: var(--ink-2); }
+.admin-prep-list { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--ink-2); line-height: 1.8; }
+.admin-appt-dispatch { margin: 2px 0 10px; }
+.admin-appt-dispatch .admin-field { flex: 1 1 240px; max-width: 380px; }
 .admin-details { margin-top: 12px; }
 .admin-details summary { cursor: pointer; color: var(--brand-600); font-size: 13.5px; }
 .admin-details .admin-table-wrap { margin-top: 8px; }

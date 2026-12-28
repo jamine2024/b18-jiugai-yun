@@ -47,7 +47,12 @@
       createdAt: Number(a.createdAt) || 0,
       status: a.status === 'confirmed' ? 'confirmed' : 'pending',
       confirmedAt: Number(a.confirmedAt) || 0,
-      confirmedBy: text(a.confirmedBy, 30)
+      confirmedBy: text(a.confirmedBy, 30),
+      // v1.8：上门人员安排（旧数据缺省为空 = 待安排）
+      assignee: text(a.assignee, 30),
+      assigneeRole: a.assigneeRole === 'manager' || a.assigneeRole === 'sales' ? a.assigneeRole : '',
+      assignedAt: Number(a.assignedAt) || 0,
+      assignedBy: text(a.assignedBy, 30)
     };
     return out.date || out.slot || out.address || out.contact ? out : null;
   }

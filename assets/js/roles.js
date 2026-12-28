@@ -18,7 +18,7 @@
     switchTemplate: ['customer'], restoreOfficialSample: ['customer'], addLibraryItem: ['customer'],
     updateItem: ['customer'], updateCustomItem: ['customer'], resetOfficialItem: ['customer'], removeCustomItem: ['customer'],
     placeOrder: ['customer'], bookAppointment: ['customer'], cancelAppointment: ['customer'], toggleApptPrep: ['customer'],
-    confirmAppointment: ['sales'], createContract: ['sales'],
+    confirmAppointment: ['sales', 'admin'], createContract: ['sales'],
     signContract: ['customer', 'sales'],
     confirmOnsite: ['manager'], setOnsiteInfo: ['manager'], setOnsiteCheck: ['manager'],
     addSiteMeasure: ['manager'], removeSiteMeasure: ['manager'], addSiteIssue: ['manager'], setSiteIssueStatus: ['manager'], removeSiteIssue: ['manager'], setOnsiteSign: ['manager'],

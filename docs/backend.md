@@ -1,4 +1,4 @@
-# 旧改云 v1.7 · 演示后端与管理系统说明
+# 旧改云 v1.8 · 演示后端与管理系统说明
 
 演示后端在 `server/`，零 npm 依赖，需要 **Node ≥ 22.5**（`node:sqlite`）。它同时托管仓库根目录的静态文件和 `/api/*`：
 
@@ -17,9 +17,9 @@ node server/server.js        # 或 npm start
 
 | 账号 | 姓名 | 角色 | 登录入口 | 能做什么 |
 |---|---|---|---|---|
-| `sales` | 李顾问 | 装修业务员 | 管理系统 `/admin.html` | 确定预约 / 生成合同 / 合同乙方签字；看全部订单、汇总、动态 |
+| `sales` | 李顾问 | 装修业务员 | 管理系统 `/admin.html` | 确定预约 + 安排 / 改派上门人员 / 生成合同 / 合同乙方签字；看全部订单、汇总、动态 |
 | `manager` | 张工 | 工程管家 | 管理系统 `/admin.html` | 现场核查 / 采购 / 12 道工序与施工项 / 进度 / 日报 / 材料 / 单价 / 竣工验收；看全部订单、汇总、动态 |
-| `admin` | 管理员 | 管理员 | 管理系统 `/admin.html` | 只读：汇总、订单、工地详情、材料与成本、动态、员工账号列表 |
+| `admin` | 管理员 | 管理员 | 管理系统 `/admin.html` | 只读：汇总、订单、工地详情、材料与成本、动态、员工账号列表；另可确定预约并安排 / 改派上门人员 |
 | （免登录）`guest` | 访客 | 客户 | 客户系统 `/` | 咨询 → 范围（整屋全改选风格配色，局部改跳过）→ 暂估 → 下单 → 预约提交 → 合同甲方签字 |
 
 `seed(db)` 幂等：
@@ -61,7 +61,7 @@ events  (id, order_id, actor, role, action, at)
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/health` | 匿名：`{ ok:true, name:'b18-jiugai-yun', version:'1.7.0' }`；客户系统 `api.js` 用它判断是否联机 |
+| GET | `/api/health` | 匿名：`{ ok:true, name:'b18-jiugai-yun', version:'1.8.0' }`；客户系统 `api.js` 用它判断是否联机 |
 | GET | `/api/guest/state` | 返回访客共用订单 `{ ok, id, owner:true, code, state, undo:{depth,label} }`；没有订单就建 |
 | POST | `/api/guest/sync` | `{ action, state, undo? }`：客户端本地先算好的完整 state，不需要 `id`（固定写访客订单）。服务端先 `engine.can('customer', action)`（403 + 越权文案），再 `normalize(state)` 后落库并记事件（`guest / customer`）；`undo` 原样保存；返回 `{ ok:true, code }` |
 | POST | `/api/guest/actions` | `{ action, args }`：服务端以 `customer` 角色在访客订单上 `engine.runAction`（服务端权威执行）。角色不允许 403；业务校验失败 HTTP 200 + `{ ok:false, error }`；成功返回 `{ ok:true, result, state, undo, id }` 并写 events |
@@ -73,10 +73,11 @@ events  (id, order_id, actor, role, action, at)
 | POST | `/api/auth/login` | 匿名 | `{ username, password }` → `{ ok, user }` + `Set-Cookie: b18_sid=…`；账号或密码不对、或不是员工账号 → 401 |
 | POST | `/api/auth/logout` | 匿名 | 删除会话 + 清 Cookie（`Max-Age=0`）；旧 Cookie 立刻失效 |
 | GET | `/api/auth/me` | 已登录员工 | `{ ok, user:{ id, username, role, name } }` |
-| POST | `/api/actions` | 已登录员工 | `{ id, action, args }`：服务端权威执行。角色不允许 403；业务校验失败 HTTP 200 + `{ ok:false, error }`；成功返回 `{ ok:true, result, state, undo, id }` 并写 events |
+| POST | `/api/actions` | 已登录员工 | `{ id, action, args }`：服务端权威执行。角色不允许 403；业务校验失败 HTTP 200 + `{ ok:false, error }`；成功返回 `{ ok:true, result, state, undo, id }` 并写 events。v1.8：`confirmAppointment` 的 `args = [{ name, assignee, assigneeRole }]`（见下） |
 | GET | `/api/orders` | 员工 | 全部订单摘要数组（见下） |
 | GET | `/api/orders/:id` | 员工 | `{ ok, id, owner, code, state, undo, summary }` |
 | GET | `/api/summary` | 员工 | `{ ok, summary:{ orders, pendingAppointments, pendingContracts, inProgress, accepted, lateNodes, totalAmount }, orders }` |
+| GET | `/api/staff` | 员工（含管理员） | `{ ok, staff:[{ username, role, name }] }`：可派工的上门人员候选，`role IN ('manager','sales')`，工程管家在前、装修业务员其次（当前 张工、李顾问）；不含管理员 / 访客 / 密码 |
 | GET | `/api/accounts` | 仅 `admin` | `{ ok, accounts:[{ id, username, role, name, created_at }] }`：只有 3 个员工（不含访客、不含 `password_hash` / `salt`）；其他角色 403 |
 | GET | `/api/events` | 员工 | 最近 30 条动态：`{ id, order_id, actor, role, action, at, code }` |
 
@@ -95,6 +96,8 @@ onsiteConfirmed: boolean
 build: { code, pct, done, total, current, late, finishedAt, acceptedAt, purchaseAccepted, purchaseTotal } | null
 cost:  { budget, totalCost, materialCost, laborCost, equipmentCost } | null
 ```
+
+`appointment` 摘要 v1.8 起另带 `assignee` / `assigneeRole`（上门人员姓名与角色，未安排为空串）。
 
 工作台 KPI 口径：`pendingAppointments` = 已提交预约且未确认且未现场确认；`pendingContracts` = 已现场确认且合同未生效；`inProgress` = 合同生效、有施工单、未验收；`accepted` = 已竣工验收；`lateNodes` = 各订单逾期节点数之和；`totalAmount` = 各订单下单金额之和。
 
@@ -118,13 +121,18 @@ assets/js/catalog.js → contract.js → roles.js → data.js → calc.js → st
 | 动作 | 访客（客户角色） | 装修业务员 | 工程管家 | 管理员 |
 |---|---|---|---|---|
 | `selectScheme` `setPrimaryColor` `toggleCompareColor` `toggleFavorite` `selectStyle` `applyScope` `saveConsult` `markLearned` `generateEstimate` `switchTemplate` `restoreOfficialSample` `addLibraryItem` `updateItem` `updateCustomItem` `resetOfficialItem` `removeCustomItem` `placeOrder` `bookAppointment` `cancelAppointment` `toggleApptPrep` | ✓ | — | — | — |
-| `confirmAppointment` `createContract` | — | ✓ | — | — |
+| `confirmAppointment`（确定预约 + 安排 / 改派上门人员） | — | ✓ | — | ✓ |
+| `createContract`（生成合同） | — | ✓ | — | — |
 | `signContract`（`side='owner'` 仅客户且必须 `agree:true`；`side='sales'` 仅业务员） | ✓ | ✓ | — | — |
 | `confirmOnsite` `setOnsiteInfo` `setOnsiteCheck` `addSiteMeasure` `removeSiteMeasure` `addSiteIssue` `setSiteIssueStatus` `removeSiteIssue` `setOnsiteSign` `orderPurchase` `receivePurchase` `acceptPurchase` `startNode` `finishNode` `toggleWorkItem` `addJournal` `reportNodeProgress` `setNodePlan` `addDailyReport` `removeDailyReport` `addMaterialUse` `removeMaterialUse` `setBuildRates` `acceptBuild` | — | — | ✓ | — |
 | `undo` `resetDemo`（未列入 `ACTIONS`，所有角色可用） | ✓ | ✓ | ✓ | ✓ |
 
+v1.8 调整：`confirmAppointment` 允许「装修业务员 或 管理员」（管理员因此可确定预约并安排 / 改派上门人员），其余业务动作管理员仍不在允许列表里（只读）。
+
+`confirmAppointment(payload)`（`assets/js/actions.js`）：`payload = { name?, assignee?, assigneeRole? }`。未确认时写 `status:'confirmed' / confirmedAt / confirmedBy`（`name` 优先，否则会话姓名，否则回落「装修业务员」）；传入 `assignee` 时必须非空 ≤30 字且 `assigneeRole` 为 `manager` / `sales`，写入 `assignee / assigneeRole / assignedAt / assignedBy`（非法入参 `{ ok:false, error }` 且不改状态）；已确认后再次调用可改派，重复同一安排幂等；无参调用只确认、不改上门人员（旧数据「待安排」，可后补）。`state.appointment` 新增字段由 `store.cleanAppointment` 白名单清洗（非法角色清空、安排人截断 30 字）。
+
 越权文案：`此操作需由「<need>」完成（当前角色：<label>）`（`roles.deny(action)`）；`need` 取该动作允许角色名用「 或 」连接。访客的「当前角色」仍是「客户」，所以 `POST /api/guest/actions {action:'confirmOnsite'}` 返回 `此操作需由「工程管家」完成（当前角色：客户）`。
-`admin` 不在任何业务动作的允许列表里 → 管理系统对管理员只读；`engine.deny` 对未知动作名返回 `没有这个动作：<action>`。
+`engine.deny` 对未知动作名返回 `没有这个动作：<action>`。
 
 ## 客户端双模式（`assets/js/api.js`）
 
@@ -139,9 +147,9 @@ assets/js/catalog.js → contract.js → roles.js → data.js → calc.js → st
 ## 测试
 
 ```powershell
-node tests/api.test.js       # 11 组 / 383 条断言：临时 SQLite + 随机端口 + fetch（含 /api/guest/* 与 v1.6 旧库迁移）
-node tests/admin.e2e.mjs     # 79 条检查：临时 SQLite + 本机 Chrome headless + CDP（真后端跑 /admin.html 与客户系统联机访客模式）
-node tests/calc.test.js      # 80 组 / 1717 条断言：局部改跳过风格配色、角色矩阵、合同、施工项、12 道工序等纯 Node 断言
+node tests/api.test.js       # 11 组 / 416 条断言：临时 SQLite + 随机端口 + fetch（含 /api/guest/*、/api/staff、预约派工与 v1.6 旧库迁移）
+node tests/admin.e2e.mjs     # 104 条检查：临时 SQLite + 本机 Chrome headless + CDP（预约详情 / 确认 + 安排 / 管理员改派 / 客户系统联机访客模式）
+node tests/calc.test.js      # 82 组 / 1778 条断言：预约派工 payload、角色矩阵、合同、施工项、12 道工序等纯 Node 断言
 node tests/e2e.mjs           # 471 条检查：file:// 本地模式的客户系统全链路（含局部改流程、底部对齐、预约合并）
 ```
 

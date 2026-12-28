@@ -80,7 +80,7 @@ function createApi(db) {
     const p = url.pathname;
     const method = req.method || 'GET';
 
-    if (p === '/api/health') { json(res, 200, { ok: true, name: 'b18-jiugai-yun', version: '1.7.0' }); return true; }
+    if (p === '/api/health') { json(res, 200, { ok: true, name: 'b18-jiugai-yun', version: '1.8.0' }); return true; }
 
     if (p === '/api/auth/login' && method === 'POST') {
       const body = await readBody(req);
@@ -188,6 +188,12 @@ function createApi(db) {
       });
       s.totalAmount = Math.round(s.totalAmount * 100) / 100;
       json(res, 200, { ok: true, summary: s, orders: list });
+      return true;
+    }
+    // v1.8：可派工的上门人员（员工里的工程管家 / 装修业务员），给管理系统的「安排上门人员」下拉用
+    if (p === '/api/staff' && method === 'GET') {
+      const staff = db.prepare("SELECT username, role, name FROM users WHERE role IN ('manager', 'sales') ORDER BY CASE role WHEN 'manager' THEN 0 ELSE 1 END, id").all();
+      json(res, 200, { ok: true, staff });
       return true;
     }
     if (p === '/api/accounts' && method === 'GET') {
