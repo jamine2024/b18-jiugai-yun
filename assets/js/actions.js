@@ -73,6 +73,60 @@
     return { ok: true };
   }
 
+  // 收藏的色卡只影响配色工作室的筛选与显示，不改工程量与价格。
+  function toggleFavorite(colorId) {
+    if (!hasScheme(colorId)) return { ok: false, error: '没有这个颜色。' };
+    var s = B18.store.get();
+    var list = (s.favorites || []).slice();
+    var i = list.indexOf(colorId);
+    if (i >= 0) list.splice(i, 1); else list.push(colorId);
+    B18.store.patch({ favorites: list });
+    return { ok: true, favorited: i < 0 };
+  }
+
+  /* ---------- 咨询：需求采集与已读进度 ---------- */
+
+  var CONSULT_OPTIONS = {
+    residents: ['yes', 'no', 'sometimes'],
+    floor: ['keep', 'replace', 'none'],
+    deadline: ['friday', 'twoweeks', 'flexible']
+  };
+
+  // 只接受三组固定选项；传 null / 空串表示清除该题回答。
+  function saveConsult(patch) {
+    var s = B18.store.get();
+    var cur = (s.consult && s.consult.answers) || {};
+    var next = {};
+    Object.keys(CONSULT_OPTIONS).forEach(function (k) {
+      if (typeof cur[k] === 'string' && CONSULT_OPTIONS[k].indexOf(cur[k]) >= 0) next[k] = cur[k];
+    });
+    Object.keys(patch || {}).forEach(function (k) {
+      if (!Object.prototype.hasOwnProperty.call(CONSULT_OPTIONS, k)) return;
+      var v = patch[k];
+      if (v === null || v === '') { delete next[k]; return; }
+      if (typeof v === 'string' && CONSULT_OPTIONS[k].indexOf(v) >= 0) next[k] = v;
+    });
+    commit({ consult: { answers: next, at: Date.now() } }, null);
+    return { ok: true, answers: next };
+  }
+
+  // 已读问题只记下标（0..11），最多 12 条；不写历史，避免刷屏。
+  function markLearned(flat) {
+    var n = Number(flat);
+    if (!isFinite(n) || Math.floor(n) !== n || n < 0 || n >= 12) return { ok: false };
+    var s = B18.store.get();
+    var list = (s.learned || []).slice();
+    if (list.indexOf(n) >= 0) return { ok: true };
+    list.push(n);
+    B18.store.patch({ learned: list });
+    return { ok: true };
+  }
+
+  /* ---------- 预约：更多字段、编号、上门前准备 ---------- */
+
+  var PHONE_RE = /^1[3-9]\d{9}$/;
+  var APPT_PREP_IDS = ['floor', 'passage', 'belongings', 'window', 'contact'];
+
   function generateEstimate() {
     var s = B18.store.get();
     if (!s.scheme) return { ok: false, error: '先选择一版配色，再生成暂估单。' };
@@ -92,34 +146,88 @@
     var address = String(p.address || '').trim();
     var contact = String(p.contact || '').trim();
     var note = String(p.note || '').trim();
+    var phone = String(p.phone == null ? '' : p.phone).replace(/[\s-]/g, '');
+    var houseType = String(p.houseType == null ? '' : p.houseType).trim().slice(0, 20);
+    var area = p.area === '' || p.area == null ? null : Number(p.area);
+    var residents = String(p.residents == null ? '' : p.residents).trim().slice(0, 12);
+    var keepFloor = p.keepFloor === true;
+    var deadline = String(p.deadline == null ? '' : p.deadline).trim().slice(0, 16);
     if (!date) return { ok: false, error: '请选择上门日期。' };
     if (!slot) return { ok: false, error: '请选择时段。' };
     if (!address) return { ok: false, error: '请填写上门地址。' };
     if (!contact) return { ok: false, error: '请填写联系人。' };
+    if (phone && !PHONE_RE.test(phone)) return { ok: false, error: '手机号格式不对：请填 11 位手机号，或留空。' };
+    if (area !== null && (!isFinite(area) || area <= 0 || area > 2000)) return { ok: false, error: '房屋面积请填写 0–2000 之间的数字（选填）。' };
     var s = B18.store.get();
+    var prev = s.appointment || null;
+    var code = (prev && prev.code) || ('YY-' + date.replace(/-/g, '') + '-' + String(1000 + (Date.now() % 9000)));
     commit(
       {
-        appointment: { date: date, slot: slot, address: address, contact: contact, note: note.slice(0, 300), createdAt: Date.now() },
+        appointment: {
+          date: date, slot: slot, address: address, contact: contact, note: note.slice(0, 300),
+          phone: phone, houseType: houseType, area: area, residents: residents, keepFloor: keepFloor, deadline: deadline,
+          code: code, createdAt: (prev && prev.createdAt) || Date.now()
+        },
         step: maxStep(s.step, 'appointment')
       },
-      makeEvent('appointment_booked', '预约现场核查（演示）：' + date + ' ' + slot)
+      makeEvent('appointment_booked', (prev ? '修改预约（演示）：' : '预约现场核查（演示）：') + date + ' ' + slot + ' · ' + code)
     );
+    return { ok: true, code: code };
+  }
+
+  function cancelAppointment() {
+    var s = B18.store.get();
+    if (!s.appointment) return { ok: true };
+    commit({ appointment: null, apptPrep: [] }, makeEvent('appointment_cancelled', '取消预约（演示）'));
     return { ok: true };
   }
 
-  function confirmOnsite() {
+  function toggleApptPrep(id) {
+    if (APPT_PREP_IDS.indexOf(id) < 0) return { ok: false, error: '没有这个准备项。' };
+    var s = B18.store.get();
+    var list = (s.apptPrep || []).slice();
+    var i = list.indexOf(id);
+    if (i >= 0) list.splice(i, 1); else list.push(id);
+    B18.store.patch({ apptPrep: list });
+    return { ok: true, checked: i < 0 };
+  }
+
+  // options（可省略）：{ repairQty, repairPrice, note }。
+  // 官方模板默认 3 平方米 × 40 元；改成别的数字会写入 officialEdits.repair 并标「已修改」，
+  // 这样 1,080 的默认口径不变，而现场实测面积可以按真实记录调整。
+  function confirmOnsite(options) {
     var s = B18.store.get();
     if (s.onsiteConfirmed) return { ok: true };
     var official = B18.quote.isOfficialTemplate(s);
+    var opts = options && typeof options === 'object' ? options : {};
+    var note = String(opts.note == null ? '' : opts.note).trim().slice(0, 200);
+    var patch = { onsiteConfirmed: true, step: 'updated' };
     var progress = s.progress.slice();
-    progress.push({
-      phase: '已核查',
-      at: Date.now(),
-      note: official ? '现场记录：基层局部修补 3 平方米 × 40 元 = 120 元' : '现场核查确认（扩展模板 · 演示）'
-    });
+    var historyText;
+    if (official) {
+      var qty = Object.prototype.hasOwnProperty.call(opts, 'repairQty') && opts.repairQty !== '' && opts.repairQty != null ? Number(opts.repairQty) : 3;
+      var price = Object.prototype.hasOwnProperty.call(opts, 'repairPrice') && opts.repairPrice !== '' && opts.repairPrice != null ? Number(opts.repairPrice) : 40;
+      if (!isFinite(qty) || qty <= 0) return { ok: false, error: '修补面积需要是大于 0 的数字。' };
+      if (!isFinite(price) || price <= 0) return { ok: false, error: '修补单价需要是大于 0 的数字。' };
+      qty = Math.round(qty * 100) / 100;
+      price = Math.round(price * 100) / 100;
+      if (qty !== 3 || price !== 40) {
+        var edits = Object.assign({}, s.officialEdits || {});
+        edits.repair = Object.assign({}, edits.repair || {}, { qty: qty, price: price });
+        patch.officialEdits = edits;
+      }
+      var amount = Math.round(qty * price * 100) / 100;
+      progress.push({ phase: '已核查', at: Date.now(), note: '现场记录：基层局部修补 ' + qty + ' 平方米 × ' + price + ' 元 = ' + amount + ' 元' + (note ? '；' + note : '') });
+      historyText = '现场核查确认：新增基层局部修补 ' + qty + '㎡ × ' + price + ' 元 = ' + amount + ' 元';
+    } else {
+      historyText = '现场核查确认（扩展模板 · 演示）';
+      progress.push({ phase: '已核查', at: Date.now(), note: historyText + (note ? '；' + note : '') });
+    }
+    if (note) patch.onsiteNote = note;
+    patch.progress = progress;
     commit(
-      { onsiteConfirmed: true, step: 'updated', progress: progress },
-      makeEvent('onsite_confirmed', official ? '现场核查确认：新增基层局部修补 3㎡ × 40 元 = 120 元' : '现场核查确认（扩展模板 · 演示）')
+      patch,
+      makeEvent('onsite_confirmed', historyText)
     );
     return { ok: true };
   }
@@ -132,6 +240,57 @@
     var progress = s.progress.slice();
     progress.push({ phase: '施工中', at: Date.now(), note: '登记开始施工（演示）' });
     commit({ progress: progress }, makeEvent('construction_started', '登记开始施工（演示）'));
+    return { ok: true };
+  }
+
+  function finishConstruction() {
+    var s = B18.store.get();
+    if (!s.onsiteConfirmed) return { ok: false, error: '需要先确认现场核查记录。' };
+    if (!s.progress.some(function (p) { return p.phase === '施工中'; })) return { ok: false, error: '先登记开始施工。' };
+    if (s.progress.some(function (p) { return p.phase === '已完工'; })) return { ok: true };
+    var progress = s.progress.slice();
+    progress.push({ phase: '已完工', at: Date.now(), note: '登记完工（演示）' });
+    commit({ progress: progress }, makeEvent('construction_finished', '登记完工（演示）'));
+    return { ok: true };
+  }
+
+  // 采购清单由已确认 / 已定价的报价项推导，这里只改“是否已采购”，不改数量与金额。
+  function toggleProcurement(id) {
+    var s = B18.store.get();
+    var hit = null;
+    B18.quote.procurement(s).forEach(function (it) { if (it.id === id) hit = it; });
+    if (!hit) return { ok: false, error: '没有找到这条采购项。' };
+    var map = Object.assign({}, s.procurement || {});
+    var on = !(map[id] && map[id].bought);
+    if (on) map[id] = { bought: true, at: Date.now() }; else delete map[id];
+    commit({ procurement: map }, makeEvent('procurement_updated', (on ? '已采购：' : '改回未采购：') + hit.material));
+    return { ok: true, bought: on };
+  }
+
+  function markAllProcurement() {
+    var s = B18.store.get();
+    var list = B18.quote.procurement(s);
+    if (!list.length) return { ok: false, error: '当前没有可采购的清单项。' };
+    var map = Object.assign({}, s.procurement || {});
+    var changed = 0;
+    list.forEach(function (it) {
+      if (map[it.id] && map[it.id].bought) return;
+      map[it.id] = { bought: true, at: Date.now() };
+      changed += 1;
+    });
+    if (!changed) return { ok: true };
+    commit({ procurement: map }, makeEvent('procurement_updated', '采购清单全部标记已采购（演示）：' + list.length + ' 项'));
+    return { ok: true };
+  }
+
+  function addJournal(text) {
+    var s = B18.store.get();
+    if (!s.onsiteConfirmed) return { ok: false, error: '确认现场核查后才能记录施工日志。' };
+    var t = String(text == null ? '' : text).trim().slice(0, 200);
+    if (!t) return { ok: false, error: '请先写这条日志的内容。' };
+    var list = (s.journal || []).slice(-19);
+    list.push({ at: Date.now(), text: t });
+    commit({ journal: list }, makeEvent('journal_added', '施工日志：' + t.slice(0, 60)));
     return { ok: true };
   }
 
@@ -170,8 +329,12 @@
       templateId: templateId,
       step: s.scheme ? 'design' : 'inquiry',
       appointment: null,
+      apptPrep: [],
       onsiteConfirmed: false,
+      onsiteNote: '',
       progress: [],
+      procurement: {},
+      journal: [],
       customItems: customItems,
       officialEdits: {},
       history: hist
@@ -320,10 +483,19 @@
     selectScheme: selectScheme,
     setPrimaryColor: selectScheme,
     toggleCompareColor: toggleCompareColor,
+    toggleFavorite: toggleFavorite,
+    saveConsult: saveConsult,
+    markLearned: markLearned,
     generateEstimate: generateEstimate,
     bookAppointment: bookAppointment,
+    cancelAppointment: cancelAppointment,
+    toggleApptPrep: toggleApptPrep,
     confirmOnsite: confirmOnsite,
     startConstruction: startConstruction,
+    finishConstruction: finishConstruction,
+    toggleProcurement: toggleProcurement,
+    markAllProcurement: markAllProcurement,
+    addJournal: addJournal,
     switchTemplate: switchTemplate,
     restoreOfficialSample: restoreOfficialSample,
     addLibraryItem: addLibraryItem,

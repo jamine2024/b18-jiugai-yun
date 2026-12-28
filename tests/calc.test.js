@@ -471,4 +471,222 @@ test('刷新后从 localStorage 恢复扩展状态；重置回到初始', () => 
   eq(B.quote.totals(s).total, 960);
 });
 
+/* ---------- v1.2 五屏增强：咨询 / 配色 / 预约 / 现场核查 / 更新 ---------- */
+
+test('咨询需求采集：只接受固定选项，可清除，未知值不写入', () => {
+  eq(B18.actions.saveConsult({ residents: 'yes' }).ok, true);
+  eq(B18.actions.saveConsult({ floor: 'keep', deadline: 'friday' }).ok, true);
+  let s = B18.store.get();
+  eq(s.consult.answers.residents, 'yes');
+  eq(s.consult.answers.floor, 'keep');
+  eq(s.consult.answers.deadline, 'friday');
+  ok(s.consult.at > 0, '记录采集时间');
+  eq(B18.actions.saveConsult({ residents: 'maybe', hack: 'x' }).ok, true);
+  s = B18.store.get();
+  eq(s.consult.answers.residents, 'yes');
+  ok(!('hack' in s.consult.answers), '未知键不进入状态');
+  B18.actions.saveConsult({ deadline: null });
+  eq(B18.store.get().consult.answers.deadline, undefined);
+  eq(B18.actions.saveConsult({ residents: '' }).ok, true);
+  eq(Object.keys(B18.store.get().consult.answers).length, 1); // 只剩 floor
+});
+
+test('问答已读进度：0..11 合法、去重、越界忽略、刷新保留', () => {
+  B18.actions.saveConsult({ floor: 'keep' });
+  eq(B18.actions.markLearned(3).ok, true);
+  eq(B18.actions.markLearned(3).ok, true);
+  eq(B18.actions.markLearned(11).ok, true);
+  eq(B18.actions.markLearned(-1).ok, false);
+  eq(B18.actions.markLearned(12).ok, false);
+  eq(B18.actions.markLearned(1.5).ok, false);
+  deep(B18.store.get().learned, [3, 11]);
+  const B = boot(storage);
+  deep(B.store.get().learned, [3, 11]);
+  eq(B.store.get().consult.answers.floor, 'keep');
+});
+
+test('配色收藏：收藏 / 取消 / 非法色 id 拒绝，刷新后保留', () => {
+  eq(B18.actions.toggleFavorite('pea_green').ok, true);
+  eq(B18.actions.toggleFavorite('ink_green').ok, true);
+  deep(B18.store.get().favorites, ['pea_green', 'ink_green']);
+  eq(B18.actions.toggleFavorite('no_such_color').ok, false);
+  B18.actions.toggleFavorite('pea_green');
+  deep(B18.store.get().favorites, ['ink_green']);
+  const B = boot(storage);
+  deep(B.store.get().favorites, ['ink_green']);
+  eq(B.store.get().scheme, null);
+});
+
+test('预约增强：预约编号、房屋情况与手机号校验；修改保留编号与创建时间', () => {
+  const r1 = B18.actions.bookAppointment({
+    date: '2026-12-29', slot: '上午 9:00–12:00', address: '昆明市五华区演示地址', contact: '王女士',
+    note: '', phone: '138 0013 8000', houseType: 'living', area: '60', residents: 'yes', keepFloor: true, deadline: 'friday'
+  });
+  eq(r1.ok, true);
+  ok(/^YY-20261229-\d{4}$/.test(r1.code), '预约编号格式 YY-YYYYMMDD-NNNN');
+  let a = B18.store.get().appointment;
+  eq(a.code, r1.code);
+  eq(a.phone, '138 0013 8000'.replace(/[\s-]/g, ''));
+  eq(a.houseType, 'living');
+  eq(a.area, 60);
+  eq(a.residents, 'yes');
+  eq(a.keepFloor, true);
+  eq(a.deadline, 'friday');
+  const created = a.createdAt;
+  ok(created > 0, 'createdAt 写入');
+
+  const badPhone = B18.actions.bookAppointment({ date: '2026-12-30', slot: '下午 14:00–17:00', address: '地址', contact: '李先生', phone: '12345' });
+  eq(badPhone.ok, false);
+  const badArea = B18.actions.bookAppointment({ date: '2026-12-30', slot: '下午 14:00–17:00', address: '地址', contact: '李先生', area: '0' });
+  eq(badArea.ok, false);
+  eq(B18.store.get().appointment.date, '2026-12-29');
+
+  const r2 = B18.actions.bookAppointment({ date: '2026-12-30', slot: '下午 14:00–17:00', address: '新地址', contact: '王女士', note: '改期' });
+  eq(r2.ok, true);
+  a = B18.store.get().appointment;
+  eq(a.code, r1.code, '修改保留原预约编号');
+  eq(a.createdAt, created, '修改保留创建时间');
+  eq(a.date, '2026-12-30');
+  ok(a.houseType === '' && a.area === null && a.keepFloor === false, '未提交的选填项按空值处理');
+});
+
+test('预约：上门前准备清单勾选、取消预约清空', () => {
+  B18.actions.bookAppointment({ date: '2026-12-29', slot: '上午 9:00–12:00', address: '地址', contact: '王女士' });
+  eq(B18.actions.toggleApptPrep('floor').ok, true);
+  eq(B18.actions.toggleApptPrep('window').ok, true);
+  deep(B18.store.get().apptPrep, ['floor', 'window']);
+  eq(B18.actions.toggleApptPrep('nope').ok, false);
+  B18.actions.toggleApptPrep('floor');
+  deep(B18.store.get().apptPrep, ['window']);
+  eq(B18.actions.cancelAppointment().ok, true);
+  eq(B18.store.get().appointment, null);
+  deep(B18.store.get().apptPrep, []);
+});
+
+test('现场核查：实测面积 4㎡ × 50 元 → 1,160 元，写入官方改写并保留补充备注', () => {
+  eq(B18.actions.confirmOnsite({ repairQty: '4', repairPrice: '50', note: '窗边受潮，先铲除再修补' }).ok, true);
+  let s = B18.store.get();
+  eq(B18.quote.totals(s).officialTotal, 1160); // 960 + 4×50
+  eq(B18.quote.totals(s).officialPending, 3);
+  eq(s.officialEdits.repair.qty, 4);
+  eq(s.officialEdits.repair.price, 50);
+  eq(s.onsiteNote, '窗边受潮，先铲除再修补');
+  ok(s.progress[0].note.includes('4 平方米 × 50 元 = 200 元'), '进度记录按实测口径');
+  ok(s.progress[0].note.includes('窗边受潮'), '进度记录带补充说明');
+  // 幂等：再次确认不改数字
+  eq(B18.actions.confirmOnsite({ repairQty: '9', repairPrice: '9' }).ok, true);
+  eq(B18.quote.totals(B18.store.get()).officialTotal, 1160);
+  // 还原官方样例后回到 3×40 的 1,080 默认口径
+  B18.actions.restoreOfficialSample();
+  B18.actions.confirmOnsite();
+  s = B18.store.get();
+  eq(B18.quote.totals(s).officialTotal, 1080);
+  eq(s.officialEdits.repair, undefined);
+  eq(s.onsiteNote, '');
+});
+
+test('现场核查：实测输入非法时拒绝且不写状态', () => {
+  eq(B18.actions.confirmOnsite({ repairQty: '0', repairPrice: '40' }).ok, false);
+  eq(B18.actions.confirmOnsite({ repairQty: '3', repairPrice: '-1' }).ok, false);
+  eq(B18.actions.confirmOnsite({ repairQty: 'abc', repairPrice: '40' }).ok, false);
+  const s = B18.store.get();
+  eq(s.onsiteConfirmed, false);
+  eq(B18.quote.totals(s).officialTotal, 960);
+});
+
+test('更新：采购项勾选 / 全部已采购 / 改回未采购', () => {
+  B18.actions.confirmOnsite();
+  let list = B18.quote.procurement(B18.store.get());
+  eq(list.length, 2);
+  eq(B18.actions.toggleProcurement('no-such').ok, false);
+  eq(B18.actions.toggleProcurement(list[0].id).ok, true);
+  ok(!!B18.store.get().procurement[list[0].id].bought, '勾选后写入 procurement');
+  eq(B18.actions.markAllProcurement().ok, true);
+  ok(list.every((it) => B18.store.get().procurement[it.id].bought), '全部标记已采购');
+  eq(B18.store.get().procurement[list[0].id].at > 0, true);
+  eq(B18.actions.toggleProcurement(list[0].id).ok, true);
+  ok(!B18.store.get().procurement[list[0].id], '改回未采购会删除映射');
+  // 采购状态不改变报价与采购数量
+  eq(B18.quote.totals(B18.store.get()).officialTotal, 1080);
+  eq(B18.quote.procurement(B18.store.get()).length, 2);
+});
+
+test('更新：施工日志、登记完工的前置条件与幂等', () => {
+  eq(B18.actions.addJournal('还没确认现场').ok, false);
+  eq(B18.actions.finishConstruction().ok, false);
+  B18.actions.confirmOnsite();
+  eq(B18.actions.addJournal('   ').ok, false);
+  eq(B18.actions.addJournal('墙面基层清理完成').ok, true);
+  eq(B18.actions.addJournal('明天开始涂刷').ok, true);
+  eq(B18.store.get().journal.length, 2);
+  eq(B18.store.get().journal[0].text, '墙面基层清理完成');
+  eq(B18.actions.finishConstruction().ok, false, '未开始施工不能登记完工');
+  eq(B18.actions.startConstruction().ok, true);
+  eq(B18.actions.finishConstruction().ok, true);
+  eq(B18.actions.finishConstruction().ok, true);
+  eq(progressCount(B18.store.get(), '已完工'), 1, '完工登记幂等');
+  eq(progressCount(B18.store.get(), '施工中'), 1);
+});
+
+test('新增字段的存储清洗：脏数据不污染状态', () => {
+  const dirty = {
+    version: 2, templateId: 'official', step: 'inquiry',
+    consult: { answers: { residents: 'yes', floor: 'explode', deadline: 123 }, at: 'x' },
+    learned: [1, 1, 2, 99, 'a', 3.5],
+    favorites: ['cream', 'nope', 'cream', 5],
+    apptPrep: ['floor', 'floor', 'nope'],
+    procurement: { 'paint-material': { bought: true, at: 5 }, bad: { bought: false }, x: 'y' },
+    journal: [{ at: 1, text: 'ok' }, { at: 2, text: '' }, null],
+    onsiteNote: ' n '.repeat(300),
+    appointment: { date: '2026-12-29', slot: '上午 9:00–12:00', address: '地址', contact: '王女士', phone: '138 0013 8000'.replace(/[\s-]/g, ''), area: 60, keepFloor: true, code: 'YY-20261229-1234', evil: 1 }
+  };
+  const B = boot(makeStorage({ [key]: JSON.stringify(dirty) }));
+  const s = B.store.get();
+  deep(s.consult.answers, { residents: 'yes' });
+  eq(s.consult.at, 0);
+  deep(s.learned, [1, 2]);
+  deep(s.favorites, ['cream']);
+  deep(s.apptPrep, ['floor']);
+  deep(s.procurement, { 'paint-material': { bought: true, at: 5 } });
+  eq(s.journal.length, 1);
+  eq(s.journal[0].text, 'ok');
+  eq(s.onsiteNote.length, 200);
+  eq(s.appointment.phone.length, 11);
+  eq(s.appointment.area, 60);
+  eq(s.appointment.keepFloor, true);
+  eq(s.appointment.code, 'YY-20261229-1234');
+  ok(!('evil' in s.appointment), 'appointment 未知字段被丢弃');
+});
+
+test('新增字段随重置清空；切换扩展模板保留咨询 / 收藏 / 已读', () => {
+  B18.actions.saveConsult({ residents: 'yes' });
+  B18.actions.markLearned(2);
+  B18.actions.toggleFavorite('sage');
+  B18.actions.bookAppointment({ date: '2026-12-29', slot: '上午 9:00–12:00', address: '地址', contact: '王女士' });
+  B18.actions.toggleApptPrep('floor');
+  B18.actions.confirmOnsite();
+  B18.actions.addJournal('日志');
+  B18.actions.startConstruction();
+  B18.actions.toggleProcurement('paint-material');
+  B18.actions.switchTemplate('kitchen');
+  let s = B18.store.get();
+  eq(s.consult.answers.residents, 'yes');
+  deep(s.learned, [2]);
+  deep(s.favorites, ['sage']);
+  eq(s.appointment, null);
+  deep(s.apptPrep, []);
+  eq(s.progress.length, 0);
+  eq(s.journal.length, 0);
+  deep(s.procurement, {});
+  eq(s.onsiteNote, '');
+  B18.actions.resetDemo();
+  s = B18.store.get();
+  deep(s.consult.answers, {});
+  deep(s.learned, []);
+  deep(s.favorites, []);
+  deep(s.procurement, {});
+  eq(s.journal.length, 0);
+  eq(s.onsiteNote, '');
+});
+
 console.log('\n' + passed + ' test groups passed, ' + assertions + ' assertions.');

@@ -4,7 +4,8 @@
   var B18 = window.B18;
   var OFFICIAL_IDS = ['paint', 'edge', 'floor', 'date', 'repair'];
   var listeners = [];
-  var current = read();
+  // 先声明、等下面的常量（CONSULT_OPTIONS 等）初始化完再读存储，避免 read() 用到尚未赋值的 var。
+  var current;
 
   function clone(obj) {
     return JSON.parse(JSON.stringify(obj));
@@ -31,9 +32,89 @@
       address: text(a.address, 160),
       contact: text(a.contact, 60),
       note: text(a.note, 300),
+      phone: text(a.phone, 20),
+      houseType: text(a.houseType, 20),
+      area: cleanNumber(a.area, false),
+      residents: text(a.residents, 12),
+      keepFloor: a.keepFloor === true,
+      deadline: text(a.deadline, 16),
+      code: text(a.code, 24),
       createdAt: Number(a.createdAt) || 0
     };
     return out.date || out.slot || out.address || out.contact ? out : null;
+  }
+
+  // 咨询需求采集只认三组固定选项，避免把自由文本或未知值写进状态。
+  var CONSULT_OPTIONS = {
+    residents: ['yes', 'no', 'sometimes'],
+    floor: ['keep', 'replace', 'none'],
+    deadline: ['friday', 'twoweeks', 'flexible']
+  };
+  var APPT_PREP_IDS = ['floor', 'passage', 'belongings', 'window', 'contact'];
+  var LEARNED_MAX = 12;
+
+  function cleanConsult(c) {
+    var out = { answers: {}, at: 0 };
+    if (!c || typeof c !== 'object') return out;
+    var a = c.answers && typeof c.answers === 'object' ? c.answers : {};
+    Object.keys(CONSULT_OPTIONS).forEach(function (k) {
+      if (typeof a[k] === 'string' && CONSULT_OPTIONS[k].indexOf(a[k]) >= 0) out.answers[k] = a[k];
+    });
+    out.at = Number(c.at) || 0;
+    return out;
+  }
+
+  function cleanLearned(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    list.forEach(function (n) {
+      var i = Number(n);
+      if (i >= 0 && i < LEARNED_MAX && Math.floor(i) === i && out.indexOf(i) < 0) out.push(i);
+    });
+    return out.sort(function (a, b) { return a - b; });
+  }
+
+  function cleanFavorites(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    list.forEach(function (id) {
+      if (typeof id === 'string' && has(B18.SCHEMES, id) && out.indexOf(id) < 0) out.push(id);
+    });
+    return out.slice(0, 16);
+  }
+
+  function cleanApptPrep(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    list.forEach(function (id) {
+      if (typeof id === 'string' && APPT_PREP_IDS.indexOf(id) >= 0 && out.indexOf(id) < 0) out.push(id);
+    });
+    return out;
+  }
+
+  // 采购状态：键是采购项 id（由报价项推导），只存是否已采购与时间。
+  function cleanProcurement(obj) {
+    var out = {};
+    if (!obj || typeof obj !== 'object') return out;
+    Object.keys(obj).slice(0, 60).forEach(function (id) {
+      var key = text(id, 80);
+      var v = obj[id];
+      if (!key || !v || typeof v !== 'object' || v.bought !== true) return;
+      out[key] = { bought: true, at: Number(v.at) || 0 };
+    });
+    return out;
+  }
+
+  function cleanJournal(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    list.forEach(function (j) {
+      if (!j || typeof j !== 'object') return;
+      var t = text(j.text, 200);
+      if (!t) return;
+      out.push({ at: Number(j.at) || 0, text: t });
+    });
+    return out.slice(-20);
   }
 
   function cleanProgress(list) {
@@ -145,10 +226,17 @@
     if (state.scheme && has(B18.SCHEMES, state.scheme)) out.scheme = state.scheme;
     out.compareColors = has(state, 'compareColors') ? cleanCompare(state.compareColors) : out.compareColors;
     out.appointment = cleanAppointment(state.appointment);
+    out.apptPrep = cleanApptPrep(state.apptPrep);
+    out.favorites = cleanFavorites(state.favorites);
+    out.consult = cleanConsult(state.consult);
+    out.learned = cleanLearned(state.learned);
     out.onsiteConfirmed = state.onsiteConfirmed === true;
+    out.onsiteNote = text(state.onsiteNote, 200);
     // 非官方模板不继承旧版的现场确认状态（旧数据只有官方样例字段）。
     if (templateId !== 'official' && state.version !== 2) out.onsiteConfirmed = false;
     out.progress = cleanProgress(state.progress);
+    out.procurement = cleanProcurement(state.procurement);
+    out.journal = cleanJournal(state.journal);
     out.customItems = cleanCustomItems(state.customItems);
     out.officialEdits = cleanOfficialEdits(state.officialEdits);
     out.history = cleanHistory(state.history);
@@ -230,6 +318,8 @@
       if (i >= 0) listeners.splice(i, 1);
     };
   }
+
+  current = read();
 
   B18.store = { get: get, patch: patch, replace: replace, reset: reset, subscribe: subscribe };
 })();

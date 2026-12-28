@@ -101,6 +101,16 @@
     }
   ];
 
+  // 屏内视图状态放模块级，store 变化触发整屏重渲染时不丢分组、选中题与搜索词。
+  var VIEW = { group: 0, flat: 0, query: '' };
+
+  // 咨询助手：三组固定选项，只按规则给口径提示，不做自由输入、不接大模型。
+  var CONSULT_QUESTIONS = [
+    { key: 'residents', title: '房子现在住人吗？', options: [ { v: 'yes', label: '有人居住' }, { v: 'no', label: '空置' }, { v: 'sometimes', label: '偶尔住' } ] },
+    { key: 'floor', title: '木地板要保留吗？', options: [ { v: 'keep', label: '保留原样' }, { v: 'replace', label: '可拆改' }, { v: 'none', label: '没有木地板' } ] },
+    { key: 'deadline', title: '期望什么时候完工？', options: [ { v: 'friday', label: '周五前' }, { v: 'twoweeks', label: '两周内' }, { v: 'flexible', label: '时间灵活' } ] }
+  ];
+
   function flatten() {
     var list = [];
     GROUPS.forEach(function (g, gi) {
@@ -111,18 +121,96 @@
     return list;
   }
 
+  function stripHtml(html) {
+    return String(html || '').replace(/<[^>]+>/g, ' ');
+  }
+
+  function matchEntry(entry, query) {
+    var hay = (entry.item.q + ' ' + stripHtml(entry.item.body) + ' ' + entry.item.tag + ' ' + entry.item.source + ' ' + entry.groupName).toLowerCase();
+    var terms = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    for (var i = 0; i < terms.length; i++) if (hay.indexOf(terms[i]) < 0) return false;
+    return true;
+  }
+
+  function consultAdvice(a) {
+    var lines = [];
+    if (a.floor === 'keep') lines.push('木地板按原样保留：保护费用待现场核查后确认，暂估里不含这一项。');
+    else if (a.floor === 'replace') lines.push('木地板可拆改：拆改与新铺装不在官方 7 条模拟记录里，需另行确认口径。');
+    else if (a.floor === 'none') lines.push('没有木地板：不涉及木地板保护费，其余待核查项照常现场确认。');
+    if (a.residents === 'yes') lines.push('有人居住：要预留家具与通道保护，可施工日期需现场确认。');
+    else if (a.residents === 'sometimes') lines.push('偶尔居住：可施工日期与上门时段需现场确认。');
+    if (a.deadline === 'friday') lines.push('“周五前”只是期望完工时间，目前未确认，现场核查后再排期。');
+    else if (a.deadline === 'twoweeks') lines.push('“两周内”是期望时间，工期要在现场核查后确认。');
+    else if (a.deadline === 'flexible') lines.push('时间灵活：仍要等现场核查确认可施工日期。');
+    return lines;
+  }
+
+  function consultSuggestions(a) {
+    var idx = [];
+    if (a.floor === 'keep') idx.push(4);
+    if (a.deadline === 'friday') idx.push(5);
+    if (a.residents === 'yes') idx.push(9);
+    if (!idx.length) idx.push(3);
+    return idx;
+  }
+
   function render(root, api) {
     var ui = api.ui;
     var esc = ui.esc;
+    var state = api.state;
     var all = flatten();
+    var learned = Array.isArray(state.learned) ? state.learned : [];
+    var learnedSet = {};
+    learned.forEach(function (n) { learnedSet[n] = true; });
+    var answers = (state.consult && state.consult.answers) || {};
+    var answeredCount = Object.keys(answers).length;
 
     var groupTabs = GROUPS.map(function (g, i) {
-      return '<button class="qa-group' + (i === 0 ? ' is-active' : '') + '" type="button" role="tab"' +
-        ' id="qa-group-' + i + '" aria-selected="' + (i === 0 ? 'true' : 'false') + '"' +
-        ' aria-controls="qa-list" data-group="' + i + '" tabindex="' + (i === 0 ? '0' : '-1') + '">' +
+      var on = !VIEW.query && i === VIEW.group;
+      return '<button class="qa-group' + (on ? ' is-active' : '') + '" type="button" role="tab"' +
+        ' id="qa-group-' + i + '" aria-selected="' + (on ? 'true' : 'false') + '"' +
+        ' aria-controls="qa-list" data-group="' + i + '" tabindex="' + (on ? '0' : '-1') + '">' +
         esc(g.name) +
       '</button>';
     }).join('');
+
+    // ----- 咨询助手：需求采集 -----
+    var consultQuestionsHtml = CONSULT_QUESTIONS.map(function (q, qi) {
+      var opts = q.options.map(function (o) {
+        var on = answers[q.key] === o.v;
+        return '<button class="consult-chip' + (on ? ' is-on' : '') + '" type="button" data-consult="' + esc(q.key) + '" data-value="' + esc(o.v) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + esc(o.label) + '</button>';
+      }).join('');
+      return '<fieldset class="consult-q">' +
+        '<legend><span class="consult-q-num">Q' + (qi + 1) + '</span>' + esc(q.title) + '</legend>' +
+        '<div class="consult-opts">' + opts + '</div>' +
+      '</fieldset>';
+    }).join('');
+
+    var advice = consultAdvice(answers);
+    var suggestions = consultSuggestions(answers);
+    var suggestionBtns = suggestions.map(function (flat) {
+      var e = all[flat];
+      return e ? '<button class="consult-link" type="button" data-consult-q="' + flat + '">' + esc(e.item.q) + ' →</button>' : '';
+    }).join('');
+    var consultResultHtml;
+    if (answeredCount) {
+      consultResultHtml =
+        '<div class="consult-summary">' +
+          '<div class="consult-summary-top">' +
+            '<p class="consult-summary-title">需求摘要</p>' +
+            '<span class="b18-badge b18-badge-pending">演示规则 · 固定口径</span>' +
+          '</div>' +
+          '<ul class="consult-advice">' + advice.map(function (line) { return '<li>' + esc(line) + '</li>'; }).join('') + '</ul>' +
+          '<p class="consult-base"><strong>官方样例起点：</strong>净墙面 32 平方米 × 30 元 = 960 元；窗边起皮、木地板保护、可施工日期 3 项待核查，不写 0 元。</p>' +
+          '<p class="consult-next">建议先看：' + suggestionBtns + '</p>' +
+          '<div class="b18-actions consult-actions">' +
+            '<a class="b18-btn b18-btn-primary b18-btn-sm" href="#/design">用这份摘要去配色 →</a>' +
+            '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-consult-reset>清空回答</button>' +
+          '</div>' +
+        '</div>';
+    } else {
+      consultResultHtml = '<p class="consult-empty">回答上面任意问题后，这里会按固定规则给出对应的口径提示，并推荐先看的知识问答。</p>';
+    }
 
     root.innerHTML =
       '<div class="b18-page know-page">' +
@@ -162,8 +250,21 @@
               '<strong class="b18-num">¥960</strong>' +
             '</div>' +
             '<p class="case-source">墙面涂刷 30 元/平方米 · 组委会模拟数据</p>' +
-            '<p class="case-extra">16 色配色库 · 25 项项目库 · 6 个方案模板 <span>演示</span></p>' +
+            '<p class="case-extra">16 色配色库 · 25 项项目库 · 6 个方案模板 · 12 题问答 <span>演示</span></p>' +
           '</aside>' +
+        '</section>' +
+
+        '<section class="know-consult b18-card" aria-labelledby="consult-title">' +
+          '<div class="consult-head">' +
+            '<div>' +
+              '<p class="eyebrow">咨询助手 · 需求采集</p>' +
+              '<h2 class="consult-title" id="consult-title">三句话说清你家的情况</h2>' +
+              '<p class="b18-hint">按固定规则给出提示，不接大模型、不做自由输入；回答只保存在本机浏览器。</p>' +
+            '</div>' +
+            '<span class="b18-badge b18-badge-info" id="consult-count">已答 ' + answeredCount + ' / 3</span>' +
+          '</div>' +
+          '<div class="consult-questions">' + consultQuestionsHtml + '</div>' +
+          '<div class="consult-result" id="consult-result">' + consultResultHtml + '</div>' +
         '</section>' +
 
         '<section class="know-qa b18-card" aria-labelledby="qa-title">' +
@@ -173,8 +274,23 @@
               '<h2 class="qa-title" id="qa-title">先把钱花在哪，问清楚。</h2>' +
               '<p class="b18-hint">12 个固定问题，分三组；答案只引用模拟资料或演示规则，点选查看口径。</p>' +
             '</div>' +
-            '<span class="b18-badge b18-badge-info">规则问答 · 演示</span>' +
+            '<span class="b18-badge b18-badge-info" id="qa-learned">已读 ' + learned.length + ' / 12</span>' +
           '</div>' +
+          '<div class="qa-search-row">' +
+            '<label class="qa-search" for="qa-search">' +
+              '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12.4 12.4 17 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' +
+              '<input id="qa-search" type="search" autocomplete="off" placeholder="搜索 12 个问题：1,080 / 木地板 / 预约 / 待核价" aria-label="搜索知识问答" value="' + esc(VIEW.query) + '">' +
+              '<button class="qa-search-clear" type="button" data-qa-clear' + (VIEW.query ? '' : ' hidden') + '>清除</button>' +
+            '</label>' +
+            '<div class="qa-hotkeys" aria-label="常用搜索词">' +
+              '<span class="qa-hotkeys-label">试试</span>' +
+              '<button type="button" data-qa-hot="1,080">1,080</button>' +
+              '<button type="button" data-qa-hot="木地板">木地板</button>' +
+              '<button type="button" data-qa-hot="预约">预约</button>' +
+              '<button type="button" data-qa-hot="待核价">待核价</button>' +
+            '</div>' +
+          '</div>' +
+          '<p class="qa-search-status" id="qa-search-status" role="status"></p>' +
           '<div class="qa-groups" role="tablist" aria-label="知识问答分组">' + groupTabs + '</div>' +
           '<div class="qa-layout">' +
             '<div class="qa-list" id="qa-list" role="tablist" aria-label="旧改知识问题" aria-orientation="vertical"></div>' +
@@ -205,34 +321,75 @@
 
       '</div>';
 
+    // ---------- 咨询助手绑定 ----------
+    Array.prototype.forEach.call(root.querySelectorAll('[data-consult]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var key = btn.getAttribute('data-consult');
+        var val = btn.getAttribute('data-value');
+        var cur = (api.state.consult && api.state.consult.answers) || {};
+        var patch = {};
+        patch[key] = cur[key] === val ? null : val;
+        api.actions.saveConsult(patch);
+      });
+    });
+    var consultReset = root.querySelector('[data-consult-reset]');
+    if (consultReset) {
+      consultReset.addEventListener('click', function () {
+        api.actions.saveConsult({ residents: null, floor: null, deadline: null });
+        ui.toast('已清空咨询回答');
+      });
+    }
+    Array.prototype.forEach.call(root.querySelectorAll('[data-consult-q]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var flat = Number(btn.getAttribute('data-consult-q'));
+        var entry = all[flat];
+        if (!entry) return;
+        VIEW.query = '';
+        VIEW.group = entry.group;
+        VIEW.flat = flat;
+        render(root, api);
+        var qa = root.querySelector('.know-qa');
+        if (qa && qa.scrollIntoView) qa.scrollIntoView({ block: 'start' });
+        api.actions.markLearned(flat);
+      });
+    });
+
+    // ---------- 问答：分组 / 搜索 / 已读 ----------
     var groupButtons = Array.prototype.slice.call(root.querySelectorAll('.qa-group'));
     var listEl = root.querySelector('#qa-list');
     var answer = root.querySelector('#qa-answer');
     var kicker = root.querySelector('#qa-kicker');
-    var tag = root.querySelector('#qa-answer-tag');
-    var title = root.querySelector('#qa-answer-title');
-    var body = root.querySelector('#qa-answer-body');
-    var source = root.querySelector('#qa-answer-source');
-    var currentGroup = 0;
-    var currentFlat = 0;
+    var tagEl = root.querySelector('#qa-answer-tag');
+    var titleEl = root.querySelector('#qa-answer-title');
+    var bodyEl = root.querySelector('#qa-answer-body');
+    var sourceEl = root.querySelector('#qa-answer-source');
+    var searchInput = root.querySelector('#qa-search');
+    var searchStatus = root.querySelector('#qa-search-status');
+    var clearBtn = root.querySelector('[data-qa-clear]');
 
     function entriesInGroup(group) {
       return all.filter(function (x) { return x.group === group; });
     }
 
+    function visibleEntries() {
+      var q = String(VIEW.query || '').trim().toLowerCase();
+      if (!q) return entriesInGroup(VIEW.group);
+      return all.filter(function (entry) { return matchEntry(entry, q); });
+    }
+
     function showAnswer(flatIndex) {
       var entry = all[flatIndex];
       if (!entry) return;
-      currentFlat = flatIndex;
+      VIEW.flat = flatIndex;
       var item = entry.item;
-      kicker.textContent = '第 ' + (entry.group + 1) + ' 组 · 问题 ' + String(flatIndex + 1).padStart(2, '0') + ' / ' + String(all.length).padStart(2, '0');
-      tag.textContent = item.tag;
-      tag.classList.toggle('is-demo', /演示规则/.test(item.tag));
-      title.textContent = item.q;
-      body.innerHTML = item.body;
-      source.textContent = item.source;
+      kicker.textContent = '第 ' + (entry.group + 1) + ' 组 · 问题 ' + String(flatIndex + 1).padStart(2, '0') + ' / ' + String(all.length).padStart(2, '0') + (learnedSet[flatIndex] ? ' · 已读' : '');
+      tagEl.textContent = item.tag;
+      tagEl.classList.toggle('is-demo', /演示规则/.test(item.tag));
+      titleEl.textContent = item.q;
+      bodyEl.innerHTML = item.body;
+      sourceEl.textContent = item.source;
       answer.setAttribute('aria-labelledby', 'qa-tab-' + flatIndex);
-      Array.prototype.forEach.call(listEl.querySelectorAll('.qa-q'), function (btn, i) {
+      Array.prototype.forEach.call(listEl.querySelectorAll('.qa-q'), function (btn) {
         var active = btn.getAttribute('data-q') === String(flatIndex);
         btn.classList.toggle('is-active', active);
         btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -240,40 +397,92 @@
       });
     }
 
-    function paintGroup(group, selectFlatIndex, shouldFocus) {
-      currentGroup = group;
-      var entries = entriesInGroup(group);
+    function entryButtonHtml(entry) {
+      var item = entry.item;
+      var active = entry.flat === VIEW.flat;
+      return '<button class="qa-q' + (active ? ' is-active' : '') + (learnedSet[entry.flat] ? ' is-read' : '') + '" type="button" role="tab"' +
+        ' id="qa-tab-' + entry.flat + '" aria-selected="' + (active ? 'true' : 'false') + '"' +
+        ' aria-controls="qa-answer" tabindex="' + (active ? '0' : '-1') + '" data-q="' + entry.flat + '" data-group-index="' + entry.indexInGroup + '">' +
+        '<span class="qa-q-num">' + String(entry.flat + 1).padStart(2, '0') + '</span>' +
+        '<span class="qa-q-text">' + esc(item.q) + '</span>' +
+        (learnedSet[entry.flat] ? '<span class="qa-q-read">已读</span>' : '<span class="qa-q-group">' + esc(entry.groupName) + '</span>') +
+        '<span class="qa-q-arrow" aria-hidden="true">→</span>' +
+        '</button>';
+    }
+
+    function paint(shouldFocus) {
+      var q = String(VIEW.query || '').trim();
+      var entries = visibleEntries();
       groupButtons.forEach(function (b, i) {
-        var on = i === group;
+        var on = !q && i === VIEW.group;
         b.classList.toggle('is-active', on);
         b.setAttribute('aria-selected', on ? 'true' : 'false');
         b.setAttribute('tabindex', on ? '0' : '-1');
       });
-      listEl.innerHTML = entries.map(function (entry) {
-        var item = entry.item;
-        var active = entry.flat === selectFlatIndex;
-        return '<button class="qa-q' + (active ? ' is-active' : '') + '" type="button" role="tab"' +
-          ' id="qa-tab-' + entry.flat + '" aria-selected="' + (active ? 'true' : 'false') + '"' +
-          ' aria-controls="qa-answer" tabindex="' + (active ? '0' : '-1') + '" data-q="' + entry.flat + '" data-group-index="' + entry.indexInGroup + '">' +
-          '<span class="qa-q-num">' + String(entry.flat + 1).padStart(2, '0') + '</span>' +
-          '<span class="qa-q-text">' + esc(item.q) + '</span>' +
-          '<span class="qa-q-arrow" aria-hidden="true">→</span>' +
-          '</button>';
-      }).join('');
-      if (selectFlatIndex == null || !entries.some(function (e) { return e.flat === selectFlatIndex; })) {
-        selectFlatIndex = entries[0].flat;
+      if (searchStatus) searchStatus.textContent = q ? ('搜索「' + q + '」：找到 ' + entries.length + ' 个问题' + (q ? '（跨 3 个分组）' : '')) : '';
+      listEl.classList.toggle('is-search', !!q);
+      if (!entries.length) {
+        listEl.innerHTML = '<div class="qa-empty">' +
+          '<strong>没有找到相关的问题</strong>' +
+          '<p>只支持这 12 个固定问答的关键词匹配。换一个词试试：</p>' +
+          '<div class="qa-empty-keys">' +
+            '<button type="button" data-qa-hot="1,080">1,080</button>' +
+            '<button type="button" data-qa-hot="木地板">木地板</button>' +
+            '<button type="button" data-qa-hot="预约">预约</button>' +
+            '<button type="button" data-qa-hot="配色">配色</button>' +
+          '</div>' +
+        '</div>';
+        return;
       }
-      showAnswer(selectFlatIndex);
+      if (!entries.some(function (e) { return e.flat === VIEW.flat; })) VIEW.flat = entries[0].flat;
+      listEl.innerHTML = entries.map(entryButtonHtml).join('');
+      showAnswer(VIEW.flat);
       if (shouldFocus) {
         var activeBtn = listEl.querySelector('.qa-q.is-active');
         if (activeBtn) activeBtn.focus();
       }
     }
 
+    function applyQuery(value) {
+      VIEW.query = String(value || '');
+      if (searchInput) searchInput.value = VIEW.query;
+      if (clearBtn) clearBtn.hidden = !VIEW.query;
+      VIEW.flat = -1;
+      paint(false);
+    }
+
+    if (searchInput) {
+      searchInput.addEventListener('input', function () { applyQuery(searchInput.value); });
+      searchInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { applyQuery(''); return; }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          var first = listEl.querySelector('.qa-q');
+          if (first) first.focus();
+        }
+      });
+    }
+    if (clearBtn) {
+      clearBtn.addEventListener('click', function () {
+        applyQuery('');
+        if (searchInput) searchInput.focus();
+      });
+    }
+    root.addEventListener('click', function (e) {
+      var hot = e.target.closest ? e.target.closest('[data-qa-hot]') : null;
+      if (!hot) return;
+      applyQuery(hot.getAttribute('data-qa-hot'));
+      if (searchInput) searchInput.focus();
+    });
+
     groupButtons.forEach(function (btn, i) {
       btn.addEventListener('click', function () {
-        var entries = entriesInGroup(i);
-        paintGroup(i, entries[0].flat, false);
+        VIEW.query = '';
+        if (searchInput) searchInput.value = '';
+        if (clearBtn) clearBtn.hidden = true;
+        VIEW.group = i;
+        VIEW.flat = entriesInGroup(i)[0].flat;
+        paint(false);
       });
     });
 
@@ -281,13 +490,21 @@
       var btn = e.target.closest ? e.target.closest('.qa-q') : null;
       if (!btn) return;
       var idx = Number(btn.getAttribute('data-q'));
+      VIEW.flat = idx;
       showAnswer(idx);
-      btn.focus();
+      Array.prototype.forEach.call(listEl.querySelectorAll('.qa-q'), function (b) {
+        var active = b === btn;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+        b.setAttribute('tabindex', active ? '0' : '-1');
+      });
+      api.actions.markLearned(idx);
     });
 
     listEl.addEventListener('keydown', function (e) {
-      var entries = entriesInGroup(currentGroup);
-      var pos = entries.findIndex(function (x) { return x.flat === currentFlat; });
+      var entries = visibleEntries();
+      var pos = -1;
+      entries.forEach(function (x, i) { if (x.flat === VIEW.flat) pos = i; });
       var next = null;
       if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = pos + 1;
       else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = pos - 1;
@@ -295,21 +512,29 @@
       else if (e.key === 'End') next = entries.length - 1;
       if (next === null) return;
       e.preventDefault();
+      if (!entries.length) return;
       next = (next + entries.length) % entries.length;
-      paintGroup(currentGroup, entries[next].flat, true);
+      VIEW.flat = entries[next].flat;
+      paint(true);
+      api.actions.markLearned(VIEW.flat);
     });
 
     var groupWrap = root.querySelector('.qa-groups');
     groupWrap.addEventListener('keydown', function (e) {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
       e.preventDefault();
-      var next = currentGroup + ((e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : -1);
+      VIEW.query = '';
+      if (searchInput) searchInput.value = '';
+      if (clearBtn) clearBtn.hidden = true;
+      var next = VIEW.group + ((e.key === 'ArrowRight' || e.key === 'ArrowDown') ? 1 : -1);
       next = (next + GROUPS.length) % GROUPS.length;
-      paintGroup(next, entriesInGroup(next)[0].flat, false);
+      VIEW.group = next;
+      VIEW.flat = entriesInGroup(next)[0].flat;
+      paint(false);
       groupButtons[next].focus();
     });
 
-    paintGroup(0, 0, false);
+    paint(false);
 
     Array.prototype.slice.call(root.querySelectorAll('[data-go]')).forEach(function (btn) {
       btn.addEventListener('click', function () { api.go(btn.getAttribute('data-go')); });

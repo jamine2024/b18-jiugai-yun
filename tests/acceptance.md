@@ -83,3 +83,41 @@
 | 一页落地说明 | `docs/one-page.html` | 已交 |
 | 3 分钟备份视频 | `deliverables/b18-demo-3min.mp4` | 已交 |
 | 测试与验收证据 | `tests/calc.test.js`、`tests/e2e.mjs`、`tests/acceptance.md` | 已交 |
+
+
+---
+
+# v1.2 五屏增强验收记录（feat/v12-sections）
+
+验收日期：2026-12-28  
+验收对象：wt-b18-v12-sections（基线 17b7c04，分支 feat/v12-sections）
+
+对照工程（本机已有克隆，只作只读参考，未复制代码）：
+- DecorationEngineeringManagementSystem（预算报价 / 装修进度图文记录 / 装饰材料数量与金额）
+- wangshifu-repair（预约下单 → 师傅到场 → 诊断报价 → 施工 → 完工 → 保修；含预约单号、进度时间线、评价与准备项）
+
+## 本轮改动文件
+
+- assets/js/contract.js：版本 1.2.0；DEFAULT_STATE 新增 favorites / consult / learned / apptPrep / onsiteNote / procurement / journal
+- assets/js/store.js：新字段白名单清洗（cleanConsult / cleanLearned / cleanFavorites / cleanApptPrep / cleanProcurement / cleanJournal）；cleanAppointment 扩到 12 个字段
+- assets/js/actions.js：toggleFavorite / saveConsult / markLearned / cancelAppointment / toggleApptPrep；bookAppointment 扩字段与手机号、面积校验并保留预约编号；confirmOnsite(options) 支持实测面积 × 单价与备注；finishConstruction / toggleProcurement / markAllProcurement / addJournal；switchTemplate 清理流程字段
+- assets/js/screens/knowledge.js + assets/css/knowledge.css：咨询助手需求采集、全题库搜索、已读进度
+- assets/js/screens/design.js + assets/css/design.css：色彩参数（HEX/RGB/HSL/明度/冷暖/色系）、明度筛选、颜色搜索、收藏、相近色推荐、复制配色卡
+- assets/js/screens/appointment.js + assets/css/appointment.css：快捷日期、房屋情况字段、预约编号、4 步时间线、上门前准备清单、.ics、取消预约
+- assets/js/screens/onsite.js + assets/css/onsite.css：核查清单、现场实测录入与实时演算、2 张 SVG 示意、补充备注、确认后「已确认」清单与改写提示
+- assets/js/screens/progress.js + assets/css/progress.css：采购进度条与逐项勾选 / 全部已采购、已完工阶段、施工日志、更新记录
+- tests/calc.test.js：新增 11 组断言（34 组 / 464 条）
+- tests/e2e.mjs：新增 80 条检查（166 条 / 0 失败）
+
+## 口径复核
+
+- [x] 官方默认主线不变：960 → 确认默认 3㎡ × 40 = 120 → 1,080；3 项待核查始终不计入、不写 ¥0
+- [x] 现场实测改成 4㎡ × 50 时：960 + 200 = 1,160，写入 officialEdits.repair（确认页提示已修改），resetOfficialItem('repair') 可回 1,080
+- [x] 扩展模板仍不会自动加 120；确认时 confirmOnsite() 不带 options 或 options 不含有效数字时不改写官方数据
+- [x] 咨询 / 配色 / 预约 / 采购 / 日志均为本机 localStorage 演示数据；无站外请求、无外部字体脚本
+- [x] 未复制参考工程代码；只借鉴其交互结构（预约单号 / 进度阶段 / 采购状态 / 材料推导）
+
+## 自动化结果（2026-12-28 本地 file://）
+
+- node tests/calc.test.js → 34 test groups passed, 464 assertions.
+- node tests/e2e.mjs → 166 checks, 0 failed（含原 86 条 + 新 80 条；无外部网络请求；控制台零错误；375px 无横向溢出）

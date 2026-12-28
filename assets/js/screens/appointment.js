@@ -2,7 +2,19 @@
   'use strict';
 
   var B18 = window.B18;
-  var SLOTS = ['上午 9:00–12:00', '下午 14:00–17:00'];
+  var SLOTS = ['上午 9:00–12:00', '下午 14:00–17:00', '傍晚 17:30–19:30'];
+
+  // 仅在屏内使用的选项文案：值是写进状态与 form 的稳定 id。
+  var HOUSE_TYPES = [ { v: 'living', label: '客厅墙面翻新' }, { v: 'whole', label: '整屋翻新' }, { v: 'kitchen', label: '厨房局部' }, { v: 'bath', label: '卫生间局部' }, { v: 'other', label: '其他' } ];
+  var RESIDENTS = [ { v: 'yes', label: '有人居住' }, { v: 'no', label: '空置' }, { v: 'sometimes', label: '偶尔居住' } ];
+  var DEADLINES = [ { v: 'friday', label: '周五前' }, { v: 'twoweeks', label: '两周内' }, { v: 'flexible', label: '时间灵活' } ];
+  var PREP_ITEMS = [
+    { id: 'floor', label: '给木地板铺好保护垫（或收起易刮蹭物品）' },
+    { id: 'passage', label: '清出门口到墙边的通道' },
+    { id: 'belongings', label: '收好易碎与贵重物品' },
+    { id: 'window', label: '拍下窗边起皮的位置，方便现场对照' },
+    { id: 'contact', label: '保持电话畅通，留意上门时段' }
+  ];
 
   // 仅用于「修改预约」的屏内视图切换，不写入演示状态。
   var editingExisting = false;
@@ -24,6 +36,23 @@
     var d = new Date(+m[1], +m[2] - 1, +m[3]);
     var wd = ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
     return m[1] + ' 年 ' + (+m[2]) + ' 月 ' + (+m[3]) + ' 日 · 周' + wd;
+  }
+
+  function quickDates() {
+    var out = [];
+    var base = new Date();
+    base.setHours(12, 0, 0, 0);
+    for (var k = 1; k <= 7; k++) {
+      var d = new Date(base);
+      d.setDate(d.getDate() + k);
+      var wd = ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
+      out.push({
+        iso: d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()),
+        top: k === 1 ? '明天' : (k === 2 ? '后天' : '周' + wd),
+        sub: (d.getMonth() + 1) + '/' + d.getDate()
+      });
+    }
+    return out;
   }
 
   function fieldError(form, name) {
@@ -68,6 +97,12 @@
     var addressEl = form.querySelector('[name="address"]');
     var contactEl = form.querySelector('[name="contact"]');
     var noteEl = form.querySelector('[name="note"]');
+    var phoneEl = form.querySelector('[name="phone"]');
+    var houseEl = form.querySelector('[name="houseType"]');
+    var areaEl = form.querySelector('[name="area"]');
+    var residentsEl = form.querySelector('[name="residents"]');
+    var keepFloorEl = form.querySelector('[name="keepFloor"]');
+    var deadlineEl = form.querySelector('[name="deadline"]');
     var errors = {};
 
     var date = dateEl ? dateEl.value.trim() : '';
@@ -75,16 +110,29 @@
     var address = addressEl ? addressEl.value.trim() : '';
     var contact = contactEl ? contactEl.value.trim() : '';
     var note = noteEl ? noteEl.value.trim() : '';
+    var phone = phoneEl ? phoneEl.value.replace(/[\s-]/g, '') : '';
+    var houseType = houseEl ? houseEl.value : '';
+    var areaRaw = areaEl ? areaEl.value.trim() : '';
+    var area = areaRaw === '' ? null : Number(areaRaw);
+    var residents = residentsEl ? residentsEl.value : '';
+    var keepFloor = !!(keepFloorEl && keepFloorEl.checked);
+    var deadline = deadlineEl ? deadlineEl.value : '';
 
     if (!date) errors.date = '请选择上门日期。';
     else if (date < minDate) errors.date = '请选择明天及之后的日期。';
     if (!slot) errors.slot = '请选择一个上门时段。';
     if (!address) errors.address = '请填写上门地址。';
     if (!contact) errors.contact = '请填写联系人。';
+    if (phone && !/^1[3-9]\d{9}$/.test(phone)) errors.phone = '手机号格式不对：请填 11 位手机号，或留空。';
+    if (area !== null && (!isFinite(area) || area <= 0 || area > 2000)) errors.area = '面积请填 0–2000 之间的数字，或留空。';
 
     return {
       errors: errors,
-      values: { date: date, slot: slot, address: address, contact: contact, note: note }
+      values: {
+        date: date, slot: slot, address: address, contact: contact, note: note,
+        phone: phone, houseType: houseType, area: areaRaw === '' ? null : area,
+        residents: residents, keepFloor: keepFloor, deadline: deadline
+      }
     };
   }
 
@@ -149,6 +197,21 @@
         '</label>';
     }).join('');
 
+    function selectHtml(name, id, options, current, placeholder) {
+      return '<select class="b18-select" id="' + id + '" name="' + name + '">' +
+        '<option value="">' + placeholder + '</option>' +
+        options.map(function (o) {
+          return '<option value="' + esc(o.v) + '"' + (current === o.v ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+        }).join('') +
+      '</select>';
+    }
+
+    var quick = quickDates().map(function (q) {
+      var active = appt.date === q.iso;
+      return '<button class="quick-date' + (active ? ' is-active' : '') + '" type="button" data-quick-date="' + esc(q.iso) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' +
+        '<strong>' + esc(q.top) + '</strong><small class="b18-num">' + esc(q.sub) + '</small></button>';
+    }).join('');
+
     return '' +
       '<div class="appointment-layout">' +
         '<section class="b18-card appointment-form-card">' +
@@ -160,16 +223,23 @@
             '<span class="b18-badge b18-badge-info">演示预约</span>' +
           '</div>' +
           '<form id="appointment-form" class="appointment-form" novalidate>' +
+            '<div class="b18-field">' +
+              '<label for="appt-date">上门日期 <span class="req">*</span></label>' +
+              '<div class="quick-dates" role="group" aria-label="快捷选择日期">' + quick + '</div>' +
+              '<input class="b18-input" type="date" id="appt-date" name="date" min="' + minDate + '" value="' + esc(appt.date || '') + '">' +
+              '<p class="b18-field-error" data-err="date" hidden></p>' +
+            '</div>' +
             '<div class="appointment-form-grid">' +
-              '<div class="b18-field">' +
-                '<label for="appt-date">上门日期 <span class="req">*</span></label>' +
-                '<input class="b18-input" type="date" id="appt-date" name="date" min="' + minDate + '" value="' + esc(appt.date || '') + '">' +
-                '<p class="b18-field-error" data-err="date" hidden></p>' +
-              '</div>' +
               '<div class="b18-field">' +
                 '<label id="appt-slot-label">上门时段 <span class="req">*</span></label>' +
                 '<div class="slot-group" role="radiogroup" aria-labelledby="appt-slot-label">' + slotOptions + '</div>' +
                 '<p class="b18-field-error" data-err="slot" hidden></p>' +
+              '</div>' +
+              '<div class="b18-field">' +
+                '<label for="appt-phone">手机号 <span class="opt">选填</span></label>' +
+                '<input class="b18-input" type="tel" id="appt-phone" name="phone" inputmode="numeric" maxlength="11" autocomplete="tel" ' +
+                  'placeholder="11 位手机号（演示填写）" value="' + esc(appt.phone || '') + '">' +
+                '<p class="b18-field-error" data-err="phone" hidden></p>' +
               '</div>' +
             '</div>' +
 
@@ -194,6 +264,30 @@
               '</div>' +
             '</div>' +
 
+            '<fieldset class="appt-house">' +
+              '<legend>房屋情况 <span class="opt">选填 · 帮工作人员提前准备</span></legend>' +
+              '<div class="appointment-form-grid">' +
+                '<div class="b18-field">' +
+                  '<label for="appt-house-type">房屋类型</label>' +
+                  selectHtml('houseType', 'appt-house-type', HOUSE_TYPES, appt.houseType || '', '请选择（选填）') +
+                '</div>' +
+                '<div class="b18-field">' +
+                  '<label for="appt-area">房屋面积（平方米）</label>' +
+                  '<input class="b18-input" type="number" id="appt-area" name="area" min="1" max="2000" step="1" inputmode="decimal" placeholder="如 60（选填）" value="' + esc(appt.area == null ? '' : appt.area) + '">' +
+                  '<p class="b18-field-error" data-err="area" hidden></p>' +
+                '</div>' +
+                '<div class="b18-field">' +
+                  '<label for="appt-residents">居住状态</label>' +
+                  selectHtml('residents', 'appt-residents', RESIDENTS, appt.residents || '', '请选择（选填）') +
+                '</div>' +
+                '<div class="b18-field">' +
+                  '<label for="appt-deadline">期望完工</label>' +
+                  selectHtml('deadline', 'appt-deadline', DEADLINES, appt.deadline || '', '请选择（选填）') +
+                '</div>' +
+              '</div>' +
+              '<label class="appt-check"><input type="checkbox" name="keepFloor" value="keep"' + (appt.keepFloor ? ' checked' : '') + '><span>木地板要保留（按原样保护，保护费用待现场核查确认）</span></label>' +
+            '</fieldset>' +
+
             '<p class="b18-field-error appointment-form-error" id="appt-form-error" role="alert" hidden></p>' +
 
             '<div class="appointment-form-foot">' +
@@ -209,6 +303,90 @@
       '</div>';
   }
 
+  function timelineHtml(state, appt, ui) {
+    var done = state.onsiteConfirmed === true;
+    var steps = [
+      { name: '已提交', desc: '预约信息已记录（演示）', state: 'done', time: ui.when(appt.createdAt) || '' },
+      { name: '待确认', desc: done ? '演示：已进入现场核查' : '演示：等待工作人员确认时段', state: done ? 'done' : 'current', time: '' },
+      { name: '上门核查', desc: done ? '已完成现场核查（演示）' : '按预约日期上门', state: done ? 'done' : 'pending', time: '' },
+      { name: '更新报价', desc: done ? '报价已更新为 1,080 元口径' : '核查后更新暂估单', state: done ? 'current' : 'pending', time: '' }
+    ];
+    return '<ol class="appt-timeline" aria-label="预约进度">' + steps.map(function (st) {
+      return '<li class="appt-tl-item is-' + st.state + '">' +
+        '<span class="appt-tl-dot" aria-hidden="true">' + (st.state === 'done' ? '✓' : '') + '</span>' +
+        '<div class="appt-tl-body"><strong>' + ui.esc(st.name) + '</strong>' +
+          '<small>' + ui.esc(st.desc) + '</small>' +
+          (st.time ? '<em class="b18-num">' + ui.esc(st.time) + '</em>' : '') +
+        '</div>' +
+      '</li>';
+    }).join('') + '</ol>';
+  }
+
+  function prepHtml(state, ui) {
+    var done = Array.isArray(state.apptPrep) ? state.apptPrep : [];
+    var set = {};
+    done.forEach(function (id) { set[id] = true; });
+    var items = PREP_ITEMS.map(function (it) {
+      var on = !!set[it.id];
+      return '<li><button class="prep-item' + (on ? ' is-on' : '') + '" type="button" data-prep="' + ui.esc(it.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        '<span class="prep-box" aria-hidden="true">' + (on ? '✓' : '') + '</span>' +
+        '<span>' + ui.esc(it.label) + '</span>' +
+      '</button></li>';
+    }).join('');
+    return '<section class="b18-card b18-card--soft appt-prep" aria-labelledby="appt-prep-title">' +
+      '<div class="appt-prep-head"><h2 class="b18-section-title" id="appt-prep-title">上门前准备清单</h2>' +
+      '<span class="b18-badge b18-badge-info">已准备 ' + done.filter(function (id) { return PREP_ITEMS.some(function (x) { return x.id === id; }); }).length + ' / ' + PREP_ITEMS.length + '</span></div>' +
+      '<ul class="prep-list">' + items + '</ul>' +
+      '<p class="b18-hint">只在本机打勾记录，不会通知任何工作人员。</p>' +
+    '</section>';
+  }
+
+  function slotTimes(slot) {
+    var m = String(slot || '').match(/(\d{1,2}):(\d{2}).*?(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    return { start: pad(+m[1]) + ':' + m[2], end: pad(+m[3]) + ':' + m[4] };
+  }
+
+  function buildIcs(appt) {
+    var d = String(appt.date || '').replace(/-/g, '');
+    var t = slotTimes(appt.slot);
+    var start = d + 'T' + (t ? t.start.replace(':', '') : '0900') + '00';
+    var end = d + 'T' + (t ? t.end.replace(':', '') : '1200') + '00';
+    function clean(s) { return String(s == null ? '' : s).replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;'); }
+    var desc = '预约编号 ' + (appt.code || '') + '｜旧改云演示预约，不会真实上门。';
+    return [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//B18//jiugai-yun demo//CN',
+      'CALSCALE:GREGORIAN',
+      'BEGIN:VEVENT',
+      'UID:' + clean(appt.code || 'b18-demo') + '@b18.demo',
+      'DTSTAMP:' + new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z'),
+      'DTSTART;TZID=Asia/Shanghai:' + start,
+      'DTEND;TZID=Asia/Shanghai:' + end,
+      'SUMMARY:' + clean('旧改云 · 现场核查（演示预约）'),
+      'LOCATION:' + clean(appt.address || ''),
+      'DESCRIPTION:' + clean(desc),
+      'END:VEVENT',
+      'END:VCALENDAR'
+    ].join('\r\n');
+  }
+
+  function downloadIcs(appt) {
+    try {
+      var blob = new Blob([buildIcs(appt)], { type: 'text/calendar;charset=utf-8' });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = 'jiugai-appointment-' + (appt.date || 'demo') + '.ics';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+      return true;
+    } catch (e) { return false; }
+  }
+
   function successHtml(state, api) {
     var ui = api.ui;
     var esc = ui.esc;
@@ -216,6 +394,20 @@
     var done = state.onsiteConfirmed === true;
     var note = appt.note ? esc(appt.note) : '<span class="appt-empty">未填写</span>';
     var submitted = ui.when(appt.createdAt) || '—';
+    var houseType = '';
+    HOUSE_TYPES.forEach(function (o) { if (o.v === appt.houseType) houseType = o.label; });
+    var residents = '';
+    RESIDENTS.forEach(function (o) { if (o.v === appt.residents) residents = o.label; });
+    var deadline = '';
+    DEADLINES.forEach(function (o) { if (o.v === appt.deadline) deadline = o.label; });
+
+    var extraRows = '';
+    if (houseType) extraRows += '<div><dt>房屋类型</dt><dd>' + esc(houseType) + '</dd></div>';
+    if (appt.area != null) extraRows += '<div><dt>面积</dt><dd>' + esc(appt.area) + ' 平方米</dd></div>';
+    if (residents) extraRows += '<div><dt>居住状态</dt><dd>' + esc(residents) + '</dd></div>';
+    if (deadline) extraRows += '<div><dt>期望完工</dt><dd>' + esc(deadline) + ' <span class="opt">仅记录诉求</span></dd></div>';
+    if (appt.keepFloor) extraRows += '<div><dt>木地板</dt><dd>保留原样（保护费用待核）</dd></div>';
+    if (appt.phone) extraRows += '<div><dt>手机号</dt><dd>' + esc(appt.phone) + '</dd></div>';
 
     var nextCard = done
       ? '' +
@@ -247,6 +439,7 @@
 
     return '' +
       '<div class="appointment-layout">' +
+        '<div class="appointment-main">' +
         '<section class="b18-card appointment-success-card">' +
           '<div class="appointment-success-top">' +
             '<span class="appointment-check" aria-hidden="true">' +
@@ -259,7 +452,10 @@
               '<h2>预约已记下</h2>' +
               '<p class="b18-hint">接下来由工作人员上门核查，再把现场记录带回报价单。</p>' +
             '</div>' +
+            (appt.code ? '<div class="appt-code"><span>预约编号</span><strong class="b18-num" id="appt-code">' + esc(appt.code) + '</strong></div>' : '') +
           '</div>' +
+
+          timelineHtml(state, appt, ui) +
 
           '<dl class="appointment-summary">' +
             '<div><dt>上门日期</dt><dd>' + esc(formatDateCN(appt.date)) + '</dd></div>' +
@@ -267,6 +463,7 @@
             '<div class="is-wide"><dt>上门地址</dt><dd>' + esc(appt.address) + '</dd></div>' +
             '<div><dt>联系人</dt><dd>' + esc(appt.contact) + '</dd></div>' +
             '<div><dt>提交时间</dt><dd>' + esc(submitted) + '</dd></div>' +
+            extraRows +
             '<div class="is-wide"><dt>备注</dt><dd>' + note + '</dd></div>' +
           '</dl>' +
 
@@ -278,10 +475,14 @@
           '<div class="b18-actions appointment-success-actions no-print">' +
             primary +
             '<button class="b18-btn" type="button" id="appt-edit">修改预约</button>' +
+            '<button class="b18-btn" type="button" id="appt-ics">添加到日历（.ics）</button>' +
             '<button class="b18-textlink" type="button" data-go="quote">返回暂估单</button>' +
+            '<button class="b18-textlink appt-cancel-link" type="button" id="appt-cancel">取消预约</button>' +
           '</div>' +
           '<p class="b18-hint appointment-privacy">演示预约，不会真实上门服务；信息只保存在本机浏览器。</p>' +
         '</section>' +
+        prepHtml(state, ui) +
+        '</div>' +
         '<aside class="appointment-aside">' +
           nextCard +
           '<section class="b18-card b18-card--soft appointment-tip">' +
@@ -296,6 +497,30 @@
   function bindForm(root, api, minDate) {
     var form = root.querySelector('#appointment-form');
     if (!form) return;
+
+    // 快捷日期：只改 date 输入框并高亮，真正的校验与提交仍走同一条 readAndValidate。
+    var dateEl = form.querySelector('[name="date"]');
+    Array.prototype.forEach.call(form.querySelectorAll('[data-quick-date]'), function (btn) {
+      btn.addEventListener('click', function () {
+        if (!dateEl) return;
+        dateEl.value = btn.getAttribute('data-quick-date');
+        Array.prototype.forEach.call(form.querySelectorAll('[data-quick-date]'), function (b) {
+          var on = b === btn;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        setError(form, 'date', '');
+      });
+    });
+    if (dateEl) {
+      dateEl.addEventListener('change', function () {
+        Array.prototype.forEach.call(form.querySelectorAll('[data-quick-date]'), function (b) {
+          var on = b.getAttribute('data-quick-date') === dateEl.value;
+          b.classList.toggle('is-active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      });
+    }
 
     form.addEventListener('submit', function (event) {
       event.preventDefault();
@@ -320,7 +545,7 @@
         api.ui.toast(result.error || '预约信息不完整。', 'error');
         return;
       }
-      api.ui.toast('预约已记录（演示）');
+      api.ui.toast('预约已记录（演示）' + (result && result.code ? ' · ' + result.code : ''));
     });
 
     var cancel = root.querySelector('#appt-cancel-edit');
@@ -351,6 +576,36 @@
       edit.addEventListener('click', function () {
         editingExisting = true;
         api.go('appointment');
+      });
+    }
+
+    // 上门前准备清单：打勾写入 state.apptPrep（只在本机）。
+    Array.prototype.forEach.call(root.querySelectorAll('[data-prep]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var res = api.actions.toggleApptPrep(btn.getAttribute('data-prep'));
+        if (res && !res.ok) api.ui.toast(res.error || '操作失败。', 'error');
+      });
+    });
+
+    var ics = root.querySelector('#appt-ics');
+    if (ics) {
+      ics.addEventListener('click', function () {
+        var ok = downloadIcs(api.state.appointment || {});
+        api.ui.toast(ok ? '已生成日历文件（.ics · 演示预约）' : '日历文件生成失败', ok ? undefined : 'error');
+      });
+    }
+
+    // 取消预约：第一下只把按钮切成确认态，第二下才真的清空（避免误触）。
+    var cancelBtn = root.querySelector('#appt-cancel');
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', function () {
+        if (cancelBtn.getAttribute('data-armed') !== '1') {
+          cancelBtn.setAttribute('data-armed', '1');
+          cancelBtn.textContent = '再点一次，确认取消预约';
+          return;
+        }
+        api.actions.cancelAppointment();
+        api.ui.toast('预约已取消（演示）');
       });
     }
   }

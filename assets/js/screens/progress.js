@@ -42,6 +42,38 @@
     if (goQuote) {
       goQuote.addEventListener('click', function () { api.go('quote'); });
     }
+    Array.prototype.forEach.call(root.querySelectorAll('[data-proc-toggle]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var res = api.actions.toggleProcurement(btn.getAttribute('data-proc-toggle'));
+        if (res && res.ok) api.ui.toast(res.bought ? '已标记为已采购（演示）' : '已改回未采购（演示）');
+        else if (res && res.error) api.ui.toast(res.error, 'error');
+      });
+    });
+    var allBtn = root.querySelector('[data-proc-all]');
+    if (allBtn) {
+      allBtn.addEventListener('click', function () {
+        var res = api.actions.markAllProcurement();
+        if (res && res.ok) api.ui.toast('采购清单已全部标记为已采购（演示）');
+        else if (res && res.error) api.ui.toast(res.error, 'error');
+      });
+    }
+    var finishBtn = root.querySelector('[data-action="finish-construction"]');
+    if (finishBtn) {
+      finishBtn.addEventListener('click', function () {
+        var res = api.actions.finishConstruction();
+        if (res && res.ok) api.ui.toast('已登记完工（演示）');
+        else if (res && res.error) api.ui.toast(res.error, 'error');
+      });
+    }
+    var journalBtn = root.querySelector('[data-action="add-journal"]');
+    if (journalBtn) {
+      journalBtn.addEventListener('click', function () {
+        var input = root.querySelector('#journal-input');
+        var res = api.actions.addJournal(input ? input.value : '');
+        if (res && res.ok) api.ui.toast('施工日志已记录（演示）');
+        else api.ui.toast((res && res.error) || '日志保存失败', 'error');
+      });
+    }
   }
 
   function previewHtml(ui) {
@@ -111,7 +143,9 @@
   function timelineHtml(state, ui, official, listLength) {
     var verified = findEntry(state, '已核查');
     var construction = findEntry(state, '施工中');
+    var finishedEntry = findEntry(state, '已完工');
     var started = !!construction;
+    var finished = !!finishedEntry;
     var purchaseNote = started
       ? ''
       : (official
@@ -121,7 +155,8 @@
       { name: '待核查', cls: 'is-done', status: '已完成', time: '', note: '' },
       { name: '已核查', cls: 'is-done', status: '已完成', time: verified && verified.at ? ui.when(verified.at) : '', note: verified && verified.note ? verified.note : '' },
       { name: '待采购', cls: started ? 'is-done' : 'is-current', status: started ? '已完成' : '当前阶段', time: '', note: purchaseNote },
-      { name: '施工中', cls: started ? 'is-current' : 'is-pending', status: started ? '当前阶段' : '待开始', time: construction && construction.at ? ui.when(construction.at) : '', note: construction && construction.note ? construction.note : '' }
+      { name: '施工中', cls: finished ? 'is-done' : (started ? 'is-current' : 'is-pending'), status: finished ? '已完成' : (started ? '当前阶段' : '待开始'), time: construction && construction.at ? ui.when(construction.at) : '', note: construction && construction.note ? construction.note : '' },
+      { name: '已完工', cls: finished ? 'is-current' : 'is-pending', status: finished ? '当前阶段' : '待开始', time: finishedEntry && finishedEntry.at ? ui.when(finishedEntry.at) : '', note: finishedEntry && finishedEntry.note ? finishedEntry.note : '' }
     ];
     var timeline = '';
     stages.forEach(function (stage, i) {
@@ -138,7 +173,7 @@
           '</div>' +
         '</li>';
     });
-    return { html: timeline, started: started };
+    return { html: timeline, started: started, finished: finished };
   }
 
   function renderConfirmed(root, api) {
@@ -153,11 +188,16 @@
     var list = api.quote.procurement(state);
     var tl = timelineHtml(state, ui, official, list.length);
     var started = tl.started;
+    var finished = tl.finished;
+    var procMap = state.procurement && typeof state.procurement === 'object' ? state.procurement : {};
+    var boughtCount = 0;
 
     var procHtml = '';
     list.forEach(function (item) {
+      var bought = !!(procMap[item.id] && procMap[item.id].bought);
+      if (bought) boughtCount += 1;
       procHtml +=
-        '<li class="proc-row">' +
+        '<li class="proc-row' + (bought ? ' proc-row--bought' : '') + '">' +
           '<div class="proc-field proc-field--material">' +
             '<span class="proc-label">材料</span>' +
             '<span class="proc-material">' + ui.esc(item.material) + '</span>' +
@@ -173,7 +213,10 @@
           '</div>' +
           '<div class="proc-field proc-field--status">' +
             '<span class="proc-label">采购状态</span>' +
-            '<span class="b18-badge b18-badge-pending">' + ui.esc(item.state) + '</span>' +
+            (bought
+              ? '<span class="b18-badge b18-badge-ok">已采购（演示）</span>' + (procMap[item.id].at ? '<span class="proc-time b18-num">' + ui.esc(ui.when(procMap[item.id].at)) + '</span>' : '')
+              : '<span class="b18-badge b18-badge-pending">' + ui.esc(item.state) + '</span>') +
+            '<button class="proc-toggle" type="button" data-proc-toggle="' + ui.esc(item.id) + '">' + (bought ? '改回未采购' : '标记已采购') + '</button>' +
           '</div>' +
         '</li>';
     });
@@ -183,29 +226,73 @@
         '</span></li>';
     }
 
+    var allBought = list.length > 0 && boughtCount === list.length;
     var headBadges;
     if (official) {
       headBadges =
-        '<span class="b18-badge b18-badge-pending">已完成现场检查 · 未采购</span>' +
-        (started ? '<span class="b18-badge b18-badge-clay">施工中 · 演示</span>' : '');
+        '<span class="b18-badge ' + (allBought ? 'b18-badge-ok' : 'b18-badge-pending') + '">已完成现场检查 · ' + (list.length ? (allBought ? '已全部采购（演示）' : '已采购 ' + boughtCount + ' / ' + list.length) : '未采购') + '</span>' +
+        (finished ? '<span class="b18-badge b18-badge-ok">已完工 · 演示</span>' : (started ? '<span class="b18-badge b18-badge-clay">施工中 · 演示</span>' : ''));
     } else {
       headBadges =
         '<span class="b18-badge b18-badge-pending">扩展模板 · 演示推导</span>' +
         (list.length
-          ? '<span class="b18-badge b18-badge-info">已完成现场检查 · 未采购</span>'
+          ? '<span class="b18-badge ' + (allBought ? 'b18-badge-ok' : 'b18-badge-info') + '">已完成现场检查 · ' + (allBought ? '已全部采购（演示）' : '已采购 ' + boughtCount + ' / ' + list.length) + '</span>'
           : '<span class="b18-badge b18-badge-info">待核价 · 暂无采购项</span>') +
-        (started ? '<span class="b18-badge b18-badge-clay">施工中 · 演示</span>' : '');
+        (finished ? '<span class="b18-badge b18-badge-ok">已完工 · 演示</span>' : (started ? '<span class="b18-badge b18-badge-clay">施工中 · 演示</span>' : ''));
     }
 
     var procBadge = list.length
-      ? ui.esc(list.length) + ' 项 · 未采购'
+      ? ui.esc(list.length) + ' 项 · 已采购 ' + ui.esc(boughtCount) + ' / ' + ui.esc(list.length)
       : (official ? '0 项' : '待核价 · 暂无采购项');
+    var procPct = list.length ? Math.round(boughtCount / list.length * 100) : 0;
+    var procProgressHtml = list.length
+      ? '<div class="proc-progress" aria-label="采购进度">' +
+          '<div class="proc-progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + procPct + '"><i style="width:' + procPct + '%"></i></div>' +
+          '<span class="proc-progress-text">已采购 <strong class="b18-num">' + ui.esc(boughtCount) + ' / ' + ui.esc(list.length) + '</strong>（演示登记）</span>' +
+          (boughtCount < list.length ? '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-proc-all>全部标记已采购</button>' : '') +
+        '</div>'
+      : '';
     var procFoot = official
       ? '清单由已确认报价项推导；不含规格、品牌和单价，规格与用量以现场核算为准。'
       : '清单由已定价的扩展项目推导；待核价项目不生成采购项；不含规格、品牌和单价，规格与用量以现场核算为准。';
     var ctaHint = official
       ? '进度为演示登记，非工地实时监控；可施工日期仍待确认。'
       : '进度为演示登记，非工地实时监控；扩展模板的施工日期以实际确认为准。';
+
+    var journal = Array.isArray(state.journal) ? state.journal : [];
+    var journalHtml =
+      '<section class="b18-card journal-card" aria-labelledby="journal-title">' +
+        '<div class="progress-card-head">' +
+          '<h2 class="b18-section-title" id="journal-title">施工日志</h2>' +
+          '<span class="b18-badge b18-badge-info">演示登记 · ' + ui.esc(journal.length) + ' 条</span>' +
+        '</div>' +
+        (journal.length
+          ? '<ul class="journal-list">' + journal.slice().reverse().map(function (j) {
+              return '<li><time class="b18-num">' + ui.esc(ui.when(j.at)) + '</time><p>' + ui.esc(j.text) + '</p></li>';
+            }).join('') + '</ul>'
+          : '<p class="b18-hint">还没有施工日志。记录一条现场进展（演示），只保存在本机浏览器。</p>') +
+        '<div class="journal-form">' +
+          '<label class="journal-label" for="journal-input">新增一条日志（最多 200 字）</label>' +
+          '<div class="journal-input-row">' +
+            '<input class="b18-input" id="journal-input" type="text" maxlength="200" autocomplete="off" placeholder="例如：墙面基层清理完成，明天开始涂刷">' +
+            '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="add-journal">记录</button>' +
+          '</div>' +
+        '</div>' +
+      '</section>';
+
+    var recent = (state.history || []).slice(-8).reverse();
+    var updatesHtml =
+      '<section class="b18-card b18-card--soft updates-card" aria-labelledby="updates-title">' +
+        '<div class="progress-card-head">' +
+          '<h2 class="b18-section-title" id="updates-title">更新记录</h2>' +
+          '<span class="b18-badge b18-badge-info">最近 ' + ui.esc(recent.length) + ' 条</span>' +
+        '</div>' +
+        (recent.length
+          ? '<ul class="upd-list">' + recent.map(function (e) {
+              return '<li class="upd-item"><time class="b18-num">' + ui.esc(ui.when(e.at)) + '</time><span>' + ui.esc(e.text) + '</span></li>';
+            }).join('') + '</ul>'
+          : '<p class="b18-hint">还没有更新记录。</p>') +
+      '</section>';
 
     var sideHtml = '';
     if (official) {
@@ -275,6 +362,7 @@
                 '<h2 class="b18-section-title" id="proc-title">采购清单</h2>' +
                 '<span class="b18-badge b18-badge-pending">' + procBadge + '</span>' +
               '</div>' +
+              procProgressHtml +
               '<ul class="proc-list">' + procHtml + '</ul>' +
               '<p class="b18-hint proc-foot">' + ui.esc(procFoot) + '</p>' +
             '</section>' +
@@ -286,12 +374,17 @@
               '</div>' +
               '<ol class="timeline">' + tl.html + '</ol>' +
               '<div class="progress-cta">' +
-                (started
-                  ? '<span class="progress-done-pill">' + ICON_CHECK + ' 已登记施工中（演示）</span>'
-                  : '<button class="b18-btn b18-btn-primary" type="button" data-action="start-construction">登记开始施工（演示）</button>') +
+                (finished
+                  ? '<span class="progress-done-pill">' + ICON_CHECK + ' 已登记完工（演示）</span>'
+                  : (started
+                    ? '<button class="b18-btn b18-btn-primary" type="button" data-action="finish-construction">登记完工（演示）</button>'
+                    : '<button class="b18-btn b18-btn-primary" type="button" data-action="start-construction">登记开始施工（演示）</button>')) +
                 '<p class="b18-hint progress-cta-hint">' + ui.esc(ctaHint) + '</p>' +
               '</div>' +
             '</section>' +
+
+            journalHtml +
+            updatesHtml +
           '</div>' +
 
           '<aside class="progress-side">' + sideHtml + '</aside>' +

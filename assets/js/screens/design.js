@@ -3,11 +3,101 @@
 
   var B18 = window.B18;
   var activeFamily = 'all';
+  var activeLight = 'all';   // all | light | mid | deep
+  var onlyFav = false;
+  var colorQuery = '';
+
+  var LIGHT_LABELS = { all: '全部明度', light: '浅', mid: '中', deep: '深' };
 
   function familyName(api, id) {
     var list = api.catalog.COLOR_FAMILIES;
     for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i].name;
     return id;
+  }
+
+  // 把 #rrggbb 转成 {h,s,l}（h 0–360，s/l 0–100）。只做展示用的颜色参数，不参与计价。
+  function hslOf(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return null;
+    var n = parseInt(m[1], 16);
+    var r = ((n >> 16) & 255) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    var h = 0, s = 0, l = (mx + mn) / 2;
+    if (mx !== mn) {
+      var d = mx - mn;
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      h = mx === r ? ((g - b) / d + (g < b ? 6 : 0)) : (mx === g ? ((b - r) / d + 2) : ((r - g) / d + 4));
+      h /= 6;
+    }
+    return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) };
+  }
+
+  function rgbOf(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    if (!m) return '';
+    var n = parseInt(m[1], 16);
+    return ((n >> 16) & 255) + ', ' + ((n >> 8) & 255) + ', ' + (n & 255);
+  }
+
+  function lightBand(l) {
+    if (l >= 76) return 'light';
+    if (l < 60) return 'deep';
+    return 'mid';
+  }
+
+  // 冷暖按色系 + HSL 饱和度推断，只用于挑选时的参考描述。
+  function toneOf(c, hsl) {
+    if (c.family === 'warm') return '暖调';
+    if (c.family === 'cool') return '冷调';
+    if (c.family === 'natural') return '自然';
+    return hsl && hsl.s >= 15 ? '暖中性' : '中性';
+  }
+
+  function metricHtml(c) {
+    var hsl = hslOf(c.wall) || { h: 0, s: 0, l: 0 };
+    return '<div class="design-metrics">' +
+      '<div><span>色值</span><strong class="b18-num">' + String(c.wall).toUpperCase() + '</strong></div>' +
+      '<div><span>RGB</span><strong class="b18-num">' + rgbOf(c.wall) + '</strong></div>' +
+      '<div><span>HSL</span><strong class="b18-num">' + hsl.h + '° / ' + hsl.s + '% / ' + hsl.l + '%</strong></div>' +
+      '<div><span>明度</span><strong>' + hsl.l + '% · ' + LIGHT_LABELS[lightBand(hsl.l)] + '</strong></div>' +
+      '<div><span>冷暖</span><strong>' + toneOf(c, hsl) + '</strong></div>' +
+      '<div><span>色系</span><strong>' + familyName({ catalog: B18.catalog }, c.family) + '</strong></div>' +
+    '</div>';
+  }
+
+  function paletteText(state, byId) {
+    var ids = (state.compareColors || []).filter(function (id) { return !!byId[id]; });
+    var primary = state.scheme && byId[state.scheme] ? state.scheme : ids[0];
+    var lines = ['旧改云 · 配色卡（预置配色示意，非实拍）'];
+    if (primary) lines.push('主色：' + byId[primary].name + ' ' + byId[primary].wall);
+    var others = ids.filter(function (id) { return id !== primary; }).map(function (id) { return byId[id].name + ' ' + byId[id].wall; });
+    if (others.length) lines.push('对比：' + others.join('、'));
+    lines.push('选色不改变工程量与价格；演示色卡不代表真实涂料色号。');
+    return lines.join('\n');
+  }
+
+  function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () { return legacyCopy(text); });
+      }
+    } catch (e) {}
+    return Promise.resolve(legacyCopy(text));
+  }
+
+  function legacyCopy(text) {
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-1000px';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (e) { return false; }
   }
 
   function render(root, api) {
@@ -22,17 +112,30 @@
     var compareIds = (state.compareColors || []).filter(function (id) { return !!byId[id]; }).slice(0, 3);
     var compareSet = {};
     compareIds.forEach(function (id) { compareSet[id] = true; });
+    var favorites = Array.isArray(state.favorites) ? state.favorites : [];
+    var favSet = {};
+    favorites.forEach(function (id) { favSet[id] = true; });
 
     if (activeFamily !== 'all' && !families.some(function (f) { return f.id === activeFamily; })) activeFamily = 'all';
-    var demoColors = colors.filter(function (c) {
-      if (c.official) return false;
-      return activeFamily === 'all' || c.family === activeFamily;
-    });
+
+    function matchesFilters(c) {
+      if (activeFamily !== 'all' && c.family !== activeFamily) return false;
+      var hsl = hslOf(c.wall) || { l: 0 };
+      if (activeLight !== 'all' && lightBand(hsl.l) !== activeLight) return false;
+      if (onlyFav && !favSet[c.id]) return false;
+      var q = String(colorQuery || '').trim().toLowerCase();
+      if (q) {
+        var hay = (c.name + ' ' + c.en + ' ' + c.note + ' ' + c.desc + ' ' + c.wall).toLowerCase();
+        if (hay.indexOf(q) < 0) return false;
+      }
+      return true;
+    }
 
     // 官方样例两张大卡：保留 .design-card / data-scheme 供原有验收选择器使用。
     var officialCards = officialOrder.map(function (id) {
       var c = byId[id];
       var isSelected = primary && primary.id === id;
+      var hsl = hslOf(c.wall);
       return '<button class="design-card' + (isSelected ? ' is-selected' : '') + '" type="button"' +
         ' role="radio" aria-checked="' + (isSelected ? 'true' : 'false') + '" data-scheme="' + esc(id) + '">' +
         '<span class="design-figure">' +
@@ -46,6 +149,7 @@
             '<span class="design-dot" aria-hidden="true"></span>' +
           '</span>' +
           '<span class="design-desc">' + esc(c.desc) + '</span>' +
+          '<span class="design-params b18-num">' + esc(String(c.wall).toUpperCase()) + ' · 明度 ' + hsl.l + '% · ' + toneOf(c, hsl) + '</span>' +
         '</span>' +
       '</button>';
     }).join('');
@@ -64,6 +168,7 @@
       }
       var c = byId[cid];
       var isPrimary = primary && primary.id === cid;
+      var chsl = hslOf(c.wall);
       compareSlots += '<article class="compare-card' + (isPrimary ? ' is-primary' : '') + '" data-compare="' + esc(cid) + '">' +
         '<figure class="compare-figure">' +
           '<img src="' + esc(c.img) + '" alt="' + esc(c.name) + '配色示意：保留木地板的客厅" loading="lazy" width="1280" height="854">' +
@@ -72,6 +177,11 @@
             (c.official ? '<span class="b18-badge b18-badge-ok">官方</span>' : '<span class="b18-badge b18-badge-pending">演示色卡</span>') +
           '</figcaption>' +
         '</figure>' +
+        '<div class="compare-params b18-num">' +
+          '<span>色值 ' + esc(String(c.wall).toUpperCase()) + '</span>' +
+          '<span>明度 ' + chsl.l + '% · ' + LIGHT_LABELS[lightBand(chsl.l)] + '</span>' +
+          '<span>' + toneOf(c, chsl) + '</span>' +
+        '</div>' +
         '<div class="compare-actions">' +
           '<button class="b18-btn b18-btn-sm ' + (isPrimary ? 'b18-btn-ghost' : 'b18-btn-primary') + '" type="button" data-set-primary="' + esc(cid) + '"' + (isPrimary ? ' aria-pressed="true"' : '') + '>' + (isPrimary ? '当前主色 ✓' : '设为主色') + '</button>' +
           '<button class="compare-remove" type="button" data-remove-compare="' + esc(cid) + '"' + (compareIds.length <= 1 ? ' disabled' : '') + '>移出对比</button>' +
@@ -79,28 +189,33 @@
       '</article>';
     }
 
-    // 色系筛选
+    // 色系筛选 + 明度筛选 + 收藏 + 颜色搜索
     var familyTabs = '<button class="family-tab' + (activeFamily === 'all' ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (activeFamily === 'all' ? 'true' : 'false') + '" data-family="all">全部</button>' +
       families.map(function (f) {
         return '<button class="family-tab' + (activeFamily === f.id ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (activeFamily === f.id ? 'true' : 'false') + '" data-family="' + esc(f.id) + '">' + esc(f.name) + '</button>';
       }).join('');
-
-    // 演示色卡网格
-    var swatches = demoColors.map(function (c) {
-      var inCompare = !!compareSet[c.id];
-      var isPrimary = primary && primary.id === c.id;
-      return '<div class="swatch-card' + (isPrimary ? ' is-primary' : '') + (inCompare ? ' is-compared' : '') + '">' +
-        '<button class="swatch" type="button" data-color="' + esc(c.id) + '" aria-pressed="' + (inCompare ? 'true' : 'false') + '" aria-label="' + (inCompare ? '移出对比：' : '加入对比：') + esc(c.name) + '">' +
-          '<span class="swatch-dot" style="background:' + esc(c.wall) + '"></span>' +
-          '<span class="swatch-text"><strong>' + esc(c.name) + '</strong><small>' + esc(c.note) + '</small></span>' +
-          '<span class="swatch-state">' + (inCompare ? '对比中 ✓' : '＋ 对比') + '</span>' +
-        '</button>' +
-        '<button class="swatch-primary" type="button" data-set-primary="' + esc(c.id) + '"' + (isPrimary ? ' aria-pressed="true"' : '') + '>' + (isPrimary ? '当前主色 ✓' : '设为主色') + '</button>' +
-      '</div>';
+    var lightTabs = ['all', 'light', 'mid', 'deep'].map(function (k) {
+      return '<button class="light-tab' + (activeLight === k ? ' is-active' : '') + '" type="button" role="tab" aria-selected="' + (activeLight === k ? 'true' : 'false') + '" data-light="' + k + '">' + LIGHT_LABELS[k] + '</button>';
     }).join('');
 
     var current = primary;
     var currentKind = current ? (current.official ? '官方样例' : '演示色卡') : '';
+
+    var similarIds = [];
+    if (current) {
+      var curHsl = hslOf(current.wall);
+      similarIds = colors.filter(function (x) { return x.id !== current.id && x.family === current.family; })
+        .map(function (x) { var h = hslOf(x.wall); return { c: x, d: Math.abs(h.l - curHsl.l) + Math.abs(h.h - curHsl.h) / 6 }; })
+        .sort(function (a, b) { return a.d - b.d; }).slice(0, 3).map(function (x) { return x.c; });
+    }
+    var similarHtml = similarIds.map(function (x) {
+      var inCmp = !!compareSet[x.id];
+      return '<button class="similar-chip' + (inCmp ? ' is-in' : '') + '" type="button" data-add-compare="' + esc(x.id) + '">' +
+        '<i style="background:' + esc(x.wall) + '" aria-hidden="true"></i>' + esc(x.name) +
+        '<small class="b18-num">' + hslOf(x.wall).l + '%</small>' +
+        (inCmp ? '<span class="similar-tag">对比中</span>' : '') +
+      '</button>';
+    }).join('');
 
     root.innerHTML =
       '<div class="b18-page design-page">' +
@@ -108,7 +223,7 @@
           '<div>' +
             '<p class="eyebrow">02 · 配色工作室</p>' +
             '<h1>同一间客厅，<br class="design-br">更多配色。</h1>' +
-            '<p class="lede">16 种预置配色 = 官方样例 2 色 + 演示色卡 14 色。只比较墙面颜色；选色不改变工程量与价格。</p>' +
+            '<p class="lede">16 种预置配色 = 官方样例 2 色 + 演示色卡 14 色。只比较墙面颜色；选色不改变工程量与价格。可查看色值 / 明度、收藏色卡并复制配色卡。</p>' +
           '</div>' +
           '<span class="b18-badge b18-badge-info">预置配色示意 · 非实拍</span>' +
         '</div>' +
@@ -133,10 +248,30 @@
         '<section class="design-section design-library" aria-labelledby="library-title">' +
           '<div class="design-section-head">' +
             '<div><p class="eyebrow">演示色卡 · 14 色</p><h2 class="design-section-title" id="library-title">更多颜色，按色系挑</h2></div>' +
-            '<div class="family-tabs" role="tablist" aria-label="色系筛选">' + familyTabs + '</div>' +
+            '<span class="b18-badge b18-badge-info" id="swatch-count">显示 14 / 14 色</span>' +
           '</div>' +
-          '<div class="swatch-grid">' + swatches + '</div>' +
-          '<p class="b18-hint">演示色卡仅作配色示意，不代表真实涂料色号；点击色卡加入对比，点「设为主色」再写入方案。</p>' +
+          '<div class="design-controls">' +
+            '<div class="family-tabs" role="tablist" aria-label="色系筛选">' + familyTabs + '</div>' +
+            '<div class="light-tabs" role="tablist" aria-label="明度筛选">' + lightTabs + '</div>' +
+            '<button class="fav-toggle' + (onlyFav ? ' is-active' : '') + '" type="button" data-fav-only aria-pressed="' + (onlyFav ? 'true' : 'false') + '">★ 只看收藏（' + favorites.length + '）</button>' +
+            '<label class="color-search" for="color-search">' +
+              '<input id="color-search" type="search" autocomplete="off" placeholder="搜颜色名或色值，如 豆绿 / #c9d4bd" value="' + esc(colorQuery) + '">' +
+            '</label>' +
+          '</div>' +
+          '<div class="swatch-grid" id="swatch-grid"></div>' +
+          '<p class="b18-hint">演示色卡仅作配色示意，不代表真实涂料色号；点击色卡加入对比，点「设为主色」再写入方案。★ 收藏只保存在本机浏览器。</p>' +
+        '</section>' +
+
+        '<section class="design-insight b18-card b18-card--soft" aria-labelledby="insight-title">' +
+          '<div class="design-section-head">' +
+            '<div><p class="eyebrow">色彩参数</p><h2 class="design-section-title" id="insight-title">这一版主色的参数与相近色</h2></div>' +
+            '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-copy-palette>复制配色卡</button>' +
+          '</div>' +
+          (current
+            ? metricHtml(current) +
+              '<p class="b18-hint">' + (current.official ? '官方样例配色：' : '演示色卡：') + esc(current.desc) + '（预置示意，非实拍；不改变工程量与价格）</p>' +
+              (similarHtml ? '<div class="similar-row"><span class="similar-label">同色系相近色</span>' + similarHtml + '</div>' : '')
+            : '<p class="b18-hint">先在官方样例或演示色卡里选一版主色，这里会显示 HEX / RGB / HSL / 明度 / 冷暖，并推荐同色系相近色。</p>') +
         '</section>' +
 
         '<div class="design-panel b18-card b18-card--soft">' +
@@ -170,7 +305,136 @@
         '</p>' +
       '</div>';
 
-    // 官方样例两卡：点击设为主色；保留左右方向键切换。
+    // ---------- 演示色卡网格：筛选 / 收藏 / 主色 / 对比 ----------
+    var swatchGrid = root.querySelector('#swatch-grid');
+    var swatchCount = root.querySelector('#swatch-count');
+
+    function swatchHtml(c) {
+      var inCompare = !!compareSet[c.id];
+      var isPrimary = primary && primary.id === c.id;
+      var fav = !!favSet[c.id];
+      var hsl = hslOf(c.wall);
+      return '<div class="swatch-card' + (isPrimary ? ' is-primary' : '') + (inCompare ? ' is-compared' : '') + '">' +
+        '<button class="swatch" type="button" data-color="' + esc(c.id) + '" aria-pressed="' + (inCompare ? 'true' : 'false') + '" aria-label="' + (inCompare ? '移出对比：' : '加入对比：') + esc(c.name) + '">' +
+          '<span class="swatch-dot" style="background:' + esc(c.wall) + '"></span>' +
+          '<span class="swatch-text"><strong>' + esc(c.name) + '</strong><small>' + esc(c.note) + '</small>' +
+            '<span class="swatch-params b18-num">' + esc(String(c.wall).toUpperCase()) + ' · 明度 ' + hsl.l + '%</span></span>' +
+          '<span class="swatch-state">' + (inCompare ? '对比中 ✓' : '＋ 对比') + '</span>' +
+        '</button>' +
+        '<div class="swatch-foot">' +
+          '<button class="swatch-primary" type="button" data-set-primary="' + esc(c.id) + '"' + (isPrimary ? ' aria-pressed="true"' : '') + '>' + (isPrimary ? '当前主色 ✓' : '设为主色') + '</button>' +
+          '<button class="swatch-fav' + (fav ? ' is-on' : '') + '" type="button" data-fav="' + esc(c.id) + '" aria-pressed="' + (fav ? 'true' : 'false') + '" aria-label="' + (fav ? '取消收藏：' : '收藏色卡：') + esc(c.name) + '">' + (fav ? '★ 已收藏' : '☆ 收藏') + '</button>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderSwatches() {
+      var list = colors.filter(function (c) { return !c.official; }).filter(matchesFilters);
+      if (list.length) swatchGrid.innerHTML = list.map(swatchHtml).join('');
+      else {
+        swatchGrid.innerHTML = '<div class="swatch-empty">' +
+          '<strong>没有符合筛选条件的演示色卡</strong>' +
+          '<p>当前筛选：' + esc(activeFamily === 'all' ? '全部色系' : familyName(api, activeFamily)) + ' · ' + esc(LIGHT_LABELS[activeLight]) + (onlyFav ? ' · 只看收藏' : '') + (colorQuery ? ' · 搜索「' + esc(colorQuery) + '」' : '') + '</p>' +
+          '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-reset-color-filters>清除筛选</button>' +
+          '</div>';
+      }
+      if (swatchCount) swatchCount.textContent = '显示 ' + list.length + ' / 14 色';
+      Array.prototype.forEach.call(swatchGrid.querySelectorAll('.swatch'), function (btn) {
+        btn.addEventListener('click', function () {
+          var id = btn.getAttribute('data-color');
+          var c2 = byId[id];
+          if (!c2) return;
+          var wasIn = (api.state.compareColors || []).indexOf(id) >= 0;
+          var res = api.actions.toggleCompareColor(id);
+          if (res && res.ok) ui.toast((wasIn ? '已移出对比：' : '已加入对比：') + c2.name);
+          else ui.toast((res && res.error) || '对比色操作失败。', 'error');
+        });
+      });
+      Array.prototype.forEach.call(swatchGrid.querySelectorAll('[data-set-primary]'), function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          var id = btn.getAttribute('data-set-primary');
+          var c2 = byId[id];
+          if (!c2) return;
+          var res = api.actions.selectScheme(id);
+          if (res && res.ok) ui.toast('主色已设为：' + c2.name);
+          else ui.toast((res && res.error) || '设置失败。', 'error');
+        });
+      });
+      Array.prototype.forEach.call(swatchGrid.querySelectorAll('[data-fav]'), function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          var id = btn.getAttribute('data-fav');
+          var res = api.actions.toggleFavorite(id);
+          if (res && res.ok) ui.toast(res.favorited ? '已收藏：' + byId[id].name : '已取消收藏：' + byId[id].name);
+        });
+      });
+      var resetBtn = swatchGrid.querySelector('[data-reset-color-filters]');
+      if (resetBtn) {
+        resetBtn.addEventListener('click', function () {
+          activeFamily = 'all'; activeLight = 'all'; onlyFav = false; colorQuery = '';
+          var input = root.querySelector('#color-search');
+          if (input) input.value = '';
+          syncFilterTabs();
+          renderSwatches();
+        });
+      }
+    }
+
+    function syncFilterTabs() {
+      Array.prototype.forEach.call(root.querySelectorAll('.family-tab'), function (b) {
+        var on = b.getAttribute('data-family') === activeFamily;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      Array.prototype.forEach.call(root.querySelectorAll('.light-tab'), function (b) {
+        var on = b.getAttribute('data-light') === activeLight;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+      var favBtn = root.querySelector('[data-fav-only]');
+      if (favBtn) {
+        favBtn.classList.toggle('is-active', onlyFav);
+        favBtn.setAttribute('aria-pressed', onlyFav ? 'true' : 'false');
+        favBtn.textContent = '★ 只看收藏（' + favorites.length + '）';
+      }
+    }
+
+    renderSwatches();
+
+    Array.prototype.forEach.call(root.querySelectorAll('.family-tab'), function (btn) {
+      btn.addEventListener('click', function () {
+        activeFamily = btn.getAttribute('data-family');
+        syncFilterTabs();
+        renderSwatches();
+      });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('.light-tab'), function (btn) {
+      btn.addEventListener('click', function () {
+        activeLight = btn.getAttribute('data-light');
+        syncFilterTabs();
+        renderSwatches();
+      });
+    });
+    var favToggle = root.querySelector('[data-fav-only]');
+    if (favToggle) {
+      favToggle.addEventListener('click', function () {
+        onlyFav = !onlyFav;
+        syncFilterTabs();
+        renderSwatches();
+      });
+    }
+    var colorSearch = root.querySelector('#color-search');
+    if (colorSearch) {
+      colorSearch.addEventListener('input', function () {
+        colorQuery = colorSearch.value;
+        renderSwatches();
+      });
+    }
+
+    // ---------- 官方样例两卡：点击设为主色；保留左右方向键切换 ----------
     var cardButtons = Array.prototype.slice.call(root.querySelectorAll('.design-card'));
     cardButtons.forEach(function (btn) {
       btn.addEventListener('click', function () {
@@ -196,35 +460,21 @@
       });
     }
 
-    // 演示色卡：点击加入/移出对比。
-    Array.prototype.slice.call(root.querySelectorAll('.swatch')).forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var id = btn.getAttribute('data-color');
-        var c = byId[id];
-        if (!c) return;
-        var wasIn = (api.state.compareColors || []).indexOf(id) >= 0;
-        var res = api.actions.toggleCompareColor(id);
-        if (res && res.ok) ui.toast((wasIn ? '已移出对比：' : '已加入对比：') + c.name);
-        else ui.toast((res && res.error) || '对比色操作失败。', 'error');
-      });
-    });
-
-    // 对比条与色卡上的「设为主色」
-    Array.prototype.slice.call(root.querySelectorAll('[data-set-primary]')).forEach(function (btn) {
+    // ---------- 对比条：设为主色 / 移出对比 ----------
+    Array.prototype.forEach.call(root.querySelectorAll('[data-set-primary]'), function (btn) {
+      if (btn.closest && btn.closest('#swatch-grid')) return; // 色卡网格里的按钮由 renderSwatches 绑定
       btn.addEventListener('click', function (e) {
         e.preventDefault();
         e.stopPropagation();
         var id = btn.getAttribute('data-set-primary');
-        var c = byId[id];
-        if (!c) return;
+        var c2 = byId[id];
+        if (!c2) return;
         var res = api.actions.selectScheme(id);
-        if (res && res.ok) ui.toast('主色已设为：' + c.name);
+        if (res && res.ok) ui.toast('主色已设为：' + c2.name);
         else ui.toast((res && res.error) || '设置失败。', 'error');
       });
     });
-
-    // 移出对比
-    Array.prototype.slice.call(root.querySelectorAll('[data-remove-compare]')).forEach(function (btn) {
+    Array.prototype.forEach.call(root.querySelectorAll('[data-remove-compare]'), function (btn) {
       btn.addEventListener('click', function () {
         var id = btn.getAttribute('data-remove-compare');
         var res = api.actions.toggleCompareColor(id);
@@ -232,13 +482,29 @@
       });
     });
 
-    // 色系筛选只切换本地筛选状态，重新渲染本屏。
-    Array.prototype.slice.call(root.querySelectorAll('.family-tab')).forEach(function (btn) {
+    // ---------- 相近色：加入对比 ----------
+    Array.prototype.forEach.call(root.querySelectorAll('[data-add-compare]'), function (btn) {
       btn.addEventListener('click', function () {
-        activeFamily = btn.getAttribute('data-family');
-        render(root, api);
+        var id = btn.getAttribute('data-add-compare');
+        var c2 = byId[id];
+        if (!c2) return;
+        if ((api.state.compareColors || []).indexOf(id) >= 0) { ui.toast('已在对比中：' + c2.name); return; }
+        var res = api.actions.toggleCompareColor(id);
+        if (res && res.ok) ui.toast('已加入对比：' + c2.name);
+        else ui.toast((res && res.error) || '加入对比失败。', 'error');
       });
     });
+
+    // ---------- 复制配色卡 ----------
+    var copyBtn = root.querySelector('[data-copy-palette]');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', function () {
+        var text = paletteText(api.state, byId);
+        Promise.resolve(copyText(text)).then(function (ok) {
+          ui.toast(ok ? '配色卡已复制（' + ((api.state.compareColors || []).length) + ' 色）' : '配色卡复制失败：请手动选择色值', ok ? undefined : 'error');
+        });
+      });
+    }
 
     var confirmBtn = root.querySelector('[data-confirm]');
     if (confirmBtn) {
