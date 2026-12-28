@@ -326,3 +326,58 @@
 - GitHub Pages 已上线：`assets/js/contract.js` 返回 1.6.0，`admin.html` HTTP 200。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **433 checks, 0 failed**（首次 1 条为静态托管下 /api/health 404 的预期 network 日志，已在 e2e 日志过滤中排除后通过）。
 - 收尾提交：本验收记录 + e2e 日志过滤，见 `git log` 紧随 `7d67a1d` 的提交。
+
+
+# v1.7 局部改跳过风格配色 · 暂估单底部对齐 · 预约时间合并 · 员工账号与共用访客分离 验收记录
+
+验收人：总控（root）  
+验收日期：2026-12-28  
+验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（`main`，功能提交 `c4ceeb4`）
+
+## 本轮改动文件
+
+- assets/js/contract.js：版本 1.7.0；新增 `B18.isPartialScope(state)`（templateId=scope 且 scope.kind=partial）与 `B18.screensFor(state)`（局部改过滤掉 design，剩 7 屏）
+- assets/js/app.js：步骤条 / 「← 上一步」按 `screensFor(state)` 生成；完成态改按 `STEP_ORDER` 排名比较；局部改访问 `#/design` 重定向 `#/quote`；联机角色条显示「当前身份 访客 · 客户（共用）」
+- assets/js/screens/scope.js：局部改主按钮「生成清单，去暂估单 →」、apply 后 `go('quote')`；范围结果页局部改不显示风格徽标、主按钮「下一步：去暂估单 →」、无 `#/design` 链接、不重复「看暂估单」
+- assets/js/actions.js：`generateEstimate()` 只对非局部改要求已选 `scheme`（错误文案不变）
+- assets/js/screens/quote.js + assets/css/quote.css：局部改隐藏主色条 / 「建议先选配色」/ 范围摘要的风格与主色 / 表头「配色」格 / 「去选配色 · 返回看配色」；摘要链接改「改范围」；页签步骤号按屏序（局部改 03）；可编辑行 td 改底部对齐（`.quote-table--editable td`、`.quote-row--library td`），`.quote-meta-grid--partial`
+- assets/js/screens/appointment.js + assets/css/appointment.css：上门日期 + 上门时段合成一块「上门时间 *」（`[data-appt-time]`：快捷日期 → 日期输入 → 虚线分隔的「上门时段」→ 3 个时段按钮）；手机号独立字段 `[data-appt-phone]` 独占一行，位于上门时间下方、上门地址上方；新增 `.appt-sublabel`；字段 id / name 与校验不变
+- assets/js/roles.js：客户角色描述改为「整屋全改才选风格配色」
+- assets/js/api.js：联机模式改为免登录共用访客 —— `GET /api/guest/state` 载入、`POST /api/guest/sync` 防抖同步；删除登录卡 / showLogin / 员工引导；载入失败显示带「重试」的错误卡
+- assets/js/admin.js：删除 `renderCustomerNotice` 与全部 customer 登录分支；账号表只列员工；权限矩阵列改「访客（客户）」；动态流水 guest 显示「访客」；账号页说明改为「独立员工账号 + 免登录共用访客」
+- server/seed.js：`USERS` 只留 sales / manager / admin；新增 `GUEST`、`ensureGuest(db)`（v1.6 的 customer / 王女士 原地改为 guest / 访客、不可登录密码散列、订单保留、旧事件 actor → guest、旧客户会话清空、多余客户账号合并后删除；幂等）
+- server/auth.js：`STAFF_ROLES = ['sales','manager','admin']`；`login` 与 `userByToken` 拒绝非员工（旧 customer 会话失效）
+- server/api.js：新增 `GET /api/guest/state`、`POST /api/guest/sync`、`POST /api/guest/actions`（固定访客订单、按 customer 角色复核、忽略 Cookie）；删除 `/api/state` 与 `/api/sync`；`/api/accounts` 只返回 `role != 'customer'`；`/api/health` 1.7.0
+- tests/calc.test.js：80 组 / 1717 条断言（新增 2 组 v1.7：局部改跳过风格配色、偏好保留）
+- tests/api.test.js：11 组 / 383 条断言（全面改为员工 3 账号 + 访客 /api/guest/*，新增 v1.6 旧库迁移组）
+- tests/e2e.mjs：471 条检查（改写局部改流程并新增 v1.7 段：7 步 / 重定向 / 底部对齐 / 预约合并 / 375px）
+- tests/admin.e2e.mjs：79 条检查（员工登录、customer 被拒、3 员工账号表、联机免登录访客、同浏览器员工 Cookie 不影响客户系统）
+- README.md、docs/backend.md、docs/one-page.html：v1.7 说明、账号与接口表、版本标签 v1.7；package.json 版本 1.7.0
+
+## 口径复核
+
+- [x] 局部改（整间重做 / 只改一部分）生成清单后直达暂估单，不经过「风格配色」；顶部步骤条 7 步（咨询 / 范围 / 暂估 / 预约 / 现场核查 / 合同 / 施工）、暂估为第 3 步；暂估单上一步指向「范围」；手输 `#/design` 重定向 `#/quote`
+- [x] 整屋全改与官方样例照旧 8 步、先选风格配色（范围主按钮「生成清单，去选风格 →」、应用后 `#/design`）
+- [x] 局部改暂估单不出现任何配色 / 风格 / 旧主色：无主色条、无「建议先选配色」、范围摘要只剩改造范围 + 计价方式（链接「改范围」）、表头信息 2 格（无「配色」）、无「去选配色 / 返回看配色」、页签步骤号 03；即使 state 保留之前整屋选过的风格与主色也不渲染
+- [x] 局部改没选过配色（scheme / styleId 均 null）也能生成暂估单并下单预约；整屋全改 / 官方样例未选配色仍被拒绝（「先选择一版配色，再生成暂估单。」）；偏好保留，切回整屋全改仍可用
+- [x] 暂估单明细行底部对齐：官方样例行与范围行的数量输入、单位下拉、单价输入、小计、状态 + 移除整体与左侧第二行备注输入框底边对齐（实测偏差 0.25px，e2e 断言 ≤1.5px），且右侧控件整体低于项目名位于第二行；不可编辑的日期行、打印样式、375px 横向滚动不受影响
+- [x] 预约：「上门时间」一块内含日期输入与 3 个时段按钮、时段排在日期输入下方；手机号独立字段紧跟其后、位于地址上方、与地址同宽（独占一行）；选日期 + 时段 + 手机号提交仍正常保存；375px 无横向溢出
+- [x] 员工账号独立：/api/auth/login 只接受 sales / manager / admin（密码 b18demo）；customer 与 guest 登录 401；账号表只列 3 个员工（不含 customer / 访客）；权限矩阵「访客（客户）」列；管理端不再出现「当前登录的是客户账号」提示
+- [x] 客户系统共用访客：免登录自动进入，无登录卡；`/api/guest/state` 固定共用订单、`/api/guest/sync` 按 customer 角色复核并 normalize、`/api/guest/actions` 服务端执行；访客接口忽略 Cookie（带 sales Cookie 打 guest sync 的 confirmAppointment → 403「当前角色：客户」）；同浏览器登录员工后客户系统刷新仍是访客
+- [x] `/api/state` 与 `/api/sync` 已删除（未登录 401、员工登录后 404）；`/api/health` 返回 1.7.0；角色动作白名单未变（越权文案同前）
+- [x] v1.6 旧库迁移：customer / 王女士 原地变为 guest / 访客（沿用 id、密码不可校验），订单与状态保留、旧事件 actor → guest、旧客户会话清空、重复 seed 幂等、只预置一张访客订单；新库同样只有 3 员工 + 1 个不可登录访客行
+
+## 自动化结果（2026-12-28，最终提交 c4ceeb4 上重跑）
+
+- node tests/calc.test.js → 80 test groups passed, 1717 assertions.
+- node tests/api.test.js → 11 api test groups passed, 383 assertions.
+- node tests/e2e.mjs（本地 file://）→ 471 checks, 0 failed.
+- node tests/admin.e2e.mjs（真后端 + Chrome headless，含客户系统联机访客模式）→ 79 checks, 0 failed.
+
+## 发布与线上验收
+
+- 功能提交：`c4ceeb4`（v1.7：局部改跳过风格配色 + 暂估单底部对齐 + 预约时间合并 + 员工账号与共用访客分离，22 files，+692 / −340）。
+- 推送：`origin/main` 由 `f82d640` fast-forward 到 `c4ceeb4`（`git ls-remote origin refs/heads/main` 与本地 HEAD 一致）。
+- GitHub Pages 已上线：`assets/js/contract.js` 返回 1.7.0，`assets/js/api.js` 含 `/api/guest/state`，`admin.html` HTTP 200。
+- 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **471 checks, 0 failed**（静态托管无后端 → 本地演示模式；无站外请求、控制台零错误）。
+- 收尾提交：本验收记录紧随 `c4ceeb4`。
