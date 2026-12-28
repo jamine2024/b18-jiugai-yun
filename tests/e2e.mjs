@@ -13,7 +13,10 @@ const profile = path.join(os.tmpdir(), 'b18-e2e-' + Date.now());
 const shotDir = path.join(root, '.tmp-e2e');
 fs.mkdirSync(shotDir, { recursive: true });
 
-const pageUrl = 'file:///' + root.replace(/\\/g, '/') + '/index.html#/knowledge';
+// 默认跑本地 file://；验收线上版本时设置 B18_E2E_URL=https://.../
+const pageUrl = process.env.B18_E2E_URL
+  ? process.env.B18_E2E_URL.replace(/\/?$/, '/') + '#/knowledge'
+  : 'file:///' + root.replace(/\\/g, '/') + '/index.html#/knowledge';
 let failures = 0;
 let checks = 0;
 function ok(cond, label, extra) {
