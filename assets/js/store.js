@@ -209,6 +209,13 @@
         price: Math.round((Number(r.price) || 0) * 100) / 100, amount: Math.round((Number(r.amount) || 0) * 100) / 100
       });
     });
+    // v1.11：合同条款（1–8 条）与补充说明可修改；旧合同没有 terms 时由渲染端回落到默认 5 条。
+    var terms = [];
+    (Array.isArray(c.terms) ? c.terms : []).forEach(function (t) {
+      if (terms.length >= 8) return;
+      var one = text(t, 200);
+      if (one) terms.push(one);
+    });
     return {
       code: code, at: Number(c.at) || 0,
       partyA: text(c.partyA, 30), partyB: text(c.partyB, 60), address: text(c.address, 160),
@@ -217,6 +224,7 @@
       days: Math.max(0, Math.round(Number(c.days) || 0)),
       startDate: dateOrEmpty(c.startDate), endDate: dateOrEmpty(c.endDate),
       payPlan: payPlan, rows: rows, pendingCount: Math.max(0, Math.round(Number(c.pendingCount) || 0)),
+      terms: terms, note: text(c.note, 200),
       signA: signA, signB: signB, status: signed ? 'signed' : 'draft', signedAt: signed ? (Number(c.signedAt) || 0) : 0
     };
   }
@@ -252,7 +260,13 @@
         planStart: dateOrEmpty(n.planStart),
         planEnd: dateOrEmpty(n.planEnd),
         progress: status === 'done' ? 100 : (status === 'doing' ? Math.max(0, Math.min(99, Math.round(Number(n.progress) || 0))) : 0),
-        doneItems: doneItems
+        doneItems: doneItems,
+        // v1.11：节点备注 + 客户验收（acceptAt>0 = 客户已验收；rejectNote = 客户退回原因）
+        note: text(n.note, 200),
+        acceptAt: Number(n.acceptAt) || 0,
+        acceptBy: text(n.acceptBy, 30),
+        acceptNote: text(n.acceptNote, 120),
+        rejectNote: text(n.rejectNote, 120)
       });
     });
     if (!nodes.length) return null;
@@ -265,7 +279,7 @@
         var meta = B18.catalog.BUILD_NODES[id];
         if (!meta) return;
         seenNode[id] = true;
-        nodes.push({ id: id, name: meta.name, status: 'todo', startedAt: 0, doneAt: 0, planStart: '', planEnd: '', progress: 0, doneItems: [] });
+        nodes.push({ id: id, name: meta.name, status: 'todo', startedAt: 0, doneAt: 0, planStart: '', planEnd: '', progress: 0, doneItems: [], note: '', acceptAt: 0, acceptBy: '', acceptNote: '', rejectNote: '' });
       });
     }
     var orderIdx = {};
@@ -390,9 +404,14 @@
       reports: reports,
       materialUses: materialUses,
       rates: rates,
-      acceptedAt: Number(b.acceptedAt) || 0,
+      // v1.11：竣工验收两段 —— 工程管家提交申请（acceptAppliedAt/acceptBy/acceptNote）→ 客户确认（acceptedAt/acceptedBy/acceptConfirmNote）
+      acceptAppliedAt: Number(b.acceptAppliedAt) || 0,
       acceptBy: text(b.acceptBy, 30),
-      acceptNote: text(b.acceptNote, 120)
+      acceptNote: text(b.acceptNote, 120),
+      acceptedAt: Number(b.acceptedAt) || 0,
+      acceptedBy: text(b.acceptedBy, 30),
+      acceptConfirmNote: text(b.acceptConfirmNote, 120),
+      acceptRejectNote: text(b.acceptRejectNote, 120)
     };
   }
 

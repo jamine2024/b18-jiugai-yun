@@ -1,4 +1,4 @@
-# 旧改云 v1.10.0 · 演示后端与管理系统说明
+# 旧改云 v1.11.0 · 演示后端与管理系统说明
 
 演示后端在 `server/`，零 npm 依赖，需要 **Node ≥ 22.5**（`node:sqlite`）。它同时托管仓库根目录的静态文件和 `/api/*`：
 
@@ -129,6 +129,9 @@ assets/js/catalog.js → contract.js → roles.js → data.js → calc.js → st
 | `signContract`（`side='owner'` 仅客户且必须 `agree:true`；`side='sales'` 仅业务员或管理员代签） | ✓ | ✓ | — | ✓ |
 | `setOnsiteSign`（v1.9：业主 / 委托人与已说明） | ✓ | — | ✓ | ✓ |
 | `confirmOnsite` `issueOnsiteReport` `revokeOnsiteReport` `markOnsiteChecksOk` `setOnsiteInfo` `setOnsiteCheck` `addSiteMeasure` `removeSiteMeasure` `addSiteIssue` `setSiteIssueStatus` `removeSiteIssue` `orderPurchase` `receivePurchase` `acceptPurchase` `startNode` `finishNode` `toggleWorkItem` `addJournal` `reportNodeProgress` `setNodePlan` `addDailyReport` `removeDailyReport` `addMaterialUse` `removeMaterialUse` `setBuildRates` `acceptBuild` | — | — | ✓ | ✓ |
+| v1.11 `confirmNodeAccept` `rejectNodeAccept` `confirmBuildAccept` `rejectBuildAccept`（客户验收 / 退回，**管理员也不能代做**） | ✓ | — | — | — |
+| v1.11 `setNodeNote` `updateSiteMeasure` `updateSiteIssue` `updateDailyReport` `updateMaterialUse` `updateJournal`（节点备注 / 修改已录入事项） | — | — | ✓ | ✓ |
+| v1.11 `updateContract` `revokeContract`（修改 / 撤回合同草稿，生效后冻结） | — | ✓ | — | ✓ |
 | `undo` `resetDemo`（未列入 `ACTIONS`，所有角色可用） | ✓ | ✓ | ✓ | ✓ |
 
 v1.8 调整：`confirmAppointment` 允许「装修业务员 或 管理员」（管理员因此可确定预约并安排 / 改派上门人员）。
@@ -150,6 +153,15 @@ v1.10 调整（0 元订单不进合同）：
 - 新动作 `refreshOrder()`（仅 customer，`/api/guest/actions` 可用、员工 403）：订单存在、无合同、`order.total ≤ 0` 且当前暂估 > 0 → 把 `order.total` 更新为当前暂估（单号与 `order.at` 不变，事件 `order_refreshed`）；`order.total > 0` 时幂等返回 `{ unchanged:true }`，不改官方样例「下单 960 冻结」的口径；
 - `signContract('sales')` 接受 admin 代签；`admin.js` 工地详情 ① 卡在未出具前渲染现场核查录入区（`setOnsiteInfo / setOnsiteCheck / addSiteMeasure / removeSiteMeasure / addSiteIssue / setSiteIssueStatus / removeSiteIssue`），③ 节点加进度填报与节点计划，⑥ 施工记录（日报 / 材料消耗 / 单位 / 日志），页头「↺ 回退上一步」走 `undo`，全部仍是 `POST /api/actions`，没有新增接口。
 
+v1.11 调整（客户验收 + 可修改 + 点选预设，全部仍在同一个 `actions.js` 同构引擎里）：
+
+- **客户逐节点验收**：`confirmNodeAccept(nodeId, { name?, note? })`（仅 customer，`/api/guest/actions` 可调，`/api/actions` 管理员 / 员工 403）：节点须 `status === 'done'`；写 `acceptAt / acceptBy / acceptNote`（姓名缺省 → 预约联系人 → 现场签字业主 → 业主），清 `rejectNote`；重复确认幂等 `{ ok:true, already:true }`。`rejectNodeAccept(nodeId, { note })`：note 必填（≤120）；节点回到 `doing`、`doneAt=0`、`progress=80`、`doneItems=[]`、清 accept* 写 `rejectNote`；已提交的竣工验收申请自动失效（`acceptAppliedAt=0`）、`finishedAt=0`；`acceptedAt>0` 后不能单独退回节点。`calc.build.view`：节点 `todo` 时若上一节点已 done 但 `acceptAt=0`，`reasons` 加「等客户确认「X」验收」→ `ready=false` → `startNode` 被挡。
+- **竣工验收两段**：`acceptBuild({ by, note })`（manager）改为「提交竣工验收申请」：要求 `finishedAt>0` 且 12 个节点 `acceptAt>0`（否则「还有 n 道工序等待客户验收：…」），写 `acceptAppliedAt / acceptBy / acceptNote`，清 `acceptRejectNote`，`acceptedAt` 保持 0；客户确认前可再次提交覆盖；`acceptedAt>0` 后返回「竣工验收已由客户确认，不能再修改申请。」。`confirmBuildAccept({ name?, note? })`（customer）：要求已提交且未确认 → 写 `acceptedAt / acceptedBy / acceptConfirmNote`。`rejectBuildAccept({ note })`（customer）：note 必填 → 清 `acceptAppliedAt / acceptBy / acceptNote`，写 `acceptRejectNote`。旧数据 `acceptedAt>0` 无 `acceptedBy` 时视图回落 `acceptBy`。
+- **合同草稿可修改 / 撤回**：`updateContract(patch)`（sales / admin）：合同存在且 `status !== 'signed'`；可改 `partyA(≤30 非空) / partyB(≤60 非空) / address(≤160) / contentLabel(≤80 非空) / note(≤200) / amount(>0 且 ≤10000000，重算 amountUpper 与各期 payPlan.amount，不改 order.total) / days(1–365) / startDate / endDate(YYYY-MM-DD，结束 ≥ 开始；未给 days 且改了日期时 days=日期差+1) / payPlan(1–4 期 {name≤20, pct>0}，合计 100±0.01，重算各期金额) / terms(1–8 条 trim 非空 ≤200)`；非法入参 `{ok:false,error}` 不改状态；事件 `contract_updated`。`revokeContract()`（sales / admin）：仅草稿 → `contract=null`（含已签的甲方 / 乙方签字），事件 `contract_revoked`；已生效 → 「合同已生效，不能撤回。」。`createContract` 写入 `terms = B18.quote.contractTerms(pendingCount)`（5 条默认条款）与 `note 为空串`。
+- **已录入事项修改**（manager / admin）：`updateSiteMeasure(id,{name?,qty?,unit?,note?})`、`updateSiteIssue(id,{title?,place?,level?,note?})`（核查单已出具未确认时同样返回锁定文案）、`updateDailyReport(id,{date?,weather?,trade?,workers?,equipment?,work?,issue?})`、`updateMaterialUse(id,{date?,qty?})`（累计排除本条自身、不能超采购量）、`updateJournal(index,text)`（0 起下标，非空 ≤200）、`setNodeNote(nodeId,note)`（≤200 可清空）。校验口径与对应 add 动作一致。
+- **点选预设**：`catalog.js` 新增 `PRESETS`（18 组约 80 条演示文案，两端共用）与 `B18.catalog.PRESETS`；浏览器端新文件 `assets/js/pick.js`（`B18.pick.field / bind / close / presets`），只做 DOM 交互、不参与服务端引擎（`server/engine.js` 的 SCRIPTS 不变）。`index.html` 在 ui.js 之后、`admin.html` 在 catalog.js 之后引入。
+- **白名单**：`store.cleanContract` 增 `terms`（≤8 条、每条 ≤200、空串丢弃）与 `note`（≤200）；`store.cleanBuild` 节点增 `note / acceptAt / acceptBy / acceptNote / rejectNote`，施工单增 `acceptAppliedAt / acceptedBy / acceptConfirmNote / acceptRejectNote`（`acceptBy / acceptNote` 复用为提交人 / 申请备注）。`state.version` 仍为 5。
+
 `store.cleanOnsiteReport` 白名单清洗 `state.onsiteReport`（单号格式、已知核查项 id、状态枚举、长度截断、`repair.amount` 按 qty × price 重算）；`cleanOnsiteSign` 增 `ownerAt / inspectorAt`。`state.version` 仍为 5；旧数据 `onsiteConfirmed:true` 且无 `onsiteReport` 的按已完成处理（不补造核查单）。
 
 `confirmAppointment(payload)`（`assets/js/actions.js`）：`payload = { name?, assignee?, assigneeRole? }`。未确认时写 `status:'confirmed' / confirmedAt / confirmedBy`（`name` 优先，否则会话姓名，否则回落「装修业务员」）；传入 `assignee` 时必须非空 ≤30 字且 `assigneeRole` 为 `manager` / `sales`，写入 `assignee / assigneeRole / assignedAt / assignedBy`（非法入参 `{ ok:false, error }` 且不改状态）；已确认后再次调用可改派，重复同一安排幂等；无参调用只确认、不改上门人员（旧数据「待安排」，可后补）。`state.appointment` 新增字段由 `store.cleanAppointment` 白名单清洗（非法角色清空、安排人截断 30 字）。
@@ -170,10 +182,10 @@ v1.10 调整（0 元订单不进合同）：
 ## 测试
 
 ```powershell
-node tests/api.test.js       # 12 组 / 616 条断言：临时 SQLite + 随机端口 + fetch（含 /api/guest/*、/api/staff、预约派工、v1.6 旧库迁移、v1.10 0 元订单与管理员代行全流程）
-node tests/admin.e2e.mjs     # 134 条检查：临时 SQLite + 本机 Chrome headless + CDP（预约详情 / 确认 + 安排 / 管理员改派 / 现场核查录入 / 施工记录 / 回退 / 客户系统联机访客模式）
-node tests/calc.test.js      # 89 组 / 2048 条断言：预约派工 payload、角色矩阵、合同、施工项、12 道工序、v1.10 0 元订单与管理员代行等纯 Node 断言
-node tests/e2e.mjs           # 517 条检查：file:// 本地模式的客户系统全链路（含局部改流程、底部对齐、预约合并、¥0 下单拒绝与 refreshOrder 按钮）
+node tests/api.test.js       # 12 组 / 694 条断言：临时 SQLite + 随机端口 + fetch（含 /api/guest/*、/api/staff、预约派工、v1.6 旧库迁移、v1.10 0 元订单与管理员代行全流程）
+node tests/admin.e2e.mjs     # 153 条检查：临时 SQLite + 本机 Chrome headless + CDP（预约详情 / 确认 + 安排 / 管理员改派 / 现场核查录入 / 施工记录 / 回退 / 客户系统联机访客模式）
+node tests/calc.test.js      # 96 组 / 2329 条断言：预约派工 payload、角色矩阵、合同、施工项、12 道工序、v1.10 0 元订单与管理员代行等纯 Node 断言
+node tests/e2e.mjs           # 569 条检查：file:// 本地模式的客户系统全链路（含局部改流程、底部对齐、预约合并、¥0 下单拒绝与 refreshOrder 按钮）
 ```
 
 ## 参考工程（前期在 GitHub 上检索到的同类项目，仅作对照）

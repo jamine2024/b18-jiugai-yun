@@ -153,6 +153,8 @@
     try {
       if (screen && typeof screen.render === 'function') {
         screen.render(section, api);
+        // v1.11：启用点选预设（assets/js/pick.js）；已绑定过就走 ensureDocBound 的空操作
+        if (B18.pick && typeof B18.pick.bind === 'function') B18.pick.bind(section);
       } else {
         section.innerHTML = '<div class="b18-card"><p>模块加载中：' + ui.esc(id) + '</p></div>';
       }

@@ -6,7 +6,7 @@
   var ICON_CHECK = '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M4.5 10.4l3.4 3.3 7.6-7.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var ARROW = '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 10h11M11 5.5 15.5 10 11 14.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-  // v1.6：合同条款（固定文本；待核查项数量按报价待核价项数带出）。
+  // v1.6：合同默认条款（v1.11 起合同生成时快照进 contract.terms、可修改；旧合同没有 terms 时回落到这里）。
   function terms(pendingCount) {
     return [
       '本合同价款为现场确认后的暂估确认价，不含 ' + pendingCount + ' 项仍待核查项目；待核查项目经现场确认后另行签订补充协议，多退少补。',
@@ -39,6 +39,7 @@
     var rows = api.quote.rows(state).filter(function (r) { return r.status !== 'pending' && Number(r.amount) > 0; }).map(function (r) {
       return { name: r.item || r.name, qty: Number(r.qty) || 0, unit: r.unit || '', price: Number(r.price) || 0, amount: Math.round(Number(r.amount) * 100) / 100 };
     });
+    var pendingCount = api.quote.totals(state).pendingCount;
     return {
       code: '生成后自动编号', at: 0,
       partyA: (state.onsiteSign && state.onsiteSign.owner) || (state.appointment && state.appointment.contact) || '业主',
@@ -47,9 +48,15 @@
       contentLabel: api.config.scopeLabel(state),
       amount: amount, amountUpper: api.quote.moneyUpper(amount),
       days: days, startDate: nodes.length ? nodes[0].planStart : '', endDate: nodes.length ? nodes[nodes.length - 1].planEnd : '',
-      payPlan: planOf(amount), rows: rows, pendingCount: api.quote.totals(state).pendingCount,
+      payPlan: planOf(amount), rows: rows, pendingCount: pendingCount,
+      terms: (api.quote.contractTerms ? api.quote.contractTerms(pendingCount) : terms(pendingCount)), note: '',
       signA: null, signB: null, status: 'draft', signedAt: 0
     };
+  }
+
+  // v1.11：优先用合同里保存的条款（管理端可修改）；旧合同没有 terms 时回落到默认 5 条。
+  function contractTerms(c) {
+    return (Array.isArray(c.terms) && c.terms.length) ? c.terms : terms(c.pendingCount);
   }
 
   function sheetHtml(c, ui) {
@@ -84,7 +91,8 @@
       '<h3 class="contract-sub">三、付款节点</h3>' +
       '<ul class="contract-pay">' + payHtml + '</ul>' +
       '<h3 class="contract-sub">四、其他约定</h3>' +
-      '<ol class="contract-terms">' + terms(c.pendingCount).map(function (t) { return '<li>' + ui.esc(t) + '</li>'; }).join('') + '</ol>' +
+      '<ol class="contract-terms" data-contract-terms>' + contractTerms(c).map(function (t) { return '<li>' + ui.esc(t) + '</li>'; }).join('') + '</ol>' +
+      (c.note ? '<p class="contract-note" data-contract-note>补充说明：' + ui.esc(c.note) + '</p>' : '') +
       '<div class="contract-signs">' +
         '<div><span>甲方（签字）</span><strong>' + signA + '</strong></div>' +
         '<div><span>乙方（盖章 / 签字）</span><strong>' + signB + '</strong></div>' +

@@ -31,7 +31,11 @@
     orderPurchase: ['manager'], receivePurchase: ['manager'], acceptPurchase: ['manager'],
     startNode: ['manager'], finishNode: ['manager'], toggleWorkItem: ['manager'], addJournal: ['manager'],
     reportNodeProgress: ['manager'], setNodePlan: ['manager'], addDailyReport: ['manager'], removeDailyReport: ['manager'],
-    addMaterialUse: ['manager'], removeMaterialUse: ['manager'], setBuildRates: ['manager'], acceptBuild: ['manager']
+    addMaterialUse: ['manager'], removeMaterialUse: ['manager'], setBuildRates: ['manager'], acceptBuild: ['manager'],
+    // v1.11：客户逐节点验收 / 退回、竣工验收确认 / 退回；节点备注与已录入事项的修改（工程管家）；合同草稿修改 / 撤回（装修业务员）。
+    confirmNodeAccept: ['customer'], rejectNodeAccept: ['customer'], confirmBuildAccept: ['customer'], rejectBuildAccept: ['customer'],
+    setNodeNote: ['manager'], updateSiteMeasure: ['manager'], updateSiteIssue: ['manager'], updateDailyReport: ['manager'],
+    updateMaterialUse: ['manager'], updateJournal: ['manager'], updateContract: ['sales'], revokeContract: ['sales']
   };
 
   var ROLE_BY_ID = {};

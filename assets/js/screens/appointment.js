@@ -242,22 +242,19 @@
 
             '<div class="b18-field">' +
               '<label for="appt-address">上门地址 <span class="req">*</span></label>' +
-              '<input class="b18-input" type="text" id="appt-address" name="address" maxlength="120" autocomplete="street-address" ' +
-                'placeholder="例如：昆明市五华区 XX 小区 3 栋 501（演示填写）" value="' + esc(appt.address || '') + '">' +
+              B18.pick.field({ id: 'appt-address', className: 'b18-input', value: appt.address || '', maxlength: 120, placeholder: '例如：昆明市五华区 XX 小区 3 栋 501（可点选）', presets: 'contractAddress', attrs: 'name="address" autocomplete="street-address" aria-label="上门地址"' }) +
               '<p class="b18-field-error" data-err="address" hidden></p>' +
             '</div>' +
 
             '<div class="appointment-form-grid appointment-form-grid--contact">' +
               '<div class="b18-field">' +
                 '<label for="appt-contact">联系人 <span class="req">*</span></label>' +
-                '<input class="b18-input" type="text" id="appt-contact" name="contact" maxlength="40" autocomplete="name" ' +
-                  'placeholder="如：王女士" value="' + esc(appt.contact || '') + '">' +
+                B18.pick.field({ id: 'appt-contact', className: 'b18-input', value: appt.contact || '', maxlength: 40, placeholder: '如：王女士（可点选）', presets: ['王女士', '李先生', '张先生', '陈女士', '刘女士'], attrs: 'name="contact" autocomplete="name" aria-label="联系人"' }) +
                 '<p class="b18-field-error" data-err="contact" hidden></p>' +
               '</div>' +
               '<div class="b18-field">' +
                 '<label for="appt-note">备注 <span class="opt">选填</span></label>' +
-                '<textarea class="b18-textarea" id="appt-note" name="note" maxlength="300" ' +
-                  'placeholder="例如：保留木地板，希望周五前完工">' + esc(appt.note || '') + '</textarea>' +
+                B18.pick.field({ id: 'appt-note', className: 'b18-input', value: appt.note || '', maxlength: 300, placeholder: '例如：保留木地板，希望周五前完工（可点选）', presets: 'appointmentNote', attrs: 'name="note" aria-label="备注"' }) +
               '</div>' +
             '</div>' +
 

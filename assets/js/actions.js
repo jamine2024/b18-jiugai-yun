@@ -560,6 +560,8 @@
   var CHECK_LABELS = { '': '待记录', ok: '正常', fix: '需处理', na: '不涉及' };
   var ISSUE_LEVEL_LABELS = { normal: '一般', important: '重要', urgent: '紧急' };
 
+  function hasKey(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+
   function makeId(prefix, list) {
     var arr = list || [];
     var n = arr.length + 1;
@@ -997,18 +999,287 @@
     return { ok: true };
   }
 
-  function acceptBuild(payload) {
-    var p = payload || {};
+  /* ---------- v1.11：客户验收（逐节点 + 竣工验收两段） / 节点备注 ---------- */
+
+  // 验收人姓名：客户填了就用客户的，否则回落到预约联系人 → 现场签字业主 → 「业主」。
+  function nodeAcceptName(s, p) {
+    var name = String(p && p.name != null ? p.name : '').trim().slice(0, 30);
+    if (name) return name;
+    return (s.appointment && s.appointment.contact) || (s.onsiteSign && s.onsiteSign.owner) || '业主';
+  }
+
+  // 客户确认节点验收：要求节点已完成（doing → done 后待客户验收）；写 acceptAt / acceptBy / acceptNote，清退回原因。
+  function confirmNodeAccept(nodeId, payload) {
+    var p = payload && typeof payload === 'object' ? payload : {};
     var s = B18.store.get();
     if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
-    if (!s.build.finishedAt) return { ok: false, error: '全部节点完成后才能登记竣工验收。' };
-    var by = String(p.by == null ? '' : p.by).trim();
-    if (!by) return { ok: false, error: '请填写验收人。' };
     var b = cloneBuild(s.build);
-    b.acceptedAt = Date.now();
+    var node = null;
+    b.nodes.forEach(function (n) { if (n.id === nodeId) node = n; });
+    if (!node) return { ok: false, error: '没有找到这个施工节点。' };
+    if (node.status !== 'done') return { ok: false, error: '「' + node.name + '」还没完成，完成后才能验收。' };
+    if (Number(node.acceptAt) > 0) return { ok: true, already: true };
+    node.acceptAt = Date.now();
+    node.acceptBy = nodeAcceptName(s, p);
+    node.acceptNote = String(p.note == null ? '' : p.note).trim().slice(0, 120);
+    node.rejectNote = '';
+    commit({ build: b }, makeEvent('node_accepted', '客户验收通过：' + node.name + ' · ' + node.acceptBy + (node.acceptNote ? ' · ' + node.acceptNote : '')));
+    return { ok: true };
+  }
+
+  // 客户退回节点验收：节点回到施工中（doneAt 清零、进度 80%、施工项清空等待返工）；
+  // 已提交的竣工验收申请随节点退回自动失效（返工并重新验收后再提交）。
+  function rejectNodeAccept(nodeId, payload) {
+    var p = payload && typeof payload === 'object' ? payload : {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var node = null;
+    b.nodes.forEach(function (n) { if (n.id === nodeId) node = n; });
+    if (!node) return { ok: false, error: '没有找到这个施工节点。' };
+    if (node.status !== 'done') return { ok: false, error: '「' + node.name + '」还没完成，不能退回验收。' };
+    if (b.acceptedAt) return { ok: false, error: '竣工验收已经确认，不能再单独退回节点。' };
+    var note = String(p.note == null ? '' : p.note).trim();
+    if (!note) return { ok: false, error: '退回验收需要写明退回原因。' };
+    node.status = 'doing';
+    node.doneAt = 0;
+    node.progress = 80;
+    node.doneItems = [];
+    node.acceptAt = 0;
+    node.acceptBy = '';
+    node.acceptNote = '';
+    node.rejectNote = note.slice(0, 120);
+    if (b.acceptAppliedAt) { b.acceptAppliedAt = 0; b.acceptBy = ''; b.acceptNote = ''; }
+    b.finishedAt = 0;
+    commit({ build: b }, makeEvent('node_rejected', '客户退回验收：' + node.name + ' · ' + node.rejectNote));
+    return { ok: true };
+  }
+
+  // 工程管家提交竣工验收申请（第一段）：全部节点完成、且每道工序都已由客户确认验收。
+  // 已被客户退回的申请可以改备注后重新提交。
+  function acceptBuild(payload) {
+    var p = payload && typeof payload === 'object' ? payload : {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    if (!b.finishedAt) return { ok: false, error: '全部节点完成后才能提交竣工验收。' };
+    var waiting = b.nodes.filter(function (n) { return !(Number(n.acceptAt) > 0); });
+    if (waiting.length) {
+      return { ok: false, error: '还有 ' + waiting.length + ' 道工序等待客户验收：' + waiting.slice(0, 4).map(function (n) { return n.name; }).join('、') + (waiting.length > 4 ? ' 等' : '') + '；请客户先在客户系统逐节点确认验收。' };
+    }
+    if (Number(b.acceptedAt) > 0) return { ok: false, error: '竣工验收已由客户确认，不能再修改申请。' };
+    var by = String(p.by == null ? '' : p.by).trim();
+    if (!by) return { ok: false, error: '请填写提交人（验收申请人）。' };
+    var again = Number(b.acceptAppliedAt) > 0;
+    b.acceptAppliedAt = Date.now();
     b.acceptBy = by.slice(0, 30);
     b.acceptNote = String(p.note == null ? '' : p.note).trim().slice(0, 120);
-    commit({ build: b }, makeEvent('build_accepted', '竣工验收：' + b.acceptBy + ' 验收通过'));
+    b.acceptRejectNote = '';
+    commit({ build: b }, makeEvent(again ? 'build_accept_updated' : 'build_accept_applied', (again ? '更新竣工验收申请：' : '提交竣工验收申请：') + b.acceptBy + ' · 待客户确认'));
+    return { ok: true };
+  }
+
+  // 客户确认竣工验收（第二段）：要求工程管家已提交申请且尚未确认。
+  function confirmBuildAccept(payload) {
+    var p = payload && typeof payload === 'object' ? payload : {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    if (!(Number(b.acceptAppliedAt) > 0)) return { ok: false, error: '工程管家还没有提交竣工验收申请。' };
+    if (Number(b.acceptedAt) > 0) return { ok: true, already: true };
+    b.acceptedAt = Date.now();
+    b.acceptedBy = nodeAcceptName(s, p);
+    b.acceptConfirmNote = String(p.note == null ? '' : p.note).trim().slice(0, 120);
+    b.acceptRejectNote = '';
+    commit({ build: b }, makeEvent('build_accepted', '客户确认竣工验收：' + b.acceptedBy + (b.acceptConfirmNote ? ' · ' + b.acceptConfirmNote : '')));
+    return { ok: true };
+  }
+
+  // 客户退回竣工验收申请：清掉申请（可重新提交），写退回原因；acceptedAt 保持 0。
+  function rejectBuildAccept(payload) {
+    var p = payload && typeof payload === 'object' ? payload : {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    if (!(Number(b.acceptAppliedAt) > 0)) return { ok: false, error: '工程管家还没有提交竣工验收申请。' };
+    if (Number(b.acceptedAt) > 0) return { ok: false, error: '竣工验收已经确认，不能再退回。' };
+    var note = String(p.note == null ? '' : p.note).trim();
+    if (!note) return { ok: false, error: '退回竣工验收需要写明退回原因。' };
+    b.acceptAppliedAt = 0;
+    b.acceptBy = '';
+    b.acceptNote = '';
+    b.acceptRejectNote = note.slice(0, 120);
+    commit({ build: b }, makeEvent('build_accept_rejected', '客户退回竣工验收：' + b.acceptRejectNote));
+    return { ok: true };
+  }
+
+  // 节点备注（工程管家 / 管理员）：≤200 字，可清空。
+  function setNodeNote(nodeId, note) {
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var node = null;
+    b.nodes.forEach(function (n) { if (n.id === nodeId) node = n; });
+    if (!node) return { ok: false, error: '没有找到这个施工节点。' };
+    var t = String(note == null ? '' : note).trim().slice(0, 200);
+    if ((node.note || '') === t) return { ok: true };
+    node.note = t;
+    commit({ build: b }, makeEvent('node_note', '节点备注：' + node.name + (t ? ' · ' + t.slice(0, 40) : '（清空）')));
+    return { ok: true };
+  }
+
+  /* ---------- v1.11：已录入事项的修改（工程管家 / 管理员；校验口径与新增一致） ---------- */
+
+  // 现场实测修改：可改项目名 / 数量 / 单位 / 备注；核查单已出具未确认时同样锁定。
+  function updateSiteMeasure(id, patch) {
+    var p = patch && typeof patch === 'object' ? patch : {};
+    var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
+    var list = (s.onsiteMeasures || []).map(function (x) { return Object.assign({}, x); });
+    var target = null;
+    list.forEach(function (x) { if (x.id === id) target = x; });
+    if (!target) return { ok: false, error: '没有找到这条实测记录。' };
+    var touched = [];
+    if (hasKey(p, 'name')) {
+      var name = String(p.name == null ? '' : p.name).trim();
+      if (!name) return { ok: false, error: '请填写实测项目名称。' };
+      target.name = name.slice(0, 20); touched.push('name');
+    }
+    if (hasKey(p, 'qty')) {
+      var qty = Number(p.qty);
+      if (p.qty === '' || p.qty == null || !isFinite(qty) || qty <= 0 || qty > 1000000) return { ok: false, error: '实测数量需要是大于 0 的数字。' };
+      target.qty = Math.round(qty * 100) / 100; touched.push('qty');
+    }
+    if (hasKey(p, 'unit')) {
+      var unit = String(p.unit == null ? '' : p.unit).trim();
+      if (B18.catalog.UNITS.indexOf(unit) < 0) unit = '项';
+      target.unit = unit; touched.push('unit');
+    }
+    if (hasKey(p, 'note')) { target.note = String(p.note == null ? '' : p.note).trim().slice(0, 60); touched.push('note'); }
+    if (!touched.length) return { ok: true };
+    commit({ onsiteMeasures: list }, makeEvent('site_measure_updated', '修改现场实测：' + target.name + ' ' + target.qty + ' ' + target.unit));
+    return { ok: true };
+  }
+
+  // 待整改问题修改：可改描述 / 位置 / 级别 / 备注；整改状态仍走 setSiteIssueStatus。
+  function updateSiteIssue(id, patch) {
+    var p = patch && typeof patch === 'object' ? patch : {};
+    var s = B18.store.get();
+    if (onsiteLocked(s)) return { ok: false, error: ONSITE_LOCK_MSG };
+    var list = (s.onsiteIssues || []).map(function (x) { return Object.assign({}, x); });
+    var target = null;
+    list.forEach(function (x) { if (x.id === id) target = x; });
+    if (!target) return { ok: false, error: '没有找到这条现场问题。' };
+    var touched = [];
+    if (hasKey(p, 'title')) {
+      var title = String(p.title == null ? '' : p.title).trim();
+      if (!title) return { ok: false, error: '请填写问题描述。' };
+      target.title = title.slice(0, 40); touched.push('title');
+    }
+    if (hasKey(p, 'place')) { target.place = String(p.place == null ? '' : p.place).trim().slice(0, 30); touched.push('place'); }
+    if (hasKey(p, 'level')) {
+      if (ISSUE_LEVEL_IDS.indexOf(p.level) < 0) return { ok: false, error: '问题级别只能是 一般 / 重要 / 紧急。' };
+      target.level = p.level; touched.push('level');
+    }
+    if (hasKey(p, 'note')) { target.note = String(p.note == null ? '' : p.note).trim().slice(0, 120); touched.push('note'); }
+    if (!touched.length) return { ok: true };
+    commit({ onsiteIssues: list }, makeEvent('site_issue_updated', '修改待整改问题：' + target.title + '（' + ISSUE_LEVEL_LABELS[target.level] + '）'));
+    return { ok: true };
+  }
+
+  // 施工日报修改：全部字段可选；校验与 addDailyReport 完全一致。
+  function updateDailyReport(id, patch) {
+    var p = patch && typeof patch === 'object' ? patch : {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var target = null;
+    (b.reports || []).forEach(function (r) { if (r.id === id) target = r; });
+    if (!target) return { ok: false, error: '没有找到这条日报。' };
+    var touched = [];
+    if (hasKey(p, 'date')) {
+      var date = String(p.date == null ? '' : p.date).trim();
+      if (!B18.quote.build.validYmd(date)) return { ok: false, error: '请选择日报日期。' };
+      target.date = date; touched.push('date');
+    }
+    if (hasKey(p, 'weather')) {
+      target.weather = REPORT_WEATHER_IDS.indexOf(p.weather) >= 0 ? p.weather : 'other'; touched.push('weather');
+    }
+    if (hasKey(p, 'trade')) { target.trade = String(p.trade == null ? '' : p.trade).trim().slice(0, 20); touched.push('trade'); }
+    if (hasKey(p, 'workers')) {
+      var workers = Number(p.workers);
+      if (p.workers === '' || p.workers == null || !isFinite(workers) || Math.floor(workers) !== workers || workers < 0 || workers > 99) {
+        return { ok: false, error: '人数请填 0–99 的整数。' };
+      }
+      target.workers = workers; touched.push('workers');
+    }
+    if (hasKey(p, 'equipment')) {
+      var equipment = (p.equipment === '' || p.equipment == null) ? 0 : Number(p.equipment);
+      if (!isFinite(equipment) || equipment < 0 || equipment > 99) return { ok: false, error: '设备台班请填 0–99 的数字。' };
+      target.equipment = Math.round(equipment * 10) / 10; touched.push('equipment');
+    }
+    if (hasKey(p, 'work')) {
+      var work = String(p.work == null ? '' : p.work).trim();
+      if (!work) return { ok: false, error: '请填写今日完成的内容。' };
+      target.work = work.slice(0, 200); touched.push('work');
+    }
+    if (hasKey(p, 'issue')) { target.issue = String(p.issue == null ? '' : p.issue).trim().slice(0, 120); touched.push('issue'); }
+    if (!touched.length) return { ok: true };
+    commit({ build: b }, makeEvent('daily_report_updated', '修改施工日报：' + target.date + ' · ' + (target.trade || '施工') + ' ' + target.workers + ' 人 · ' + target.work.slice(0, 40)));
+    return { ok: true };
+  }
+
+  // 材料消耗修改：可改日期 / 数量；累计（排除本条自身）不能超过采购量，采购项仍须已验收入场。
+  function updateMaterialUse(id, patch) {
+    var p = patch && typeof patch === 'object' ? patch : {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var target = null;
+    (b.materialUses || []).forEach(function (u) { if (u.id === id) target = u; });
+    if (!target) return { ok: false, error: '没有找到这条消耗记录。' };
+    var pur = null;
+    b.purchase.forEach(function (x) { if (x.id === target.purchaseId) pur = x; });
+    if (!pur) return { ok: false, error: '没有找到这条消耗记录对应的采购项。' };
+    if (pur.status !== 'accepted') return { ok: false, error: '「' + pur.material + '」还没验收入场，不能登记消耗。' };
+    var date = target.date, qty = target.qty;
+    var touched = [];
+    if (hasKey(p, 'date')) {
+      date = String(p.date == null ? '' : p.date).trim();
+      if (!B18.quote.build.validYmd(date)) return { ok: false, error: '请选择消耗日期。' };
+      touched.push('date');
+    }
+    if (hasKey(p, 'qty')) {
+      qty = Number(p.qty);
+      if (p.qty === '' || p.qty == null || !isFinite(qty) || qty <= 0) return { ok: false, error: '消耗数量需要是大于 0 的数字。' };
+      qty = Math.round(qty * 100) / 100;
+      touched.push('qty');
+    }
+    if (!touched.length) return { ok: true };
+    var used = 0;
+    (b.materialUses || []).forEach(function (u) { if (u.id !== id && u.purchaseId === pur.id) used += Number(u.qty) || 0; });
+    used = Math.round(used * 100) / 100;
+    var left = Math.round((pur.qty - used) * 100) / 100;
+    if (qty > left + 1e-9) {
+      return { ok: false, error: '累计消耗不能超过采购量（其他记录已用 ' + used + '，本条最多 ' + left + ' ' + pur.unit + '）。' };
+    }
+    target.date = date; target.qty = qty;
+    commit({ build: b }, makeEvent('material_use_updated', '修改材料消耗：' + pur.material + ' ' + qty + ' ' + pur.unit));
+    return { ok: true };
+  }
+
+  // 施工日志修改：index 为 state.journal 的 0 起下标（与界面列表顺序一致：先记的在前）。
+  function updateJournal(index, text) {
+    var s = B18.store.get();
+    if (!s.onsiteConfirmed) return { ok: false, error: '确认现场核查后才能记录施工日志。' };
+    var list = (s.journal || []).map(function (j) { return { at: j.at, text: j.text }; });
+    var i = Number(index);
+    if (index === '' || index == null || !isFinite(i) || Math.floor(i) !== i || i < 0 || i >= list.length) return { ok: false, error: '没有找到这条施工日志。' };
+    var t = String(text == null ? '' : text).trim().slice(0, 200);
+    if (!t) return { ok: false, error: '请先写这条日志的内容。' };
+    if (list[i].text === t) return { ok: true };
+    list[i].text = t;
+    commit({ journal: list }, makeEvent('journal_updated', '修改施工日志：' + t.slice(0, 60)));
     return { ok: true };
   }
 
@@ -1079,6 +1350,7 @@
       return { name: r.item || r.name, qty: Number(r.qty) || 0, unit: r.unit || '', price: Number(r.price) || 0, amount: Math.round(Number(r.amount) * 100) / 100 };
     });
     var owner = (s.onsiteSign && s.onsiteSign.owner) || (s.appointment && s.appointment.contact) || '业主';
+    var pendingCount = B18.quote.totals(s).pendingCount;
     var contract = {
       code: B18.quote.build.newCode('HT'),
       at: Date.now(),
@@ -1088,7 +1360,9 @@
       contentLabel: B18.scopeLabel(s),
       amount: amount, amountUpper: B18.quote.moneyUpper(amount),
       days: days, startDate: start, endDate: end,
-      payPlan: payPlan, rows: rows, pendingCount: B18.quote.totals(s).pendingCount,
+      payPlan: payPlan, rows: rows, pendingCount: pendingCount,
+      // v1.11：合同条款快照 + 补充说明（草稿期可在管理端修改）
+      terms: B18.quote.contractTerms(pendingCount), note: '',
       signA: null, signB: null, status: 'draft', signedAt: 0
     };
     commit({ contract: contract }, makeEvent('contract_created', '生成合同：' + contract.code + ' · 合同价款 ' + amount + ' 元'));
@@ -1121,6 +1395,131 @@
       makeEvent(c.status === 'signed' ? 'contract_signed' : 'contract_signed_one',
         (c.status === 'signed' ? '合同生效：' : (side === 'owner' ? '甲方签字：' : '乙方签字：')) + c.code));
     return { ok: true, signed: c.status === 'signed' };
+  }
+
+  // v1.11：合同草稿可修改（已生效冻结）。金额变动时同步重算大写与各期付款金额；不改 order.total。
+  function contractPayPlan(c, amount) {
+    var used = 0;
+    (c.payPlan || []).forEach(function (x, i, arr) {
+      if (i === arr.length - 1) x.amount = Math.round((amount - used) * 100) / 100;
+      else { x.amount = Math.round(amount * x.pct) / 100; used = Math.round((used + x.amount) * 100) / 100; }
+    });
+  }
+
+  function updateContract(patch) {
+    var p = patch && typeof patch === 'object' ? patch : {};
+    var s = B18.store.get();
+    if (!s.contract) return { ok: false, error: '还没有合同，请先生成合同。' };
+    if (s.contract.status === 'signed') return { ok: false, error: '合同已生效，不能修改。' };
+    var c = JSON.parse(JSON.stringify(s.contract));
+    var changed = [];
+    if (hasKey(p, 'partyA')) {
+      var pa = String(p.partyA == null ? '' : p.partyA).trim();
+      if (!pa) return { ok: false, error: '甲方名称不能为空。' };
+      if (pa.length > 30) return { ok: false, error: '甲方名称不能超过 30 个字。' };
+      c.partyA = pa; changed.push('甲方');
+    }
+    if (hasKey(p, 'partyB')) {
+      var pb = String(p.partyB == null ? '' : p.partyB).trim();
+      if (!pb) return { ok: false, error: '乙方名称不能为空。' };
+      if (pb.length > 60) return { ok: false, error: '乙方名称不能超过 60 个字。' };
+      c.partyB = pb; changed.push('乙方');
+    }
+    if (hasKey(p, 'address')) { c.address = String(p.address == null ? '' : p.address).trim().slice(0, 160); changed.push('工程地址'); }
+    if (hasKey(p, 'contentLabel')) {
+      var cl = String(p.contentLabel == null ? '' : p.contentLabel).trim();
+      if (!cl) return { ok: false, error: '工程内容不能为空。' };
+      if (cl.length > 80) return { ok: false, error: '工程内容不能超过 80 个字。' };
+      c.contentLabel = cl; changed.push('工程内容');
+    }
+    if (hasKey(p, 'note')) { c.note = String(p.note == null ? '' : p.note).trim().slice(0, 200); changed.push('补充说明'); }
+    var amountChanged = false;
+    if (hasKey(p, 'amount')) {
+      var amt = Number(p.amount);
+      if (p.amount === '' || p.amount == null || !isFinite(amt) || amt <= 0 || amt > 10000000) {
+        return { ok: false, error: '合同金额需要是大于 0 且不超过 10000000 的数字。' };
+      }
+      amt = Math.round(amt * 100) / 100;
+      if (amt !== c.amount) { c.amount = amt; c.amountUpper = B18.quote.moneyUpper(amt); amountChanged = true; changed.push('合同金额'); }
+    }
+    var daysGiven = hasKey(p, 'days');
+    if (daysGiven) {
+      var dd = Number(p.days);
+      if (p.days === '' || p.days == null || !isFinite(dd) || Math.floor(dd) !== dd || dd < 1 || dd > 365) {
+        return { ok: false, error: '工期请填 1–365 的整数天。' };
+      }
+      c.days = dd; changed.push('工期');
+    }
+    var sd = c.startDate, ed = c.endDate;
+    var datesGiven = hasKey(p, 'startDate') || hasKey(p, 'endDate');
+    if (hasKey(p, 'startDate')) {
+      var sdv = String(p.startDate == null ? '' : p.startDate).trim();
+      if (!B18.quote.build.validYmd(sdv)) return { ok: false, error: '计划开始日期格式应为 YYYY-MM-DD。' };
+      sd = sdv; changed.push('计划开始');
+    }
+    if (hasKey(p, 'endDate')) {
+      var edv = String(p.endDate == null ? '' : p.endDate).trim();
+      if (!B18.quote.build.validYmd(edv)) return { ok: false, error: '计划结束日期格式应为 YYYY-MM-DD。' };
+      ed = edv; changed.push('计划结束');
+    }
+    if (datesGiven) {
+      if (!sd || !ed) return { ok: false, error: '计划开始与计划结束日期都要填写。' };
+      var da = B18.quote.build.dayOf(sd), de = B18.quote.build.dayOf(ed);
+      if (de < da) return { ok: false, error: '计划结束日期不能早于计划开始日期。' };
+      c.startDate = sd; c.endDate = ed;
+      if (!daysGiven) { c.days = de - da + 1; changed.push('工期'); }
+    }
+    if (hasKey(p, 'payPlan')) {
+      var raw = Array.isArray(p.payPlan) ? p.payPlan : null;
+      if (!raw || raw.length < 1 || raw.length > 4) return { ok: false, error: '付款节点需要 1–4 期。' };
+      var plan = [];
+      var pctSum = 0;
+      for (var i = 0; i < raw.length; i++) {
+        var it = raw[i] || {};
+        var nm = String(it.name == null ? '' : it.name).trim();
+        if (!nm) return { ok: false, error: '第 ' + (i + 1) + ' 期付款节点缺少名称。' };
+        if (nm.length > 20) return { ok: false, error: '付款节点名称不能超过 20 个字。' };
+        var pct = Number(it.pct);
+        if (it.pct === '' || it.pct == null || !isFinite(pct) || pct <= 0 || pct > 100) {
+          return { ok: false, error: '第 ' + (i + 1) + ' 期付款比例需要是大于 0 的数字。' };
+        }
+        pct = Math.round(pct * 100) / 100;
+        pctSum = Math.round((pctSum + pct) * 100) / 100;
+        plan.push({ name: nm, pct: pct, amount: 0 });
+      }
+      if (Math.abs(pctSum - 100) > 0.01) return { ok: false, error: '付款比例合计必须为 100%（现在是 ' + pctSum + '%）。' };
+      c.payPlan = plan;
+      contractPayPlan(c, c.amount);
+      changed.push('付款节点');
+    } else if (amountChanged && (c.payPlan || []).length) {
+      contractPayPlan(c, c.amount);
+    }
+    if (hasKey(p, 'terms')) {
+      var rawTerms = Array.isArray(p.terms) ? p.terms : null;
+      if (!rawTerms || rawTerms.length < 1 || rawTerms.length > 8) return { ok: false, error: '合同条款需要 1–8 条。' };
+      var terms = [];
+      for (var ti = 0; ti < rawTerms.length; ti++) {
+        var tt = String(rawTerms[ti] == null ? '' : rawTerms[ti]).trim();
+        if (!tt) return { ok: false, error: '第 ' + (ti + 1) + ' 条合同条款为空，请填写或删掉这一条。' };
+        if (tt.length > 200) return { ok: false, error: '第 ' + (ti + 1) + ' 条合同条款超过 200 字。' };
+        terms.push(tt);
+      }
+      c.terms = terms;
+      changed.push('合同条款');
+    }
+    if (!changed.length) return { ok: true, unchanged: true };
+    commit({ contract: c }, makeEvent('contract_updated', '修改合同 ' + c.code + '：' + changed.join('、')));
+    return { ok: true };
+  }
+
+  // 撤回合同草稿：清空合同（含已签的甲方 / 乙方签字），回到「待生成合同」，可修改现场确认内容后重新生成。
+  function revokeContract() {
+    var s = B18.store.get();
+    if (!s.contract) return { ok: false, error: '还没有合同。' };
+    if (s.contract.status === 'signed') return { ok: false, error: '合同已生效，不能撤回。' };
+    var code = s.contract.code;
+    commit({ contract: null }, makeEvent('contract_revoked', '撤回合同：' + code + '（可修改后重新生成）'));
+    return { ok: true };
   }
 
   // 勾选 / 取消施工项：只有施工中的节点可以勾；勾选结果按「已完成施工项 / 总施工项」计入节点进度。
@@ -1395,8 +1794,20 @@
     removeMaterialUse: guard('removeMaterialUse', removeMaterialUse),
     setBuildRates: guard('setBuildRates', setBuildRates),
     acceptBuild: guard('acceptBuild', acceptBuild),
+    confirmNodeAccept: guard('confirmNodeAccept', confirmNodeAccept),
+    rejectNodeAccept: guard('rejectNodeAccept', rejectNodeAccept),
+    confirmBuildAccept: guard('confirmBuildAccept', confirmBuildAccept),
+    rejectBuildAccept: guard('rejectBuildAccept', rejectBuildAccept),
+    setNodeNote: guard('setNodeNote', setNodeNote),
+    updateSiteMeasure: guard('updateSiteMeasure', updateSiteMeasure),
+    updateSiteIssue: guard('updateSiteIssue', updateSiteIssue),
+    updateDailyReport: guard('updateDailyReport', updateDailyReport),
+    updateMaterialUse: guard('updateMaterialUse', updateMaterialUse),
+    updateJournal: guard('updateJournal', updateJournal),
     createContract: guard('createContract', createContract),
     signContract: guard('signContract', signContract),
+    updateContract: guard('updateContract', updateContract),
+    revokeContract: guard('revokeContract', revokeContract),
     undo: guard('undo', undo),
     switchTemplate: guard('switchTemplate', switchTemplate),
     restoreOfficialSample: guard('restoreOfficialSample', restoreOfficialSample),

@@ -212,6 +212,10 @@ async function walkNodes(ids, prefix) {
     await waitFor('B18.store.get().build.nodes.find(function(n){return n.id===' + JSON.stringify(id) + "}).status==='doing'", prefix + ' doing ' + id);
     await click('[data-node-finish="' + id + '"]', prefix + ' 完成 ' + id);
     await waitFor('B18.store.get().build.nodes.find(function(n){return n.id===' + JSON.stringify(id) + "}).status==='done'", prefix + ' done ' + id);
+    // v1.11：完成节点后由客户确认验收（本地演示临时切到 customer），再切回工程管家重渲染，下一道工序才能开工
+    const acc = await evaluate('(function(){B18.session.role="customer";var r=B18.actions.confirmNodeAccept(' + JSON.stringify(id) + ',{});B18.session.role="manager";B18.__render();return !!(r&&r.ok);})()');
+    if (!acc) throw new Error('walkNodes accept failed: ' + id);
+    await sleep(160);
   }
 }
 
@@ -472,6 +476,27 @@ async function main() {
   await waitFor("B18.store.get().build.nodes[0].status==='done'", 'kickoff done');
   await waitFor("document.querySelector('[data-build-pct]').innerText.indexOf('8%')>=0", 'pct 8');
   ok((await evaluate('B18.store.get().build.finishedAt')) === 0, '未全部完成不写完工');
+  // v1.11：完成节点后待客户验收 —— 下一道工序被门禁挡住，顶部出现「待您验收」卡与下一步引导
+  ok(await evaluate("document.querySelector('[data-node-start=protect]').disabled === true"), 'v1.11 节点：客户未验收时下一道工序不可开工');
+  ok((await evaluate("document.querySelector('li[data-node=kickoff]').innerText")).includes('待客户验收'), 'v1.11 节点：徽标显示待客户验收');
+  ok(await evaluate("!!document.querySelector('[data-build-accept-queue] [data-accept-node=kickoff]')"), 'v1.11 施工：顶部出现「待您验收」卡（开工交底）');
+  ok((await evaluate("document.querySelector('[data-build-next]').innerText")).includes('待您验收'), 'v1.11 施工：下一步引导提示有待验收');
+  // 客户角色：点选预设填验收备注 → 确认验收
+  await role('customer');
+  await waitFor("!!document.querySelector('[data-action=confirm-node-accept][data-node=kickoff]') && !document.querySelector('[data-action=confirm-node-accept][data-node=kickoff]').disabled", 'v1.11 施工：客户可确认验收');
+  await evaluate("document.querySelector('[data-accept-note=kickoff]').click()");
+  await waitFor("!!document.querySelector('[data-pick-menu] [data-pick-value]')", 'v1.11 施工：验收备注点选菜单弹出');
+  ok((await evaluate("document.querySelectorAll('[data-pick-menu] [data-pick-value]').length")) >= 3, 'v1.11 施工：点选菜单列出预设备注');
+  const pickNote = await evaluate("document.querySelector('[data-pick-menu] [data-pick-value]').getAttribute('data-pick-value')");
+  await click('[data-pick-menu] [data-pick-value]', 'v1.11 施工：点选一条验收备注');
+  ok((await evaluate("document.querySelector('[data-accept-note=kickoff]').value")) === pickNote, 'v1.11 施工：点选后写入验收备注输入框');
+  await click('[data-action="confirm-node-accept"][data-node="kickoff"]', 'v1.11 施工：客户确认开工交底验收');
+  await waitFor("B18.store.get().build.nodes[0].acceptAt>0", 'v1.11 施工：开工交底已客户验收');
+  ok((await evaluate('B18.store.get().build.nodes[0].acceptNote')) === pickNote, 'v1.11 施工：验收备注写入 state');
+  ok((await evaluate('B18.store.get().build.nodes[0].acceptBy')) === '王女士（演示）', 'v1.11 施工：验收人回落预约联系人');
+  ok((await evaluate("!!document.querySelector('[data-accept-node=kickoff]')")) === false, 'v1.11 施工：验收后从待验收队列移除');
+  await role('manager');
+  await waitFor("document.querySelector('[data-node-start=protect]').disabled === false", 'v1.11 施工：客户验收后成品保护可开工');
   // 依次完成 protect → wood（第 2–7 道）到达 58%，再到墙面施工（第 8 道，等采购已进场）
   await walkNodes(ALL_NODES.slice(1, 7), '节点 v1.6');
   await waitFor("document.querySelector('[data-build-pct]').innerText.indexOf('58%')>=0", 'pct 58');
@@ -679,7 +704,7 @@ async function main() {
   await evaluate('B18.actions.restoreOfficialSample()');
   await shot('11-mobile-quote-empty');
   // 375 视图：完成态
-await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18.actions.selectScheme('grey'); B18.actions.generateEstimate(); B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''}); (function(){var B=window.B18;if(B.store.get().onsiteConfirmed)return true;var s=B.store.get();var official=B.quote.isOfficialTemplate(s);B.session.role='manager';B.catalog.ONSITE_CHECKS.forEach(function(c){if(!official&&c.officialOnly)return;var v=(B.store.get().onsiteChecks&&B.store.get().onsiteChecks[c.id])||{};if(!v.status)B.actions.setOnsiteCheck(c.id,{status:'ok'});});B.actions.issueOnsiteReport();B.session.role='customer';B.actions.setOnsiteSign({owner:'王女士',agreed:true});B.session.role='manager';B.actions.setOnsiteSign({inspector:'张工'});B.actions.confirmOnsite();return B.store.get().onsiteConfirmed===true;})(); B18.session.role='sales'; B18.actions.createContract(); B18.session.role='customer'; B18.actions.signContract('owner',{name:'王女士',agree:true}); B18.session.role='sales'; B18.actions.signContract('sales',{name:'李顾问'}); B18.setRole('manager'); ['mat-paint','mat-repair'].forEach(function(id){B18.actions.orderPurchase(id);B18.actions.receivePurchase(id);B18.actions.acceptPurchase(id);}); ['kickoff','protect','demolish','mep','waterproof','masonry','wood','paint','cabinet','install','clean','final'].forEach(function(id){B18.actions.startNode(id);B18.actions.finishNode(id);}); })()");
+await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18.actions.selectScheme('grey'); B18.actions.generateEstimate(); B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''}); (function(){var B=window.B18;if(B.store.get().onsiteConfirmed)return true;var s=B.store.get();var official=B.quote.isOfficialTemplate(s);B.session.role='manager';B.catalog.ONSITE_CHECKS.forEach(function(c){if(!official&&c.officialOnly)return;var v=(B.store.get().onsiteChecks&&B.store.get().onsiteChecks[c.id])||{};if(!v.status)B.actions.setOnsiteCheck(c.id,{status:'ok'});});B.actions.issueOnsiteReport();B.session.role='customer';B.actions.setOnsiteSign({owner:'王女士',agreed:true});B.session.role='manager';B.actions.setOnsiteSign({inspector:'张工'});B.actions.confirmOnsite();return B.store.get().onsiteConfirmed===true;})(); B18.session.role='sales'; B18.actions.createContract(); B18.session.role='customer'; B18.actions.signContract('owner',{name:'王女士',agree:true}); B18.session.role='sales'; B18.actions.signContract('sales',{name:'李顾问'}); B18.setRole('manager'); ['mat-paint','mat-repair'].forEach(function(id){B18.actions.orderPurchase(id);B18.actions.receivePurchase(id);B18.actions.acceptPurchase(id);}); ['kickoff','protect','demolish','mep','waterproof','masonry','wood','paint','cabinet','install','clean','final'].forEach(function(id){B18.actions.startNode(id);B18.actions.finishNode(id);B18.session.role='customer';B18.actions.confirmNodeAccept(id,{});B18.session.role='manager';}); })()");
   await sleep(150);
   for (const id of ['scope', 'design', 'quote', 'appointment', 'onsite', 'contract', 'build']) {
     await goto('#/' + id);
@@ -1337,6 +1362,10 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await waitFor("!!document.querySelector('[data-node-finish=\"kickoff\"]')", 'v15 kickoff finish btn');
   await click('[data-node-finish="kickoff"]', 'v1.5 施工：完成开工交底');
   await waitFor("B18.store.get().build.nodes[0].status==='done'", 'v15 kickoff done');
+  // v1.11：这一节点是页面点完成的，先由客户确认验收，walkNodes 才能开始下一道工序
+  const kacc = await evaluate('(function(){B18.session.role="customer";var r=B18.actions.confirmNodeAccept("kickoff",{});B18.session.role="manager";B18.__render();return !!(r&&r.ok);})()');
+  if (!kacc) throw new Error('v1.5 kickoff accept failed');
+  await sleep(160);
   await walkNodes(ALL_NODES.slice(1), 'v1.5 施工：');
   await waitFor("B18.store.get().build.finishedAt>0", 'v15 finished');
   await click('[data-build-tab="progress"]', 'v1.5 施工：进度页签（完工）');
@@ -1347,16 +1376,32 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   await waitFor("B18.store.get().onsiteIssues[0].status==='fixed'", 'v15 build issue fixed');
   ok((await evaluate('document.querySelector("[data-build-issues] .issue-row").innerText')).includes('已整改'), 'v1.5 施工：进度页签的待整改状态同步');
 
-  await setValue('#accept-by', '王女士');
-  await setValue('#accept-note', '现场验收通过');
-  await click('[data-action="accept-build"]', 'v1.5 施工：登记竣工验收');
+  // v1.11 竣工验收两段：工程管家提交申请 → 客户在顶部「竣工验收」卡确认
+  await setValue('#accept-by', '张工');
+  await setValue('#accept-note', '全部工序完成，申请竣工验收');
+  await click('[data-action="accept-build"]', 'v1.11 施工：提交竣工验收申请');
+  await waitFor("B18.store.get().build.acceptAppliedAt>0", 'v15 accept applied');
+  ok((await evaluate('B18.store.get().build.acceptedAt')) === 0, 'v1.11 施工：提交申请后 acceptedAt 仍为 0，等待客户确认');
+  ok(await evaluate("!!document.querySelector('[data-accept-final][data-accept-state=applied]')"), 'v1.11 施工：顶部出现待客户确认的竣工验收卡');
+  ok((await evaluate('document.querySelector("[data-build-next]").innerText')).includes('竣工验收'), 'v1.11 施工：下一步引导提示竣工验收待确认');
+  await role('customer');
+  await waitFor("!!document.querySelector('[data-action=confirm-build-accept]')", 'v1.11 施工：客户可确认竣工验收');
+  await setValue('[data-accept-final-note]', '同意验收');
+  await click('[data-action="confirm-build-accept"]', 'v1.11 施工：客户确认竣工验收');
   await waitFor("B18.store.get().build.acceptedAt>0", 'v15 accepted');
-  ok((await evaluate('document.querySelector("[data-build-accept]").innerText')).includes('已验收'), 'v1.5 施工：显示已验收');
+  ok((await evaluate('B18.store.get().build.acceptedBy')) === '王女士（演示）', 'v1.11 施工：竣工验收人回落预约联系人');
+  ok((await evaluate('B18.store.get().build.acceptConfirmNote')) === '同意验收', 'v1.11 施工：客户确认备注写入 state');
+  ok((await evaluate('document.querySelector("[data-build-accept]").innerText')).includes('客户已确认验收'), 'v1.5 施工：显示已验收');
   ok((await evaluate('document.querySelector("[data-build-accept]").innerText')).includes('王女士'), 'v1.5 施工：显示验收人');
+  ok(await evaluate("!!document.querySelector('[data-accept-final][data-accept-state=accepted]')"), 'v1.11 施工：顶部竣工验收卡显示客户已确认');
 
-  // 回退竣工验收
-  await click('[data-b18-pager] [data-action="undo"]', 'v1.5 施工：回退竣工验收');
+  // 回退竣工验收：先回到「已提交待客户确认」，再回到「未提交」
+  await role('manager');
+  await click('[data-b18-pager] [data-action="undo"]', 'v1.5 施工：回退客户确认竣工验收');
   await waitFor("B18.store.get().build.acceptedAt===0", 'v15 undo accept');
+  ok((await evaluate('B18.store.get().build.acceptAppliedAt')) > 0, 'v1.11 施工：回退一步回到「已提交待客户确认」');
+  await click('[data-b18-pager] [data-action="undo"]', 'v1.5 施工：回退竣工验收申请');
+  await waitFor("B18.store.get().build.acceptAppliedAt===0", 'v15 undo apply');
   ok(await evaluate('!!document.querySelector("#accept-by")'), 'v1.5 施工：回退后验收表单恢复');
 
   // 刷新后进度数据保留
@@ -1556,6 +1601,133 @@ await evaluate("(function(){ B18.store.reset(); B18.session.role='customer'; B18
   ok(!(await evaluate("(document.querySelector('[data-onsite-issue]')||{innerText:''}).innerText")).includes('未出具'), 'v1.9.1 旧记录：② 卡不再显示「未出具」徽标');
   ok((await evaluate("(document.querySelector('[data-onsite-issue]')||{innerText:''}).innerText")).includes('旧记录'), 'v1.9.1 旧记录：② 卡写明「旧记录」');
   await evaluate('B18.actions.resetDemo()');
+
+  /* ================= v1.11 验收：点选预设 / 合同条款可改 / 客户验收与退回 / 下一步引导 ================= */
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await evaluate('B18.actions.resetDemo()');
+  await role('customer');
+  await goto('#/knowledge');
+  await waitFor("document.querySelectorAll('.qa-q').length===4", 'v111 knowledge loaded');
+  // 预约页：点选预设（地址 / 联系人 / 备注）——点输入框弹出菜单，选一条直接写入
+  await goto('#/appointment');
+  await waitFor("!!document.querySelector('#appt-address') && !!document.querySelector('#appt-contact')", 'v111 appointment rendered');
+  ok(await evaluate("document.querySelector('#appt-address').classList.contains('pick-input') && !!document.querySelector('#appt-address').closest('[data-pick]')"), 'v1.11 预约：地址输入框换成点选组件');
+  await evaluate("document.querySelector('#appt-address').click()");
+  await waitFor("!!document.querySelector('[data-pick-menu] [data-pick-value]')", 'v111 pick menu open (address)');
+  ok((await evaluate("document.querySelectorAll('[data-pick-menu] [data-pick-value]').length")) >= 3, 'v1.11 预约：地址预设至少 3 条');
+  const pickAddr = await evaluate("document.querySelector('[data-pick-menu] [data-pick-value]').getAttribute('data-pick-value')");
+  await click('[data-pick-menu] [data-pick-value]', 'v1.11 预约：点选地址');
+  ok((await evaluate("document.querySelector('#appt-address').value")) === pickAddr, 'v1.11 预约：点选后地址写入输入框');
+  ok((await evaluate("!!document.querySelector('[data-pick-menu]')")) === false, 'v1.11 预约：选中后菜单收起');
+  ok((await evaluate("document.querySelector('#appt-contact').value")) === '', 'v1.11 预约：未选的联系人仍为空（点选不是强制）');
+  await evaluate("document.querySelector('#appt-contact').click()");
+  await waitFor("!!document.querySelector('[data-pick-menu] [data-pick-value]')", 'v111 pick menu open (contact)');
+  await click('[data-pick-menu] [data-pick-value]', 'v1.11 预约：点选联系人');
+  ok((await evaluate("document.querySelector('#appt-contact').value")).length >= 2, 'v1.11 预约：点选后联系人写入输入框');
+
+  // 一键走到「合同已生效」：官方样例 → 现场确认 → 生成合同 → 改条款 / 补充说明 → 双方签 → 施工
+  await evaluate("(function(){B18.actions.resetDemo();B18.actions.selectScheme('cream');B18.actions.generateEstimate();B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号',contact:'王女士',note:'保留木地板'});var B=window.B18;B.session.role='manager';B.catalog.ONSITE_CHECKS.forEach(function(c){B.actions.setOnsiteCheck(c.id,{status:'ok'});});B.actions.issueOnsiteReport();B.session.role='customer';B.actions.setOnsiteSign({owner:'王女士',agreed:true});B.session.role='manager';B.actions.setOnsiteSign({inspector:'张工'});B.actions.confirmOnsite();B.session.role='sales';B.actions.createContract();var u=B.actions.updateContract({terms:['条款一：验收前请提前一天通知业主','条款二：增项须书面确认'],note:'补充约定：周末不施工。'});return B.store.get().contract.terms.length===2&&u.ok;})()");
+  await goto('#/contract');
+  await waitFor("!!document.querySelector('[data-contract-terms]')", 'v111 contract rendered');
+  ok((await evaluate("document.querySelector('[data-contract-terms]').innerText")).includes('验收前请提前一天通知业主'), 'v1.11 合同：客户合同页显示修改后的条款');
+  ok((await evaluate("document.querySelector('[data-contract-terms]').innerText")).includes('增项须书面确认'), 'v1.11 合同：第二条修改后的条款也显示');
+  ok((await evaluate("document.querySelector('[data-contract-note]').innerText")).includes('周末不施工'), 'v1.11 合同：客户合同页显示补充说明');
+  ok((await evaluate("document.querySelectorAll('[data-contract-terms] li').length")) === 2, 'v1.11 合同：条款条数按修改后的 2 条渲染');
+  // 双方签 → 生效
+  await evaluate("(function(){B18.session.role='customer';var a=B18.actions.signContract('owner',{name:'王女士',agree:true});B18.session.role='sales';var b=B18.actions.signContract('sales',{name:'李顾问'});B18.setRole('manager');return a.ok&&b.ok;})()");
+  await waitFor("B18.store.get().contract.status==='signed'", 'v111 contract signed');
+
+  // 施工：采购进场 → 开工 → 完成 → 客户验收（先在节点页签看门禁）
+  await evaluate("['mat-paint','mat-repair'].forEach(function(id){B18.actions.orderPurchase(id);B18.actions.receivePurchase(id);B18.actions.acceptPurchase(id);})");
+  await goto('#/build');
+  await waitFor("!!document.querySelector('.build-page') && document.querySelectorAll('[data-build-tab]').length===3", 'v111 build rendered');
+  await click('[data-build-tab="nodes"]', 'v1.11 施工：节点页签');
+  await waitFor("document.querySelectorAll('[data-node]').length===12", 'v111 build nodes');
+  await click('[data-node-start="kickoff"]', 'v1.11 施工：开工交底开工');
+  await waitFor("B18.store.get().build.nodes[0].status==='doing'", 'v111 kickoff doing');
+  await click('[data-node-finish="kickoff"]', 'v1.11 施工：完成开工交底');
+  await waitFor("B18.store.get().build.nodes[0].status==='done'", 'v111 kickoff done');
+  ok(await evaluate("document.querySelector('[data-node-start=protect]').disabled === true"), 'v1.11 节点：完成后未客户验收 → 下一道工序不可开工');
+  ok((await evaluate("document.querySelector('li[data-node=kickoff]').innerText")).includes('待客户验收'), 'v1.11 节点：徽标显示「已完成 · 待客户验收」');
+  ok(await evaluate("!!document.querySelector('[data-build-accept-queue] [data-accept-node=kickoff]')"), 'v1.11 客户：顶部出现「待您验收」卡');
+  ok((await evaluate("document.querySelector('[data-build-next]').innerText")).includes('待您验收'), 'v1.11 客户：下一步引导条提示有待验收');
+  // 客户退回：不写原因被拦下；写了原因 → 节点回到施工中
+  await role('customer');
+  await waitFor("!!document.querySelector('[data-action=reject-node-accept][data-node=kickoff]')", 'v111 reject btn');
+  await click('[data-action="reject-node-accept"][data-node="kickoff"]', 'v1.11 客户：未填原因点退回返工');
+  ok((await evaluate('B18.store.get().build.nodes[0].status')) === 'done', 'v1.11 客户：没写退回原因不生效');
+  ok((await evaluate('B18.store.get().build.nodes[0].acceptAt')) === 0, 'v1.11 客户：驳回后仍未验收');
+  await setValue('[data-accept-note="kickoff"]', '交底记录不完整，请补充');
+  await click('[data-action="reject-node-accept"][data-node="kickoff"]', 'v1.11 客户：填写原因后退回返工');
+  await waitFor("B18.store.get().build.nodes[0].status==='doing'", 'v111 kickoff rejected to doing');
+  ok((await evaluate('B18.store.get().build.nodes[0].rejectNote')) === '交底记录不完整，请补充', 'v1.11 客户：退回原因写入 state');
+  ok((await evaluate('B18.store.get().build.nodes[0].doneAt')) === 0, 'v1.11 客户：退回后 doneAt 清零');
+  ok((await evaluate("!!document.querySelector('[data-action=confirm-node-accept][data-node=kickoff]')")) === false, 'v1.11 客户：退回后该节点离开待验收队列');
+  // 工程管家返工 → 完成 → 客户重新验收（点选预设填备注 → 确认）
+  await role('manager');
+  await waitFor("!!document.querySelector('[data-node-finish=kickoff]') && !document.querySelector('[data-node-finish=kickoff]').disabled", 'v111 rework finish btn');
+  ok((await evaluate("document.querySelector('li[data-node=kickoff]').innerText")).includes('客户退回原因'), 'v1.11 节点：显示客户退回原因');
+  ok((await evaluate("document.querySelector('[data-node-start=protect]').disabled === true")), 'v1.11 节点：退回返工中，下一道仍不可开工');
+  await click('[data-node-finish="kickoff"]', 'v1.11 施工：返工后再次完成开工交底');
+  await waitFor("B18.store.get().build.nodes[0].status==='done'", 'v111 kickoff done again');
+  await role('customer');
+  await waitFor("!!document.querySelector('[data-action=confirm-node-accept][data-node=kickoff]')", 'v111 accept again');
+  await evaluate("document.querySelector('[data-accept-note=kickoff]').click()");
+  await waitFor("!!document.querySelector('[data-pick-menu] [data-pick-value]')", 'v111 pick menu (accept note)');
+  const pickAccNote = await evaluate("document.querySelector('[data-pick-menu] [data-pick-value]').getAttribute('data-pick-value')");
+  await click('[data-pick-menu] [data-pick-value]', 'v1.11 客户：点选验收备注');
+  await click('[data-action="confirm-node-accept"][data-node="kickoff"]', 'v1.11 客户：确认验收');
+  await waitFor("B18.store.get().build.nodes[0].acceptAt>0", 'v111 kickoff accepted');
+  ok((await evaluate('B18.store.get().build.nodes[0].acceptNote')) === pickAccNote, 'v1.11 客户：点选备注写入验收记录');
+  ok((await evaluate('B18.store.get().build.nodes[0].acceptBy')) === '王女士', 'v1.11 客户：验收人默认取预约联系人');
+  ok((await evaluate('B18.store.get().build.nodes[0].rejectNote')) === '', 'v1.11 客户：重新验收后清掉退回原因');
+  ok(await evaluate("!!document.querySelector('[data-accept-node=kickoff]') === false"), 'v1.11 客户：验收后移出待验收队列');
+  await role('manager');
+  await waitFor("document.querySelector('[data-node-start=protect]').disabled === false", 'v111 protect enabled after accept');
+
+  // 把余下 11 道工序走完 → 提交竣工验收申请 → 客户确认（顶部「竣工验收」卡）
+  await walkNodes(ALL_NODES.slice(1), 'v1.11 施工');
+  await waitFor("B18.store.get().build.finishedAt>0", 'v111 finished');
+  await click('[data-build-tab="progress"]', 'v1.11 施工：进度页签');
+  await waitFor("!!document.querySelector('#accept-by') && !document.querySelector('#accept-by').disabled", 'v111 accept submit form');
+  ok((await evaluate('B18.store.get().build.acceptAppliedAt')) === 0, 'v1.11 施工：提交前没有竣工验收申请');
+  await setValue('#accept-by', '张工');
+  await setValue('#accept-note', '全部工序完成，申请竣工验收');
+  await click('[data-action="accept-build"]', 'v1.11 施工：提交竣工验收申请');
+  await waitFor("B18.store.get().build.acceptAppliedAt>0", 'v111 accept applied');
+  ok((await evaluate('B18.store.get().build.acceptedAt')) === 0, 'v1.11 施工：提交申请后 acceptedAt 仍为 0（等客户确认）');
+  ok((await evaluate("document.querySelector('[data-build-accept]').innerText")).includes('等待客户确认'), 'v1.11 施工：进度页签显示等待客户确认');
+  await role('customer');
+  await waitFor("!!document.querySelector('[data-accept-final][data-accept-state=applied]')", 'v111 final accept card');
+  ok((await evaluate("document.querySelector('[data-build-next]').innerText")).includes('竣工验收'), 'v1.11 客户：下一步引导条提示竣工验收待确认');
+  // 先退回一次，再确认
+  await click('[data-action="reject-build-accept"]', 'v1.11 客户：未填原因退回竣工验收');
+  ok((await evaluate('B18.store.get().build.acceptAppliedAt')) > 0, 'v1.11 客户：没写原因不能退回竣工验收');
+  await setValue('[data-accept-final-note]', '现场还有一处修补未完成');
+  await click('[data-action="reject-build-accept"]', 'v1.11 客户：填写原因退回竣工验收');
+  await waitFor("B18.store.get().build.acceptAppliedAt===0", 'v111 final accept rejected');
+  ok((await evaluate('B18.store.get().build.acceptRejectNote')) === '现场还有一处修补未完成', 'v1.11 客户：退回竣工验收原因写入 state');
+  ok((await evaluate("document.querySelector('[data-accept-final]').getAttribute('data-accept-state')")) === 'pending-submit', 'v1.11 客户：退回后顶部竣工验收卡回到「等待工程管家提交申请」');
+  // 工程管家重新提交 → 客户确认
+  await role('manager');
+  await waitFor("!!document.querySelector('#accept-by')", 'v111 resubmit form');
+  await setValue('#accept-by', '张工');
+  await setValue('#accept-note', '已整改，重新申请竣工验收');
+  await click('[data-action="accept-build"]', 'v1.11 施工：重新提交竣工验收申请');
+  await waitFor("B18.store.get().build.acceptAppliedAt>0", 'v111 accept re-applied');
+  await role('customer');
+  await waitFor("!!document.querySelector('[data-action=confirm-build-accept]')", 'v111 confirm final btn');
+  await setValue('[data-accept-final-note]', '同意验收');
+  await click('[data-action="confirm-build-accept"]', 'v1.11 客户：确认竣工验收');
+  await waitFor("B18.store.get().build.acceptedAt>0", 'v111 build accepted');
+  ok((await evaluate('B18.store.get().build.acceptedBy')) === '王女士', 'v1.11 客户：竣工验收人取预约联系人');
+  ok((await evaluate('B18.store.get().build.acceptConfirmNote')) === '同意验收', 'v1.11 客户：确认备注写入 state');
+  ok(await evaluate("!!document.querySelector('[data-accept-final][data-accept-state=accepted]')"), 'v1.11 客户：顶部显示客户已确认竣工验收');
+  ok((await evaluate("document.querySelector('[data-build-next]').innerText")).includes('已由客户确认'), 'v1.11 客户：下一步引导条显示已验收');
+  await shot('60-v111-build-accepted');
+  await evaluate('B18.actions.resetDemo()');
+  await goto('#/knowledge');
+  await sleep(200);
 
   ok(consoleErrors.length === 0, '控制台无错误', consoleErrors);
 }

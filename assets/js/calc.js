@@ -260,9 +260,13 @@
       reports: [],
       materialUses: [],
       rates: { labor: null, equipment: null, material: {} },
+      acceptAppliedAt: 0,
       acceptedAt: 0,
       acceptBy: '',
-      acceptNote: ''
+      acceptNote: '',
+      acceptedBy: '',
+      acceptConfirmNote: '',
+      acceptRejectNote: ''
     };
   }
 
@@ -299,6 +303,8 @@
       var prev = idx > 0 ? b.nodes[idx - 1] : null;
       if (n.status === 'todo') {
         if (prev && prev.status !== 'done') reasons.push('等「' + prev.name + '」完成');
+        // v1.11：上一道工序完成了但客户还没确认验收 → 下一道工序还不能开工
+        else if (prev && !(Number(prev.acceptAt) > 0)) reasons.push('等客户确认「' + prev.name + '」验收');
         var waiting = purchase.filter(function (p) { return p.nodeId === n.id && p.status !== 'accepted'; });
         if (waiting.length) reasons.push('等 ' + waiting.map(function (p) { return p.material; }).join('、') + ' 进场');
       }
@@ -332,7 +338,13 @@
         planDays: (ps !== null && pe !== null) ? Math.max(1, pe - ps + 1) : 0,
         actualStart: n.startedAt ? ymd(n.startedAt) : '',
         actualEnd: n.doneAt ? ymd(n.doneAt) : '',
-        lateDays: lateDays, late: lateDays > 0
+        lateDays: lateDays, late: lateDays > 0,
+        // v1.11：节点备注与客户验收
+        note: n.note || '',
+        acceptAt: Number(n.acceptAt) || 0, acceptBy: n.acceptBy || '', acceptNote: n.acceptNote || '',
+        rejectNote: n.rejectNote || '',
+        waitingAccept: n.status === 'done' && !(Number(n.acceptAt) > 0),
+        accepted: n.status === 'done' && Number(n.acceptAt) > 0
       };
     });
     var total = nodes.length;
@@ -439,7 +451,9 @@
     nodes.forEach(function (n) {
       if (n.startedAt) log.push({ at: n.startedAt, type: 'node_started', text: '开始施工：' + n.name });
       if (n.doneAt) log.push({ at: n.doneAt, type: 'node_done', text: '完成节点：' + n.name });
+      if (n.acceptAt) log.push({ at: n.acceptAt, type: 'node_accepted', text: '客户验收：' + n.name + (n.acceptBy ? ' · ' + n.acceptBy : '') });
     });
+    if (b.acceptAppliedAt) log.push({ at: b.acceptAppliedAt, type: 'build_accept_applied', text: '提交竣工验收：' + (b.acceptBy || '工程管家') + (b.acceptNote ? ' · ' + b.acceptNote : '') });
     entriesRaw.forEach(function (e) {
       var nm = '';
       nodes.forEach(function (n) { if (n.id === e.nodeId) nm = n.name; });
@@ -451,7 +465,7 @@
       materialSummary.forEach(function (m) { if (m.id === u.purchaseId) mm = m; });
       log.push({ at: u.at, type: 'material_use', text: '材料消耗：' + (mm ? mm.material : u.purchaseId) + ' ' + u.qty + (mm ? ' ' + mm.unit : '') });
     });
-    if (b.acceptedAt) log.push({ at: b.acceptedAt, type: 'acceptance', text: '竣工验收：' + (b.acceptBy || '') + (b.acceptNote ? ' · ' + b.acceptNote : '') });
+    if (b.acceptedAt) log.push({ at: b.acceptedAt, type: 'acceptance', text: '客户确认竣工验收：' + (b.acceptedBy || b.acceptBy || '') + ((b.acceptConfirmNote || b.acceptNote) ? ' · ' + (b.acceptConfirmNote || b.acceptNote) : '') });
     log.sort(function (p1, p2) { return (p2.at || 0) - (p1.at || 0); });
     var entries = log.slice(0, 30).map(function (e) { return { at: e.at, type: e.type, text: String(e.text).slice(0, 160) }; });
     var reports = reportsRaw.slice().sort(function (p1, p2) { return (p2.at || 0) - (p1.at || 0); });
@@ -474,6 +488,15 @@
       acceptedAt: Number(b.acceptedAt) || 0,
       acceptBy: b.acceptBy || '',
       acceptNote: b.acceptNote || '',
+      // v1.11：节点验收队列 + 竣工验收两段（提交申请 → 客户确认）
+      acceptAppliedAt: Number(b.acceptAppliedAt) || 0,
+      acceptedBy: b.acceptedBy || (b.acceptedAt ? (b.acceptBy || '') : ''),
+      acceptConfirmNote: b.acceptConfirmNote || (b.acceptedAt && !b.acceptedBy ? (b.acceptNote || '') : ''),
+      acceptRejectNote: b.acceptRejectNote || '',
+      acceptQueue: nodes.filter(function (n) { return n.waitingAccept; }).map(function (n) {
+        return { id: n.id, name: n.name, doneAt: n.doneAt, note: n.note, acceptNote: '', rejectNote: n.rejectNote };
+      }),
+      allNodesAccepted: nodes.length > 0 && nodes.every(function (n) { return Number(n.acceptAt) > 0; }),
       rates: { labor: laborRate, equipment: equipmentRate, material: materialRates }
     };
   }
@@ -523,9 +546,21 @@
     return (neg ? '负' : '') + out;
   }
 
+  // v1.11：合同默认条款（生成合同时快照进 contract.terms，之后可在合同草稿里修改；旧合同没有 terms 时渲染端回落到这里）。
+  function contractTerms(pendingCount) {
+    return [
+      '本合同价款为现场确认后的暂估确认价，不含 ' + pendingCount + ' 项仍待核查项目；待核查项目经现场确认后另行签订补充协议，多退少补。',
+      '施工过程中如需增项、减项或变更材料，须经甲乙双方书面确认（含本系统内的变更记录）后方可施工，据实结算。',
+      '因不可抗力、业主原因或现场条件变化导致工期延误的，工期相应顺延，双方应及时书面确认。',
+      '工程所用材料以双方确认的采购清单为准（材料名 × 数量 × 单位），进场验收入场后方可使用。',
+      '12 道标准工序全部完成并竣工验收后，双方办理交接；保修期与保修范围按国家相关规定及双方约定执行。'
+    ];
+  }
+
   B18.quote = {
     rows: rows,
     totals: totals,
+    contractTerms: contractTerms,
     procurement: procurement,
     isOfficialTemplate: isOfficialTemplate,
     moneyUpper: moneyUpper,

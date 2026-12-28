@@ -33,13 +33,18 @@
     done: { label: '已完成', cls: 'b18-badge-ok' }
   };
 
+  // v1.11：done 分两段 —— 已完成待客户验收 / 客户已验收。
   function nodeStatusText(n) {
     if (n.status === 'todo') return n.ready ? '可开工' : '未开始';
+    if (n.status === 'doing') return '施工中';
+    if (n.status === 'done') return Number(n.acceptAt) > 0 ? '客户已验收' : '已完成 · 待客户验收';
     return NODE_STATUS[n.status] ? NODE_STATUS[n.status].label : n.status;
   }
 
   function nodeStatusCls(n) {
     if (n.status === 'todo') return n.ready ? 'b18-badge-info' : 'b18-badge-pending';
+    if (n.status === 'doing') return 'b18-badge-clay';
+    if (n.status === 'done') return Number(n.acceptAt) > 0 ? 'b18-badge-ok' : 'b18-badge-pending';
     return NODE_STATUS[n.status] ? NODE_STATUS[n.status].cls : 'b18-badge-info';
   }
 
@@ -67,6 +72,7 @@
   }
 
   function bind(root, api) {
+    if (B18.pick && typeof B18.pick.bind === 'function') B18.pick.bind(root);
     Array.prototype.forEach.call(root.querySelectorAll('[data-build-tab]'), function (btn) {
       btn.addEventListener('click', function () {
         activeTab = btn.getAttribute('data-build-tab');
@@ -202,7 +208,7 @@
     if (acceptBtn) {
       acceptBtn.addEventListener('click', function () {
         var res = api.actions.acceptBuild({ by: fieldVal('#accept-by'), note: fieldVal('#accept-note') });
-        resToast(api, res, '已登记竣工验收');
+        resToast(api, res, '已提交竣工验收申请，等待客户确认');
       });
     }
     onAll('[data-issue-toggle]', 'click', function (el) {
@@ -219,6 +225,50 @@
     onAll('[data-work-item]', 'click', function (el) {
       var parts = String(el.getAttribute('data-work-item') || '').split(':');
       resToast(api, api.actions.toggleWorkItem(parts[0], parts[1]), '施工项已更新');
+    });
+
+    /* ----- v1.11：客户验收（逐节点 + 竣工验收）与下一步引导 ----- */
+    Array.prototype.forEach.call(root.querySelectorAll('[data-action="confirm-node-accept"]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var nid = btn.getAttribute('data-node');
+        var noteEl = root.querySelector('[data-accept-note="' + nid + '"]');
+        var res = api.actions.confirmNodeAccept(nid, { note: noteEl ? noteEl.value : '' });
+        if (res && res.ok) api.ui.toast('已确认验收');
+        else api.ui.toast((res && res.error) || '验收失败', 'error');
+      });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-action="reject-node-accept"]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var nid = btn.getAttribute('data-node');
+        var noteEl = root.querySelector('[data-accept-note="' + nid + '"]');
+        var note = noteEl ? noteEl.value.trim() : '';
+        if (!note) { api.ui.toast('退回返工需要先写明原因（填在验收备注里）。', 'error'); if (noteEl) noteEl.focus(); return; }
+        var res = api.actions.rejectNodeAccept(nid, { note: note });
+        if (res && res.ok) api.ui.toast('已退回返工');
+        else api.ui.toast((res && res.error) || '退回失败', 'error');
+      });
+    });
+    var cba = root.querySelector('[data-action="confirm-build-accept"]');
+    if (cba) cba.addEventListener('click', function () {
+      var noteEl = root.querySelector('[data-accept-final-note]');
+      var res = api.actions.confirmBuildAccept({ note: noteEl ? noteEl.value : '' });
+      if (res && res.ok) api.ui.toast('已确认竣工验收');
+      else api.ui.toast((res && res.error) || '确认失败', 'error');
+    });
+    var rba = root.querySelector('[data-action="reject-build-accept"]');
+    if (rba) rba.addEventListener('click', function () {
+      var noteEl = root.querySelector('[data-accept-final-note]');
+      var note = noteEl ? noteEl.value.trim() : '';
+      if (!note) { api.ui.toast('退回竣工验收需要先写明原因（填在验收备注里）。', 'error'); if (noteEl) noteEl.focus(); return; }
+      var res = api.actions.rejectBuildAccept({ note: note });
+      if (res && res.ok) api.ui.toast('已退回竣工验收申请');
+      else api.ui.toast((res && res.error) || '退回失败', 'error');
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-build-next-jump]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var target = root.querySelector(btn.getAttribute('data-build-next-jump'));
+        if (target && target.scrollIntoView) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     });
   }
 
@@ -354,6 +404,7 @@
       var timeBits = [];
       if (n.startedAt) timeBits.push('开始 ' + ui.when(n.startedAt));
       if (n.doneAt) timeBits.push('完成 ' + ui.when(n.doneAt));
+      if (n.acceptAt) timeBits.push('客户验收 ' + ui.when(n.acceptAt));
       return '<li class="node-row node-row--' + ui.esc(n.status) + (n.ready ? ' node-row--ready' : '') + '" data-node="' + ui.esc(n.id) + '">' +
         '<span class="node-seq b18-num">' + (i + 1 < 10 ? '0' : '') + (i + 1) + '</span>' +
         '<div class="node-main">' +
@@ -361,6 +412,9 @@
           nodeNeedsHtml(n.id, view, ui) +
           (n.reasons.length ? '<p class="node-reasons">' + ui.esc(n.reasons.join('；')) + '</p>' : '') +
           (timeBits.length ? '<p class="node-time">' + ui.esc(timeBits.join(' · ')) + '</p>' : '') +
+          (n.note ? '<p class="node-note">节点备注：' + ui.esc(n.note) + '</p>' : '') +
+          (n.accepted ? '<p class="node-accepted">客户已验收：' + ui.esc(n.acceptBy || '业主') + (n.acceptNote ? ' · ' + ui.esc(n.acceptNote) : '') + '</p>' : '') +
+          (n.rejectNote && n.status !== 'done' ? '<p class="node-rejected">客户退回原因：' + ui.esc(n.rejectNote) + '</p>' : '') +
           workItemsHtml(n, ui, manage) +
         '</div>' +
         '<div class="node-act">' + act + '</div>' +
@@ -600,11 +654,11 @@
       '<div class="build-form-grid">' +
         '<label class="build-field"><span>日期</span><input class="b18-input" id="report-date" type="date" value="' + ui.esc(today) + '"></label>' +
         '<label class="build-field"><span>天气</span><select class="b18-input" id="report-weather">' + opts + '</select></label>' +
-        '<label class="build-field"><span>工种</span><input class="b18-input" id="report-trade" type="text" maxlength="20" placeholder="如 油漆工"></label>' +
+        '<label class="build-field"><span>工种</span>' + B18.pick.field({ id: 'report-trade', className: 'b18-input', maxlength: 20, placeholder: '如 油漆工（可点选）', presets: 'reportTrade', attrs: 'aria-label="工种"' }) + '</label>' +
         '<label class="build-field"><span>出勤人数</span><input class="b18-input" id="report-workers" type="number" inputmode="numeric" min="0" max="99" step="1" placeholder="0–99"></label>' +
         '<label class="build-field"><span>设备台班</span><input class="b18-input" id="report-equipment" type="number" min="0" max="99" step="0.5" placeholder="选填"></label>' +
-        '<label class="build-field build-field--wide"><span>今日完成</span><input class="b18-input" id="report-work" type="text" maxlength="200" placeholder="今日完成的施工内容（必填）"></label>' +
-        '<label class="build-field build-field--wide"><span>问题 / 备注（选填）</span><input class="b18-input" id="report-issue" type="text" maxlength="120" placeholder="遇到的问题或需要协调的事项"></label>' +
+        '<label class="build-field build-field--wide"><span>今日完成</span>' + B18.pick.field({ id: 'report-work', className: 'b18-input', maxlength: 200, placeholder: '今日完成的施工内容（必填，可点选）', presets: 'reportWork', attrs: 'aria-label="今日完成"' }) + '</label>' +
+        '<label class="build-field build-field--wide"><span>问题 / 备注（选填）</span>' + B18.pick.field({ id: 'report-issue', className: 'b18-input', maxlength: 120, placeholder: '遇到的问题或需要协调的事项（可点选）', presets: 'reportIssue', attrs: 'aria-label="问题 / 备注"' }) + '</label>' +
         '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="add-report">保存日报</button>' +
       '</div>' + list +
     '</div>';
@@ -685,20 +739,119 @@
     '</div>';
   }
 
+  // v1.11：竣工验收两段 —— 工程管家「提交竣工验收」（要求 12 道工序全部完成且客户逐项验收）→ 客户在顶部「竣工验收」卡确认 / 退回。
   function acceptBlock(view, ui) {
     var body;
+    var waitingNodes = view.nodes.filter(function (n) { return !(Number(n.acceptAt) > 0); });
     if (!view.finishedAt) {
-      body = '<p class="b18-hint">全部节点完成后（施工单完工）可登记竣工验收。</p>';
+      body = '<p class="b18-hint">全部节点完成后（施工单完工）可提交竣工验收；每道工序完成时都要先由客户在页面顶部「待您验收」确认。</p>';
     } else if (view.acceptedAt) {
-      body = '<p class="accept-done">' + ICON_CHECK + ' 已验收 · ' + ui.esc(view.acceptBy) + ' · ' + ui.esc(ui.when(view.acceptedAt)) + (view.acceptNote ? ' · ' + ui.esc(view.acceptNote) : '') + '</p>';
+      body = '<p class="accept-done">' + ICON_CHECK + ' 客户已确认验收 · ' + ui.esc(view.acceptedBy || view.acceptBy || '') + ' · ' + ui.esc(ui.when(view.acceptedAt)) + ((view.acceptConfirmNote || view.acceptNote) ? ' · ' + ui.esc(view.acceptConfirmNote || view.acceptNote) : '') + '</p>';
+    } else if (waitingNodes.length) {
+      body = '<p class="b18-hint">全部工序已完成，但还有 ' + waitingNodes.length + ' 道工序等待客户确认验收：' + ui.esc(waitingNodes.map(function (n) { return n.name; }).join('、')) + '。客户在页面顶部「待您验收」逐项确认后，才能提交竣工验收。</p>';
+    } else if (Number(view.acceptAppliedAt) > 0) {
+      body = '<p class="b18-hint">已于 ' + ui.esc(ui.when(view.acceptAppliedAt)) + ' 由 ' + ui.esc(view.acceptBy || '工程管家') + ' 提交竣工验收申请，等待客户确认。' + (view.acceptRejectNote ? ' 客户退回原因：' + ui.esc(view.acceptRejectNote) : '') + '</p>' +
+        '<div class="build-form-grid">' +
+          '<label class="build-field"><span>提交人</span>' + B18.pick.field({ id: 'accept-by', className: 'b18-input', value: view.acceptBy || '', maxlength: 30, placeholder: '姓名', presets: ['张工', '李顾问', '管理员'], attrs: 'aria-label="提交人"' }) + '</label>' +
+          '<label class="build-field build-field--wide"><span>申请备注（选填）</span>' + B18.pick.field({ id: 'accept-note', className: 'b18-input', value: view.acceptNote || '', maxlength: 120, placeholder: '如 全部工序完成，申请竣工验收（可点选）', presets: 'acceptNote', attrs: 'aria-label="申请备注"' }) + '</label>' +
+          '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="accept-build">重新提交竣工验收</button>' +
+        '</div>';
     } else {
       body = '<div class="build-form-grid">' +
-          '<label class="build-field"><span>验收人</span><input class="b18-input" id="accept-by" type="text" maxlength="30" placeholder="姓名"></label>' +
-          '<label class="build-field build-field--wide"><span>验收备注（选填）</span><input class="b18-input" id="accept-note" type="text" maxlength="120" placeholder="如 业主现场确认，无遗留问题"></label>' +
-          '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="accept-build">登记竣工验收</button>' +
+          '<label class="build-field"><span>提交人</span>' + B18.pick.field({ id: 'accept-by', className: 'b18-input', maxlength: 30, placeholder: '姓名（可点选）', presets: ['张工', '李顾问', '管理员'], attrs: 'aria-label="提交人"' }) + '</label>' +
+          '<label class="build-field build-field--wide"><span>申请备注（选填）</span>' + B18.pick.field({ id: 'accept-note', className: 'b18-input', maxlength: 120, placeholder: '如 全部工序完成，申请竣工验收（可点选）', presets: 'acceptNote', attrs: 'aria-label="申请备注"' }) + '</label>' +
+          '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="accept-build">提交竣工验收</button>' +
         '</div>';
     }
     return '<div data-build-accept>' + body + '</div>';
+  }
+
+  /* ---------- v1.11：客户验收（顶部「待您验收」+ 竣工验收确认）与下一步引导 ---------- */
+  // 新卡放在 [data-build-panel] 之外：非工程管家时面板内控件会被统一 disabled，而验收按钮正是给客户点的。
+  function topAcceptHtml(state, view, api) {
+    var ui = api.ui;
+    var role = api.config.session.role;
+    var isCustomer = api.config.roles.can(role, 'confirmNodeAccept');
+    var queue = view.acceptQueue || [];
+    var applied = Number(view.acceptAppliedAt) > 0;
+    var accepted = Number(view.acceptedAt) > 0;
+    var h = '';
+    if (queue.length) {
+      h += '<section class="b18-card build-accept-queue" data-build-accept-queue aria-label="待您验收">' +
+        '<div class="build-panel-head">' +
+          '<h2 class="b18-section-title">待您验收（' + queue.length + ' 项）</h2>' +
+          '<span class="b18-badge b18-badge-pending">客户确认</span>' +
+        '</div>' +
+        '<p class="b18-hint">' + (isCustomer
+          ? '工程管家已完成以下工序：现场查看后在验收备注里填写意见，点「确认验收」进入下一道工序；有问题点「退回返工」并写明原因（工程管家返工后会重新请你验收）。'
+          : '当前角色：' + ui.esc(api.config.roles.currentLabel()) + ' · 验收由客户在客户系统确认（本地演示可在页头切到「客户」）。') + '</p>' +
+        '<ul class="accept-queue">' + queue.map(function (n) {
+          var nid = ui.esc(n.id);
+          return '<li class="accept-queue-item" data-accept-node="' + nid + '">' +
+            '<div class="accept-queue-head"><strong>' + ui.esc(n.name) + '</strong><span class="accept-queue-time">完成 ' + ui.esc(ui.when(n.doneAt)) + '</span></div>' +
+            (n.note ? '<p class="accept-queue-note">节点备注：' + ui.esc(n.note) + '</p>' : '') +
+            (n.rejectNote ? '<p class="accept-queue-reject">上次退回：' + ui.esc(n.rejectNote) + '（返工完成后请重新验收）</p>' : '') +
+            '<div class="accept-queue-form">' +
+              B18.pick.field({ className: 'b18-input', value: '', maxlength: 120, placeholder: '验收备注（选填，退回时必填；可点选）', presets: 'customerAcceptNote', attrs: 'data-accept-note="' + nid + '" aria-label="' + ui.esc(n.name) + ' 验收备注"' + (isCustomer ? '' : ' disabled') }) +
+              '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="confirm-node-accept" data-node="' + nid + '"' + (isCustomer ? '' : ' disabled') + '>确认验收</button>' +
+              '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-action="reject-node-accept" data-node="' + nid + '"' + (isCustomer ? '' : ' disabled') + '>退回返工</button>' +
+            '</div>' +
+          '</li>';
+        }).join('') + '</ul>' +
+      '</section>';
+    }
+    if (accepted) {
+      h += '<section class="b18-card build-accept-final is-done" data-accept-final data-accept-state="accepted" aria-label="竣工验收">' +
+        '<div class="build-panel-head"><h2 class="b18-section-title">竣工验收</h2><span class="b18-badge b18-badge-ok">客户已确认</span></div>' +
+        '<p class="accept-done">' + ICON_CHECK + ' ' + ui.esc(view.acceptedBy || view.acceptBy || '客户') + ' · ' + ui.esc(ui.when(view.acceptedAt)) + (view.acceptConfirmNote ? ' · ' + ui.esc(view.acceptConfirmNote) : '') + '</p>' +
+      '</section>';
+    } else if (applied) {
+      var submitter = view.acceptBy || '工程管家';
+      h += '<section class="b18-card build-accept-final" data-accept-final data-accept-state="applied" aria-label="竣工验收">' +
+        '<div class="build-panel-head"><h2 class="b18-section-title">竣工验收</h2><span class="b18-badge b18-badge-pending">待客户确认</span></div>' +
+        '<p class="b18-hint">' + ui.esc(submitter) + ' 于 ' + ui.esc(ui.when(view.acceptAppliedAt)) + ' 提交竣工验收申请' + (view.acceptNote ? '：' + ui.esc(view.acceptNote) : '。') + '</p>' +
+        (view.acceptRejectNote ? '<p class="accept-queue-reject">上次退回：' + ui.esc(view.acceptRejectNote) + '</p>' : '') +
+        (isCustomer
+          ? '<div class="accept-queue-form">' +
+              B18.pick.field({ className: 'b18-input', value: '', maxlength: 120, placeholder: '竣工验收确认备注（选填，退回时必填；可点选）', presets: 'customerAcceptNote', attrs: 'data-accept-final-note aria-label="竣工验收备注"' }) +
+              '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="confirm-build-accept">确认竣工验收</button>' +
+              '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-action="reject-build-accept">退回竣工验收</button>' +
+            '</div>'
+          : '<p class="b18-hint">当前角色：' + ui.esc(api.config.roles.currentLabel()) + ' · 竣工验收由客户确认（本地演示可在页头切到「客户」）。</p>') +
+      '</section>';
+    } else if (view.finishedAt && !queue.length) {
+      h += '<section class="b18-card build-accept-final" data-accept-final data-accept-state="pending-submit" aria-label="竣工验收">' +
+        '<p class="b18-hint">全部 ' + view.total + ' 道工序已完成并逐项验收，等待工程管家提交竣工验收申请。</p>' +
+      '</section>';
+    }
+    return h;
+  }
+
+  // 跳转引导条：告诉当前该做什么、点哪里；客户有待验收 → 去验收 ↓ 滚到待您验收卡。
+  function buildNextHtml(state, view, api) {
+    var ui = api.ui;
+    var queue = view.acceptQueue || [];
+    var applied = Number(view.acceptAppliedAt) > 0;
+    var accepted = Number(view.acceptedAt) > 0;
+    var text = '';
+    var jump = '';
+    var jumpLabel = '';
+    if (queue.length) { text = '有 ' + queue.length + ' 项工序待您验收：' + queue.map(function (n) { return n.name; }).join('、') + '。'; jump = '[data-build-accept-queue]'; jumpLabel = '去验收 ↓'; }
+    else if (accepted) { text = '竣工验收已由客户确认，工程结项。'; }
+    else if (applied) { text = '竣工验收申请已提交，等待客户确认。'; jump = '[data-accept-final]'; jumpLabel = '查看竣工验收 ↓'; }
+    else if (view.finishedAt) { text = '全部工序已完成并逐项验收，等待工程管家提交竣工验收申请。'; jump = '[data-build-panel="progress"]'; jumpLabel = '去进度页签 ↓'; }
+    else {
+      var doing = view.nodes.filter(function (n) { return n.status === 'doing'; });
+      var ready = view.nodes.filter(function (n) { return n.status === 'todo' && n.ready; });
+      if (doing.length) text = '施工中：' + doing[0].name + '（' + doing[0].pct + '%），完成后点「完成节点」交客户验收。';
+      else if (ready.length) text = '下一步可以开始「' + ready[0].name + '」。';
+      else text = '按施工节点顺序推进：采购进场 → 开始施工 → 完成节点 → 客户验收。';
+    }
+    return '<div class="build-next" data-build-next data-build-next-kind="' + (queue.length ? 'accept' : (applied ? 'final' : (accepted ? 'done' : 'build'))) + '">' +
+      '<span class="build-next-cap">下一步</span>' +
+      '<span class="build-next-text" data-build-next-text>' + ui.esc(text) + '</span>' +
+      (jump ? '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-build-next-jump="' + jump + '">' + ui.esc(jumpLabel) + '</button>' : '') +
+    '</div>';
   }
 
   function progressPanel(state, view, ui, api) {
@@ -720,6 +873,9 @@
         '<div class="tl-body">' +
           '<div class="tl-head"><span class="tl-title">' + ui.esc(n.name) + '</span><span class="tl-status">' + ui.esc(status) + '</span></div>' +
           (when.length ? '<div class="tl-time">' + ui.esc(when.join(' · ')) + '</div>' : '') +
+          (n.note ? '<div class="tl-time tl-note">节点备注：' + ui.esc(n.note) + '</div>' : '') +
+          (n.accepted ? '<div class="tl-time tl-accept">客户已验收：' + ui.esc(n.acceptBy || '业主') + (n.acceptNote ? ' · ' + ui.esc(n.acceptNote) : '') + '</div>' : '') +
+          (n.rejectNote && n.status !== 'done' ? '<div class="tl-time tl-reject">客户退回原因：' + ui.esc(n.rejectNote) + '</div>' : '') +
         '</div>' +
       '</li>';
     }).join('');
@@ -751,7 +907,7 @@
       '<h3 class="build-sub-title">施工日志</h3>' +
       '<div class="build-journal">' +
         '<label class="sr-only" for="journal-input">施工日志</label>' +
-        '<input class="b18-input" id="journal-input" type="text" maxlength="200" placeholder="记录今天的施工进展（≤200 字）">' +
+        B18.pick.field({ id: 'journal-input', className: 'b18-input', maxlength: 200, placeholder: '记录今天的施工进展（≤200 字，可点选）', presets: 'journal', attrs: 'aria-label="施工日志"' }) +
         '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="add-journal">记录日志</button>' +
       '</div>' +
       journalHtml +
@@ -788,6 +944,9 @@
             (hint ? '<span class="build-meta-chip build-meta-chip--muted">' + ui.esc(hint) + '</span>' : '') +
           '</div>' +
         '</header>' +
+
+        buildNextHtml(state, view, api) +
+        topAcceptHtml(state, view, api) +
 
         '<section class="b18-card build-progress-card" aria-label="施工进度">' +
           '<div class="build-progress-top">' +

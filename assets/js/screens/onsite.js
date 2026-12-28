@@ -237,7 +237,7 @@
       '<div class="onsite-info-grid">' +
         '<div class="b18-field"><label for="onsite-date">核查日期</label><input class="b18-input" id="onsite-date" type="date" data-onsite-info-field="date" value="' + ui.esc(dateVal) + '"' + dis + '></div>' +
         '<div class="b18-field"><label for="onsite-weather">天气</label><select class="b18-input" id="onsite-weather" data-onsite-info-field="weather"' + dis + '>' + weatherOpts + '</select></div>' +
-        '<div class="b18-field"><label for="onsite-people">在场人员</label><input class="b18-input" id="onsite-people" type="text" maxlength="40" data-onsite-info-field="people" value="' + ui.esc(info.people) + '" placeholder="例如：业主、工长、设计师"' + dis + '></div>' +
+        '<div class="b18-field"><label for="onsite-people">在场人员</label>' + B18.pick.field({ id: 'onsite-people', className: 'b18-input', value: info.people || '', maxlength: 40, placeholder: '例如：业主、工长、设计师（可点选）', presets: 'onsitePeople', attrs: 'data-onsite-info-field="people" aria-label="在场人员"' + dis }) + '</div>' +
         '<div class="b18-field"><label for="onsite-start-date">可施工日期 <span class="opt">选填 · 施工单默认计划从这天起</span></label><input class="b18-input" id="onsite-start-date" type="date" data-onsite-info-field="startDate" value="' + ui.esc(info.startDate) + '"' + dis + '></div>' +
       '</div>' +
       (appt.address ? '<p class="b18-hint onsite-info-addr">上门地址：' + ui.esc(appt.address) + (appt.contact ? ' · 联系人：' + ui.esc(appt.contact) : '') + '</p>' : '') +
@@ -260,7 +260,7 @@
       return '<li class="onsite-check' + (v.status ? ' is-set' : '') + (v.status === 'fix' ? ' is-fix' : '') + '" data-check-id="' + ui.esc(c.id) + '">' +
         '<div class="onsite-check-main"><strong>' + ui.esc(c.name) + '</strong><small>' + ui.esc(c.sub) + '</small></div>' +
         '<div class="onsite-check-opts" role="group" aria-label="' + ui.esc(c.name) + ' 核查结论">' + opts + '</div>' +
-        '<input class="b18-input onsite-check-note" type="text" maxlength="80" data-check-note="' + ui.esc(c.id) + '" value="' + ui.esc(v.note || '') + '" placeholder="备注（选填）" aria-label="' + ui.esc(c.name) + ' 备注"' + (locked ? ' disabled' : '') + '>' +
+        B18.pick.field({ className: 'b18-input onsite-check-note', value: v.note || '', maxlength: 80, placeholder: '备注（选填，可点选）', presets: 'checkNote', attrs: 'data-check-note="' + ui.esc(c.id) + '" aria-label="' + ui.esc(c.name) + ' 备注"' + (locked ? ' disabled' : '') }) +
       '</li>';
     }).join('');
     return '<article class="b18-card onsite-checks" data-onsite-checks aria-labelledby="onsite-checks-title">' +
@@ -294,10 +294,10 @@
       '</div>' +
       '<ul class="measure-list">' + rows + '</ul>' +
       '<div class="onsite-inline-form measure-form">' +
-        '<label class="sr-only" for="measure-name">实测项目</label><input class="b18-input" id="measure-name" type="text" maxlength="20" placeholder="项目（如 踢脚线长度）"' + (locked ? ' disabled' : '') + '>' +
+        '<label class="sr-only" for="measure-name">实测项目</label>' + B18.pick.field({ id: 'measure-name', className: 'b18-input', maxlength: 20, placeholder: '项目（可点选，如 踢脚线长度）', presets: 'measureName', attrs: 'aria-label="实测项目"' + (locked ? ' disabled' : '') }) +
         '<label class="sr-only" for="measure-qty">数量</label><input class="b18-input b18-num measure-qty-input" id="measure-qty" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="数量"' + (locked ? ' disabled' : '') + '>' +
         '<label class="sr-only" for="measure-unit">单位</label><select class="b18-input measure-unit-select" id="measure-unit"' + (locked ? ' disabled' : '') + '>' + units + '</select>' +
-        '<label class="sr-only" for="measure-note">备注</label><input class="b18-input" id="measure-note" type="text" maxlength="60" placeholder="备注（选填）"' + (locked ? ' disabled' : '') + '>' +
+        '<label class="sr-only" for="measure-note">备注</label>' + B18.pick.field({ id: 'measure-note', className: 'b18-input', maxlength: 60, placeholder: '备注（选填，可点选）', presets: 'measureNote', attrs: 'aria-label="备注"' + (locked ? ' disabled' : '') }) +
         '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="add-measure"' + (locked ? ' disabled' : '') + '>添加实测</button>' +
       '</div>' +
       '<p class="b18-hint">多条实测只作现场记录，不进报价合计、不生成采购项。</p>' +
@@ -333,10 +333,10 @@
       '</div>' +
       '<ul class="issue-list">' + rows + '</ul>' +
       '<div class="onsite-inline-form issue-form">' +
-        '<label class="sr-only" for="issue-title">问题描述</label><input class="b18-input" id="issue-title" type="text" maxlength="40" placeholder="问题（如 窗边基层受潮）"' + (locked ? ' disabled' : '') + '>' +
-        '<label class="sr-only" for="issue-place">位置</label><input class="b18-input issue-place-input" id="issue-place" type="text" maxlength="30" placeholder="位置"' + (locked ? ' disabled' : '') + '>' +
+        '<label class="sr-only" for="issue-title">问题描述</label>' + B18.pick.field({ id: 'issue-title', className: 'b18-input', maxlength: 40, placeholder: '问题（可点选，如 窗边基层受潮）', presets: 'issueTitle', attrs: 'aria-label="问题描述"' + (locked ? ' disabled' : '') }) +
+        '<label class="sr-only" for="issue-place">位置</label>' + B18.pick.field({ id: 'issue-place', className: 'b18-input issue-place-input', maxlength: 30, placeholder: '位置（可点选）', presets: 'issuePlace', attrs: 'aria-label="位置"' + (locked ? ' disabled' : '') }) +
         '<label class="sr-only" for="issue-level">等级</label><select class="b18-input issue-level-select" id="issue-level"' + (locked ? ' disabled' : '') + '>' + levelOpts + '</select>' +
-        '<label class="sr-only" for="issue-note">备注</label><input class="b18-input" id="issue-note" type="text" maxlength="120" placeholder="备注（选填）"' + (locked ? ' disabled' : '') + '>' +
+        '<label class="sr-only" for="issue-note">备注</label>' + B18.pick.field({ id: 'issue-note', className: 'b18-input', maxlength: 120, placeholder: '备注（选填，可点选）', presets: 'issueNote', attrs: 'aria-label="备注"' + (locked ? ' disabled' : '') }) +
         '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="add-issue"' + (locked ? ' disabled' : '') + '>记录问题</button>' +
       '</div>' +
       '<p class="b18-hint">待整改问题不改金额，也不阻塞开工；进入施工后可在「进度」页签逐个标记已整改。</p>' +
@@ -595,8 +595,8 @@
     var formHtml = '';
     if (!confirmed) {
       formHtml = '<div class="onsite-sign-grid">' +
-        '<div class="b18-field"><label for="sign-owner">业主 / 委托人</label><input class="b18-input" id="sign-owner" type="text" maxlength="30" data-onsite-sign-field="owner" value="' + ui.esc(sign.owner) + '" placeholder="' + ui.esc(appt.contact || '姓名') + '"' + ownerDis + '></div>' +
-        '<div class="b18-field"><label for="sign-inspector">现场核查人</label><input class="b18-input" id="sign-inspector" type="text" maxlength="30" data-onsite-sign-field="inspector" value="' + ui.esc(sign.inspector) + '" placeholder="例如：旧改云现场工程师"' + inspectorDis + '></div>' +
+        '<div class="b18-field"><label for="sign-owner">业主 / 委托人</label>' + B18.pick.field({ id: 'sign-owner', className: 'b18-input', value: sign.owner || '', maxlength: 30, placeholder: (appt.contact || '姓名') + '（可点选）', presets: [appt.contact, '业主', '业主委托人'].filter(Boolean), attrs: 'data-onsite-sign-field="owner" aria-label="业主 / 委托人"' + ownerDis }) + '</div>' +
+        '<div class="b18-field"><label for="sign-inspector">现场核查人</label>' + B18.pick.field({ id: 'sign-inspector', className: 'b18-input', value: sign.inspector || '', maxlength: 30, placeholder: '例如：旧改云现场工程师（可点选）', presets: ['张工', '李顾问', '旧改云现场工程师'], attrs: 'data-onsite-sign-field="inspector" aria-label="现场核查人"' + inspectorDis }) + '</div>' +
       '</div>' +
       '<label class="onsite-agree"><input type="checkbox" id="sign-agreed" data-onsite-sign-field="agreed"' + (sign.agreed ? ' checked' : '') + (editable ? '' : ' disabled') + '> 已向业主 / 委托人说明本次确认内容、仍待核查项与后续流程</label>' +
       '<button class="b18-btn b18-btn-primary b18-btn-block onsite-confirm-btn" type="button" data-action="confirm-onsite"' + (reasons.length ? ' disabled' : '') + '>双方确认并更新报价</button>' +

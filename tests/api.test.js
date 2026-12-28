@@ -70,7 +70,7 @@ async function guestAct(action, args) {
 
 test('健康检查 + 登录：只有 3 个独立员工账号（密码 b18demo）；旧 customer 与访客不能登录；未登录 401', async () => {
   const h = await api('GET', '/api/health');
-  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.10.0');
+  eq(h.status, 200); eq(h.body.ok, true); eq(h.body.name, 'b18-jiugai-yun'); eq(h.body.version, '1.11.0');
   // v1.10：/api/health 的 version 取自已加载引擎（与 contract.js 同源），并带 engineAt（脚本最近一次重编译的时间戳）
   const contractSrc = fs.readFileSync(path.join(__dirname, '..', 'assets', 'js', 'contract.js'), 'utf8');
   ok(contractSrc.includes("B18.version = '" + h.body.version + "'"), '/api/health 版本 = contract.js 的 B18.version');
@@ -440,6 +440,12 @@ test('管理系统 · 施工：12 道工序门禁、施工项勾选、采购进�
   r = await act(ctx.manager, ctx.id, 'finishNode', ['kickoff']);
   eq(r.body.ok, true);
   eq(r.body.state.build.nodes[0].status, 'done');
+  // v1.11：完成节点后由客户（共用访客）确认验收，下一道工序才可开工
+  let gk = await guestAct('confirmNodeAccept', ['kickoff', { name: '王女士', note: '交底清楚' }]);
+  eq(gk.body.ok, true, '客户确认开工交底验收');
+  eq(gk.body.state.build.nodes[0].acceptBy, '王女士');
+  eq(gk.body.state.build.nodes[0].acceptNote, '交底清楚');
+  eq((await api('POST', '/api/actions', { id: ctx.id, action: 'rejectNodeAccept', args: ['kickoff', { note: 'x' }] }, ctx.manager)).status, 403, '客户验收动作工程管家不能调');
   let sum = await api('GET', '/api/summary', undefined, ctx.manager);
   eq(sum.body.orders[0].build.pct, 8, '完成 1 / 12 → 8%');
   eq(sum.body.orders[0].build.done, 1);
@@ -463,8 +469,11 @@ test('管理系统 · 施工：12 道工序门禁、施工项勾选、采购进�
     eq(r.body.ok, true, '开始 ' + id);
     r = await act(ctx.manager, ctx.id, 'finishNode', [id]);
     eq(r.body.ok, true, '完成 ' + id);
+    const ga = await guestAct('confirmNodeAccept', [id, {}]);
+    eq(ga.body.ok, true, '客户验收 ' + id + (ga.body.error ? '：' + ga.body.error : ''));
+    ok(ga.body.state.build.nodes.find((n) => n.id === id).acceptAt > 0, 'acceptAt 写入 ' + id);
   }
-  eq((await act(ctx.manager, ctx.id, 'acceptBuild', [{ by: '张工' }])).body.ok, false, '最后一道工序未完成不能验收');
+  eq((await act(ctx.manager, ctx.id, 'acceptBuild', [{ by: '张工' }])).body.ok, false, '最后一道工序未完成不能提交竣工验收');
   r = await act(ctx.manager, ctx.id, 'startNode', ['final']);
   eq(r.body.ok, true);
   r = await act(ctx.manager, ctx.id, 'finishNode', ['final']);
@@ -480,14 +489,31 @@ test('管理系统 · 施工：12 道工序门禁、施工项勾选、采购进�
   eq(sum.body.orders[0].build.total, 12);
   eq(sum.body.orders[0].build.purchaseAccepted, 2);
   eq(sum.body.orders[0].build.acceptedAt, 0);
-  // 竣工验收：验收人必填
+  // 最后一道工序完成但客户还没验收 → 不能提交竣工验收
+  let ab = await act(ctx.manager, ctx.id, 'acceptBuild', [{ by: '张工' }]);
+  eq(ab.body.ok, false, '最后一道工序待客户验收：不能提交竣工验收');
+  ok(/等待客户验收/.test(ab.body.error), ab.body.error);
+  let gl = await guestAct('confirmNodeAccept', ['final', { name: '王女士', note: '竣工验收通过' }]);
+  eq(gl.body.ok, true, '客户验收最后一道工序');
+  // 竣工验收：提交人必填（提交的是「竣工验收申请」，不是直接验收通过）
   eq((await act(ctx.manager, ctx.id, 'acceptBuild', [{ by: '  ' }])).body.ok, false);
   r = await act(ctx.manager, ctx.id, 'acceptBuild', [{ by: '张工', note: '无遗留问题' }]);
   eq(r.body.ok, true);
   state = r.body.state;
   eq(state.build.acceptBy, '张工');
   eq(state.build.acceptNote, '无遗留问题');
+  ok(state.build.acceptAppliedAt > 0, '写入竣工验收申请时间');
+  eq(state.build.acceptedAt, 0, 'v1.11：提交申请 ≠ 客户确认，acceptedAt 仍为 0');
+  sum = await api('GET', '/api/summary', undefined, ctx.manager);
+  eq(sum.body.summary.accepted, 0, '客户未确认前不算已验收');
+  eq(sum.body.summary.inProgress, 1);
+  // 客户确认竣工验收（/api/guest/actions）
+  let gb = await guestAct('confirmBuildAccept', [{ name: '王女士', note: '同意验收' }]);
+  eq(gb.body.ok, true);
+  state = gb.body.state;
   ok(state.build.acceptedAt > 0);
+  eq(state.build.acceptedBy, '王女士');
+  eq(state.build.acceptConfirmNote, '同意验收');
   sum = await api('GET', '/api/summary', undefined, ctx.manager);
   eq(sum.body.summary.accepted, 1);
   eq(sum.body.summary.inProgress, 0);
@@ -519,7 +545,9 @@ test('管理员权限：只读查看汇总 / 订单 / 账号，可确定预约�
   // 但客户专属动作（配色 / 暂估 / 下单 / 预约 / 补价）仍只在客户系统由访客做，管理员调仍 403。
   const custProbes = [
     ['placeOrder', []], ['applyScope', [{}]], ['bookAppointment', [{}]], ['updateItem', ['paint', { qty: 1 }]],
-    ['generateEstimate', []], ['refreshOrder', []], ['selectScheme', ['cream']], ['cancelAppointment', []], ['toggleApptPrep', ['floor']]
+    ['generateEstimate', []], ['refreshOrder', []], ['selectScheme', ['cream']], ['cancelAppointment', []], ['toggleApptPrep', ['floor']],
+    // v1.11：客户验收专属动作（逐节点验收 / 退回、竣工验收确认 / 退回）管理员也不能代做
+    ['confirmNodeAccept', ['kickoff', {}]], ['rejectNodeAccept', ['kickoff', { note: 'x' }]], ['confirmBuildAccept', [{}]], ['rejectBuildAccept', [{ note: 'x' }]]
   ];
   for (const p of custProbes) {
     const r = await api('POST', '/api/actions', { id: ctx.id, action: p[0], args: p[1] }, ctx.admin);
@@ -531,12 +559,13 @@ test('管理员权限：只读查看汇总 / 订单 / 账号，可确定预约�
   const ev = await api('GET', '/api/events', undefined, ctx.sales);
   eq(ev.status, 200);
   ok(ev.body.events.length >= 25, '动作都写入动态流水');
-  eq(ev.body.events[0].action, 'acceptBuild');
-  eq(ev.body.events[0].actor, 'manager');
-  eq(ev.body.events[0].role, 'manager');
+  eq(ev.body.events[0].action, 'confirmBuildAccept', 'v1.11：最后一步是客户确认竣工验收');
+  eq(ev.body.events[0].actor, 'guest');
+  eq(ev.body.events[0].role, 'customer');
   ok(/^DD-\d{8}-\d{4}$/.test(ev.body.events[0].code || ''), '动态带订单号');
+  // v1.11：逐节点验收 + 竣工验收确认也是动态（/api/events 取最近 30 条，采购类动作已被新的验收动态挤出这 30 条）
   const names = ev.body.events.slice(0, 30).map((e) => e.action);
-  for (const a of ['acceptBuild', 'finishNode', 'startNode', 'orderPurchase', 'receivePurchase', 'acceptPurchase']) {
+  for (const a of ['confirmBuildAccept', 'confirmNodeAccept', 'acceptBuild', 'finishNode', 'startNode']) {
     ok(names.indexOf(a) >= 0, '最近 30 条动态包含 ' + a);
   }
   // v1.10：管理员代行装修业务员 / 工程管家的真实写入 —— 施工日志（工程管家动作）+ 合同（已有合同幂等返回单号）
@@ -563,8 +592,10 @@ test('持久化：同一个 SQLite 文件用新服务实例读取，共用访客
   eq(st2.state.contract.status, 'signed');
   eq(st2.state.contract.amount, 960);
   ok(st2.state.build.acceptedAt > 0);
+  eq(st2.state.build.acceptedBy, '王女士', 'v1.11：客户确认人落库');
   eq(st2.state.build.nodes.length, 12);
-  eq(st2.state.build.acceptBy, '张工');
+  eq(st2.state.build.acceptBy, '张工', 'v1.11：acceptBy 是竣工验收申请人');
+  ok(st2.state.build.nodes.every((n) => n.acceptAt > 0), '12 道工序都有客户验收时间');
   eq(st2.state.step, 'updated');
   await new Promise((res2) => srv2.close(res2));
   db2.close();
@@ -759,6 +790,17 @@ test('v1.10 0 元订单与管理员代行：¥0 不能下单 → 补价 → refr
     eq(a.ok, true);
     ok(/^HT-/.test(a.result.code), a.result.code);
     eq(a.state.contract.amount, total);
+    // v1.11：管理员代行装修业务员修改合同草稿（补充说明 + 条款 + 付款节点金额联动）
+    a = await act2(adminCk, 'updateContract', [{ note: '管理员改的补充说明', amount: total + 100 }]);
+    eq(a.ok, true);
+    eq(a.state.contract.note, '管理员改的补充说明');
+    eq(a.state.contract.amount, total + 100);
+    eq(a.state.contract.amountUpper.length > 0, true);
+    eq(a.state.contract.payPlan.reduce((n, p) => Math.round((n + p.amount) * 100) / 100, 0), Math.round((total + 100) * 100) / 100, '付款节点金额之和 = 合同金额');
+    eq(a.state.order.total, total, '合同改价不回写下单金额');
+    a = await act2(adminCk, 'updateContract', [{ amount: total, note: '' }]);
+    eq(a.ok, true);
+    eq(a.state.contract.amount, total);
     r = await g2('signContract', ['owner', { name: '王女士', agree: true }]);
     eq(r.ok, true);
     eq(r.state.contract.status, 'draft', '只有甲方签字不生效');
@@ -797,11 +839,27 @@ test('v1.10 0 元订单与管理员代行：¥0 不能下单 → 补价 → refr
     eq(a.ok, true); eq(a.state.build.reports.length, 0);
     a = await act2(adminCk, 'addJournal', ['开工交底完成，已拍照留存']);
     eq(a.ok, true); eq(a.state.journal.length, 1);
+    // v1.11：节点备注 + 修改施工日志
+    a = await act2(adminCk, 'setNodeNote', ['kickoff', '开工前先贴保护']);
+    eq(a.ok, true);
+    eq(a.state.build.nodes.find((n) => n.id === 'kickoff').note, '开工前先贴保护');
+    a = await act2(adminCk, 'updateJournal', [0, '开工交底完成（已修改）']);
+    eq(a.ok, true);
+    eq(a.state.journal[0].text, '开工交底完成（已修改）');
 
     // 13) 回退上一步（undo 不分动作、按角色放行；服务端同一份 undo 栈）
     a = await act2(adminCk, 'undo', []);
     eq(a.ok, true);
-    eq(a.state.journal.length, 0, 'v1.10：管理端「回退上一步」撤销最近一次写入');
+    eq(a.state.journal.length, 1, 'v1.11：管理端「回退上一步」先撤销最近一次写入（修改施工日志）');
+    eq(a.state.journal[0].text, '开工交底完成，已拍照留存', '日志正文回到修改前');
+    eq(a.state.build.nodes.find((n) => n.id === 'kickoff').note, '开工前先贴保护', '更早的节点备注保留');
+    a = await act2(adminCk, 'undo', []);
+    eq(a.ok, true);
+    eq(a.state.build.nodes.find((n) => n.id === 'kickoff').note, '', '第二下撤销 setNodeNote');
+    eq(a.state.journal.length, 1);
+    a = await act2(adminCk, 'undo', []);
+    eq(a.ok, true);
+    eq(a.state.journal.length, 0, '第三下撤销 addJournal');
     eq(a.state.build.materialUses.length, 1, '更早的写入保留');
   } finally {
     await new Promise((res) => srv.close(res));

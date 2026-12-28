@@ -44,6 +44,9 @@
     reportNodeProgress: STAFF, setNodePlan: STAFF,
     addDailyReport: STAFF, removeDailyReport: STAFF,
     addMaterialUse: STAFF, removeMaterialUse: STAFF, setBuildRates: STAFF, addJournal: STAFF,
+    // v1.11：节点备注 / 已录入事项修改（工程管家）；合同草稿修改 / 撤回（装修业务员）
+    setNodeNote: STAFF, updateSiteMeasure: STAFF, updateSiteIssue: STAFF, updateDailyReport: STAFF,
+    updateMaterialUse: STAFF, updateJournal: STAFF, updateContract: STAFF_SALES, revokeContract: STAFF_SALES,
     undo: ['sales', 'manager', 'admin']
   };
   var ACTION_LABEL = {
@@ -59,7 +62,10 @@
     setOnsiteInfo: '现场信息', setOnsiteCheck: '现场核查项', addSiteMeasure: '现场实测', removeSiteMeasure: '删除实测',
     addSiteIssue: '登记待整改', setSiteIssueStatus: '整改状态', removeSiteIssue: '删除整改项', setOnsiteSign: '双方确认',
     reportNodeProgress: '填报进度', setNodePlan: '调整节点计划', addDailyReport: '施工日报', removeDailyReport: '删除日报',
-    addMaterialUse: '材料消耗', removeMaterialUse: '删除材料消耗', setBuildRates: '设置单价', acceptBuild: '竣工验收',
+    addMaterialUse: '材料消耗', removeMaterialUse: '删除材料消耗', setBuildRates: '设置单价', acceptBuild: '提交竣工验收',
+    confirmNodeAccept: '客户节点验收', rejectNodeAccept: '客户退回节点验收', confirmBuildAccept: '客户确认竣工验收', rejectBuildAccept: '客户退回竣工验收',
+    setNodeNote: '节点备注', updateSiteMeasure: '修改现场实测', updateSiteIssue: '修改待整改', updateDailyReport: '修改施工日报',
+    updateMaterialUse: '修改材料消耗', updateJournal: '修改施工日志', updateContract: '修改合同', revokeContract: '撤回合同',
     undo: '回退上一步', resetDemo: '重置演示'
   };
   var PURCHASE_LABEL = { todo: '待下单', ordered: '已下单', arrived: '已到货', accepted: '已验收入场' };
@@ -84,7 +90,10 @@
     ['生成合同、合同乙方签字', '—', '✓', '—', '✓'],
     ['采购下单 / 登记到货 / 验收入场', '—', '—', '✓', '✓'],
     ['开始工序 / 完成节点、勾选施工项', '—', '—', '✓', '✓'],
-    ['进度填报 / 节点计划 / 施工日报 / 材料消耗 / 单价 / 竣工验收', '—', '—', '✓', '✓'],
+    ['进度填报 / 节点计划 / 施工日报 / 材料消耗 / 单价 / 提交竣工验收', '—', '—', '✓', '✓'],
+    ['逐节点验收 / 退回，确认或退回竣工验收', '✓', '—', '—', '—'],
+    ['节点备注 / 修改已录入的实测、待整改、日报、消耗、日志', '—', '—', '✓', '✓'],
+    ['修改 / 撤回合同草稿（生效后冻结）', '—', '✓', '—', '✓'],
     ['回退上一步', '✓', '✓', '✓', '✓'],
     ['查看全部订单、汇总与动态', '—', '✓', '✓', '✓'],
     ['账号与角色管理', '—', '—', '—', '✓']
@@ -138,6 +147,7 @@
   function nodeName(id) { var m = catalogNode(id); return m ? m.name : id; }
 
   var toastTimer = 0;
+  var jumpTimer = 0;
   function toast(msg, kind) {
     if (!toastEl) return;
     toastEl.textContent = msg;
@@ -432,9 +442,67 @@
       var byEl = document.getElementById('admin-accept-by');
       var noteEl = document.getElementById('admin-accept-note');
       var by = byEl ? byEl.value.trim() : '';
-      if (!by) { toast('请填写验收人。', 'error'); if (byEl) byEl.focus(); return; }
-      runAction(id, 'acceptBuild', [{ by: by, note: noteEl ? noteEl.value.trim() : '' }], '已登记竣工验收。');
+      if (!by) { toast('请填写提交人。', 'error'); if (byEl) byEl.focus(); return; }
+      runAction(id, 'acceptBuild', [{ by: by, note: noteEl ? noteEl.value.trim() : '' }], '已提交竣工验收申请，等待客户确认。');
+      return;
     }
+    /* ----- v1.11：已录入事项的修改（行内 details 表单，按 data-edit-* 取值） ----- */
+    if (action === 'updateSiteMeasure') {
+      var mid = btn.getAttribute('data-measure') || '';
+      var mPatch = {};
+      var mn = document.querySelector('[data-edit-measure-name="' + mid + '"]');
+      var mq = document.querySelector('[data-edit-measure-qty="' + mid + '"]');
+      var mu = document.querySelector('[data-edit-measure-unit="' + mid + '"]');
+      var mo = document.querySelector('[data-edit-measure-note="' + mid + '"]');
+      if (mn) mPatch.name = mn.value;
+      if (mq) mPatch.qty = mq.value;
+      if (mu) mPatch.unit = mu.value;
+      if (mo) mPatch.note = mo.value;
+      runAction(id, 'updateSiteMeasure', [mid, mPatch], '已保存实测修改。');
+      return;
+    }
+    if (action === 'updateSiteIssue') {
+      var iid = btn.getAttribute('data-issue') || '';
+      var iPatch = {};
+      var it1 = document.querySelector('[data-edit-issue-title="' + iid + '"]');
+      var ip1 = document.querySelector('[data-edit-issue-place="' + iid + '"]');
+      var il1 = document.querySelector('[data-edit-issue-level="' + iid + '"]');
+      var in1 = document.querySelector('[data-edit-issue-note="' + iid + '"]');
+      if (it1) iPatch.title = it1.value;
+      if (ip1) iPatch.place = ip1.value;
+      if (il1) iPatch.level = il1.value;
+      if (in1) iPatch.note = in1.value;
+      runAction(id, 'updateSiteIssue', [iid, iPatch], '已保存待整改问题修改。');
+      return;
+    }
+    if (action === 'updateDailyReport') {
+      var rid = btn.getAttribute('data-report') || '';
+      var rPatch = {};
+      ['date', 'weather', 'trade', 'workers', 'equipment', 'work', 'issue'].forEach(function (k) {
+        var el = document.querySelector('[data-edit-report-' + k + '="' + rid + '"]');
+        if (el) rPatch[k] = el.value;
+      });
+      runAction(id, 'updateDailyReport', [rid, rPatch], '已保存日报修改。');
+      return;
+    }
+    if (action === 'updateMaterialUse') {
+      var uid = btn.getAttribute('data-use') || '';
+      var uPatch = {};
+      var ud = document.querySelector('[data-edit-use-date="' + uid + '"]');
+      var uq = document.querySelector('[data-edit-use-qty="' + uid + '"]');
+      if (ud) uPatch.date = ud.value;
+      if (uq) uPatch.qty = uq.value;
+      runAction(id, 'updateMaterialUse', [uid, uPatch], '已保存材料消耗修改。');
+      return;
+    }
+    if (action === 'updateJournal') {
+      var ji = btn.getAttribute('data-index') || '';
+      var jt = document.querySelector('[data-edit-journal="' + ji + '"]');
+      runAction(id, 'updateJournal', [Number(ji), jt ? jt.value : ''], '已保存施工日志修改。');
+      return;
+    }
+    if (action === 'saveContractEdit') { saveContractEdit(id); return; }
+    if (action === 'revokeContract') { runAction(id, 'revokeContract', [], '已撤回合同，可修改现场确认内容后重新生成。'); return; }
   }
 
   /* ---------- 公共片段 ---------- */
@@ -657,6 +725,9 @@
           : '现场核查确认前可以改派上门人员；现场核查确认仍由工程管家在系统登记。') + '</p>';
     }
 
+    var apptNext = (a.status === 'confirmed' && !onsite)
+      ? '<p class="admin-next-line" data-appt-next>下一步：由安排的上门人员上门做现场核查，工程管家在 <a class="admin-link" href="#/sites/' + id + '">工地进度 · 现场核查</a> 录入核查结论并出具核查单。</p>'
+      : '';
     return back +
       '<div class="admin-detail-head"><div><h1>预约详情 <span class="admin-detail-code">' + esc(a.code || '') + '</span></h1>' +
       '<p>客户：' + esc(customer) + ' · 流程阶段：' + esc(STEP_LABEL[st.step] || st.step || '—') + '</p></div>' + badge + '</div>' +
@@ -664,7 +735,7 @@
         '<section class="admin-card" data-appt-card="info"><h3>预约信息</h3>' + info + '</section>' +
         '<section class="admin-card" data-appt-card="contact"><h3>联系与地址</h3>' + contact + '</section>' +
       '</div>' +
-      '<section class="admin-card" data-appt-card="dispatch"><h3>预约处理</h3>' + dispatch + '</section>';
+      '<section class="admin-card" data-appt-card="dispatch"><h3>预约处理</h3>' + dispatch + apptNext + '</section>';
   }
 
   /* ---------- 合同签订 ---------- */
@@ -818,11 +889,13 @@
     return Math.max(0, Math.min(99, Math.max(Math.round(Number(n.progress) || 0), itemsPct)));
   }
 
-  // 与 calc.js 的 vnode.ready 同口径：上一道工序完成 + 本工序的采购项全部验收入场。
+  // 与 calc.js 的 vnode.ready 同口径：上一道工序完成 + 客户已验收 + 本工序的采购项全部验收入场。
   function nodeBlockReason(st, idx) {
     var nodes = st.build.nodes;
     var n = nodes[idx];
     if (idx > 0 && nodes[idx - 1].status !== 'done') return '等「' + nodes[idx - 1].name + '」完成';
+    // v1.11：上一道工序完成了但客户还没确认验收 → 下一道工序仍不能开工
+    if (idx > 0 && !(Number(nodes[idx - 1].acceptAt) > 0)) return '等客户确认「' + nodes[idx - 1].name + '」验收';
     var waiting = (st.build.purchase || []).filter(function (p) { return p.nodeId === n.id && p.status !== 'accepted'; });
     if (waiting.length) return '等 ' + waiting.map(function (p) { return p.material || p.id; }).join('、') + ' 进场';
     return '';
@@ -847,6 +920,9 @@
     var c = window.B18 && window.B18.catalog ? window.B18.catalog : null;
     return (c && c[name]) || [];
   }
+
+  // v1.11：点选预设输入框（assets/js/pick.js）；admin.html 在 admin.js 之前加载 pick.js。
+  function pfield(o) { return window.B18.pick.field(o); }
 
   function ymdToday() {
     var d = new Date();
@@ -874,7 +950,7 @@
       '<div class="admin-form-row">' +
         '<label class="admin-field admin-field-inline"><span>核查日期</span><input class="admin-input" type="date" data-onsite-info="date" value="' + esc(info.date || '') + '"></label>' +
         '<label class="admin-field admin-field-inline"><span>天气</span><select class="admin-input" data-onsite-info="weather">' + weatherSel + '</select></label>' +
-        '<label class="admin-field admin-field-inline admin-grow"><span>在场人员</span><input class="admin-input" data-onsite-info="people" maxlength="40" value="' + esc(info.people || '') + '" placeholder="例：张工、业主"></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>在场人员</span>' + pfield({ className: 'admin-input', value: info.people || '', maxlength: 40, placeholder: '例：张工、业主（可点选）', presets: 'onsitePeople', attrs: 'data-onsite-info="people" aria-label="在场人员"' }) + '</label>' +
         '<label class="admin-field admin-field-inline"><span>可施工日期</span><input class="admin-input" type="date" data-onsite-info="startDate" value="' + esc(info.startDate || '') + '"></label>' +
       '</div>';
 
@@ -888,7 +964,7 @@
         return '<div class="admin-check-row" data-onsite-check-row="' + esc(c.id) + '">' +
           '<div class="admin-check-name"><strong>' + esc(c.name) + '</strong>' + (c.sub ? '<small>' + esc(c.sub) + '</small>' : '') + '</div>' +
           '<div class="admin-check-opts">' + radios + '</div>' +
-          '<input class="admin-input admin-check-note" data-onsite-check-note="' + esc(c.id) + '" maxlength="80" value="' + esc(v.note || '') + '" placeholder="备注（选填，≤80 字）">' +
+          pfield({ className: 'admin-input admin-check-note', value: v.note || '', maxlength: 80, placeholder: '备注（选填，点选或手写，≤80 字）', presets: 'checkNote', attrs: 'data-onsite-check-note="' + esc(c.id) + '" aria-label="' + esc(c.name) + ' 备注"' }) +
         '</div>';
       }).join('') + '</div>';
 
@@ -897,15 +973,25 @@
     h += '<div class="admin-subhead">现场实测 <span class="admin-count" data-onsite-measure-count>' + measures.length + ' / 12</span></div>' +
       (measures.length
         ? '<ul class="admin-mini-list" data-onsite-measure-list>' + measures.map(function (m) {
+            var mUnits = units.map(function (u) { return '<option value="' + esc(u) + '"' + (u === m.unit ? ' selected' : '') + '>' + esc(u) + '</option>'; }).join('');
             return '<li data-onsite-measure="' + esc(m.id) + '"><span><strong>' + esc(m.name) + '</strong> ' + esc(m.qty) + ' ' + esc(m.unit) + (m.note ? ' · ' + esc(m.note) : '') + '</span>' +
-              '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeSiteMeasure" data-id="' + id + '" data-measure="' + esc(m.id) + '">删除</button></li>';
+              '<span class="admin-mini-ops">' +
+                '<details class="admin-row-edit"><summary>修改</summary><div class="admin-form-row">' +
+                  pfield({ className: 'admin-input', value: m.name, maxlength: 20, placeholder: '实测项目', presets: 'measureName', attrs: 'data-edit-measure-name="' + esc(m.id) + '" aria-label="实测项目"' }) +
+                  '<input class="admin-input admin-edit-num" type="number" step="0.01" min="0" value="' + esc(m.qty) + '" data-edit-measure-qty="' + esc(m.id) + '" aria-label="实测数量">' +
+                  '<select class="admin-input admin-edit-unit" data-edit-measure-unit="' + esc(m.id) + '" aria-label="实测单位">' + mUnits + '</select>' +
+                  pfield({ className: 'admin-input', value: m.note || '', maxlength: 60, placeholder: '备注', presets: 'measureNote', attrs: 'data-edit-measure-note="' + esc(m.id) + '" aria-label="实测备注"' }) +
+                  '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="updateSiteMeasure" data-id="' + id + '" data-measure="' + esc(m.id) + '"' + dis('updateSiteMeasure') + '>保存</button>' +
+                '</div></details>' +
+                '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeSiteMeasure" data-id="' + id + '" data-measure="' + esc(m.id) + '">删除</button>' +
+              '</span></li>';
           }).join('') + '</ul>'
         : '<p class="admin-muted">还没有实测记录（选填，最多 12 条）。</p>') +
       '<div class="admin-form-row">' +
-        '<label class="admin-field admin-field-inline"><span>实测项目</span><input class="admin-input" id="admin-measure-name" maxlength="20" placeholder="例：墙面粉化面积"></label>' +
+        '<label class="admin-field admin-field-inline"><span>实测项目</span>' + pfield({ id: 'admin-measure-name', className: 'admin-input', maxlength: 20, placeholder: '例：墙面粉化面积（可点选）', presets: 'measureName', attrs: 'aria-label="实测项目"' }) + '</label>' +
         '<label class="admin-field admin-field-inline"><span>数量</span><input class="admin-input" id="admin-measure-qty" type="number" step="0.01" min="0" placeholder="0"></label>' +
         '<label class="admin-field admin-field-inline"><span>单位</span><select class="admin-input" id="admin-measure-unit">' + units.map(function (u) { return '<option value="' + esc(u) + '">' + esc(u) + '</option>'; }).join('') + '</select></label>' +
-        '<label class="admin-field admin-field-inline admin-grow"><span>备注</span><input class="admin-input" id="admin-measure-note" maxlength="60" placeholder="选填"></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>备注</span>' + pfield({ id: 'admin-measure-note', className: 'admin-input', maxlength: 60, placeholder: '选填（可点选）', presets: 'measureNote', attrs: 'aria-label="实测备注"' }) + '</label>' +
         '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="addSiteMeasure" data-id="' + id + '">＋ 添加实测</button>' +
       '</div>';
 
@@ -917,18 +1003,26 @@
       (issues.length
         ? '<ul class="admin-mini-list" data-onsite-issue-list>' + issues.map(function (it) {
             var fixed = it.status === 'fixed';
+            var iLevels = levels.map(function (l) { return '<option value="' + esc(l[0]) + '"' + (l[0] === it.level ? ' selected' : '') + '>' + esc(l[1]) + '</option>'; }).join('');
             return '<li data-onsite-issue="' + esc(it.id) + '" data-onsite-issue-state="' + (fixed ? 'fixed' : 'open') + '"><span><strong>' + esc(it.title) + '</strong> · ' + esc(levelLabel[it.level] || it.level || '一般') + (it.place ? ' · ' + esc(it.place) : '') + (it.note ? ' · ' + esc(it.note) : '') + ' · <em>' + (fixed ? '已整改' : '待整改') + '</em></span>' +
               '<span class="admin-mini-ops">' +
+                '<details class="admin-row-edit"><summary>修改</summary><div class="admin-form-row">' +
+                  pfield({ className: 'admin-input', value: it.title, maxlength: 40, placeholder: '问题描述', presets: 'issueTitle', attrs: 'data-edit-issue-title="' + esc(it.id) + '" aria-label="问题描述"' }) +
+                  pfield({ className: 'admin-input', value: it.place || '', maxlength: 30, placeholder: '位置', presets: 'issuePlace', attrs: 'data-edit-issue-place="' + esc(it.id) + '" aria-label="位置"' }) +
+                  '<select class="admin-input admin-edit-unit" data-edit-issue-level="' + esc(it.id) + '" aria-label="问题级别">' + iLevels + '</select>' +
+                  pfield({ className: 'admin-input', value: it.note || '', maxlength: 120, placeholder: '备注', presets: 'issueNote', attrs: 'data-edit-issue-note="' + esc(it.id) + '" aria-label="备注"' }) +
+                  '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="updateSiteIssue" data-id="' + id + '" data-issue="' + esc(it.id) + '"' + dis('updateSiteIssue') + '>保存</button>' +
+                '</div></details>' +
                 '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="setSiteIssueStatus" data-id="' + id + '" data-issue="' + esc(it.id) + '" data-status="' + (fixed ? 'open' : 'fixed') + '">' + (fixed ? '重新打开' : '标为已整改') + '</button>' +
                 '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeSiteIssue" data-id="' + id + '" data-issue="' + esc(it.id) + '">删除</button>' +
               '</span></li>';
           }).join('') + '</ul>'
         : '<p class="admin-muted">还没有待整改问题（选填，最多 10 条）。</p>') +
       '<div class="admin-form-row">' +
-        '<label class="admin-field admin-field-inline admin-grow"><span>问题描述</span><input class="admin-input" id="admin-issue-title" maxlength="40" placeholder="例：卫生间门口墙皮起鼓"></label>' +
-        '<label class="admin-field admin-field-inline"><span>位置</span><input class="admin-input" id="admin-issue-place" maxlength="30" placeholder="选填"></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>问题描述</span>' + pfield({ id: 'admin-issue-title', className: 'admin-input', maxlength: 40, placeholder: '例：卫生间门口墙皮起鼓（可点选）', presets: 'issueTitle', attrs: 'aria-label="问题描述"' }) + '</label>' +
+        '<label class="admin-field admin-field-inline"><span>位置</span>' + pfield({ id: 'admin-issue-place', className: 'admin-input', maxlength: 30, placeholder: '选填（可点选）', presets: 'issuePlace', attrs: 'aria-label="位置"' }) + '</label>' +
         '<label class="admin-field admin-field-inline"><span>级别</span><select class="admin-input" id="admin-issue-level">' + levels.map(function (l) { return '<option value="' + esc(l[0]) + '">' + esc(l[1]) + '</option>'; }).join('') + '</select></label>' +
-        '<label class="admin-field admin-field-inline admin-grow"><span>备注</span><input class="admin-input" id="admin-issue-note" maxlength="120" placeholder="选填"></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>备注</span>' + pfield({ id: 'admin-issue-note', className: 'admin-input', maxlength: 120, placeholder: '选填（可点选）', presets: 'issueNote', attrs: 'aria-label="备注"' }) + '</label>' +
         '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="addSiteIssue" data-id="' + id + '">＋ 添加待整改</button>' +
       '</div>';
 
@@ -945,7 +1039,7 @@
         '</div>';
     }
     h += '<div class="admin-form-row">' +
-      '<label class="admin-field admin-field-inline admin-grow"><span>核查单备注（选填，≤200 字）</span><input class="admin-input" id="admin-onsite-note" maxlength="200" value="' + esc(st.onsiteNote || '') + '" placeholder="例：墙面局部返潮，已与业主说明"></label>' +
+      '<label class="admin-field admin-field-inline admin-grow"><span>核查单备注（选填，≤200 字）</span>' + pfield({ id: 'admin-onsite-note', className: 'admin-input', maxlength: 200, value: st.onsiteNote || '', placeholder: '例：墙面局部返潮，已与业主说明（可点选）', presets: 'onsiteNote', attrs: 'aria-label="核查单备注"' }) + '</label>' +
       '</div>';
     h += '<p class="admin-muted">以上内容在「出具核查单」后锁定为快照；改成「需处理」的核查项只写进核查单，不影响报价。出具后要改，先「撤回重出」。</p>';
     h += '</div>';
@@ -1026,18 +1120,32 @@
     h += '<div class="admin-subhead">施工日报 <span class="admin-count" data-report-count>' + reports.length + '</span></div>' +
       (reports.length
         ? '<ul class="admin-mini-list" data-report-list>' + reports.map(function (r) {
-            return '<li data-report="' + esc(r.id) + '"><span><strong>' + esc(r.date || '') + '</strong> · ' + esc(rwLabel[r.weather] || r.weather || '') + ' · ' + esc(r.trade || '施工') + ' · ' + esc(r.workers) + ' 人' + (Number(r.equipment) ? ' · 设备 ' + esc(r.equipment) + ' 台班' : '') + ' · ' + esc(r.work || '') + (r.issue ? ' · 问题：' + esc(r.issue) : '') + '</span>' +
-              '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeDailyReport" data-id="' + id + '" data-report="' + esc(r.id) + '"' + act('removeDailyReport') + '>删除</button></li>';
+            var rwSel = rw.map(function (x) { return '<option value="' + esc(x[0]) + '"' + ((r.weather || 'other') === x[0] ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('');
+            var rid = esc(r.id);
+            return '<li data-report="' + rid + '"><span><strong>' + esc(r.date || '') + '</strong> · ' + esc(rwLabel[r.weather] || r.weather || '') + ' · ' + esc(r.trade || '施工') + ' · ' + esc(r.workers) + ' 人' + (Number(r.equipment) ? ' · 设备 ' + esc(r.equipment) + ' 台班' : '') + ' · ' + esc(r.work || '') + (r.issue ? ' · 问题：' + esc(r.issue) : '') + '</span>' +
+              '<span class="admin-mini-ops">' +
+                '<details class="admin-row-edit"><summary>修改</summary><div class="admin-form-row">' +
+                  '<input class="admin-input" type="date" data-edit-report-date="' + rid + '" value="' + esc(r.date || '') + '"' + ro + ' aria-label="日报日期">' +
+                  '<select class="admin-input admin-edit-unit" data-edit-report-weather="' + rid + '"' + ro + ' aria-label="天气">' + rwSel + '</select>' +
+                  pfield({ className: 'admin-input', value: r.trade || '', maxlength: 20, placeholder: '工种', presets: 'reportTrade', attrs: 'data-edit-report-trade="' + rid + '"' + ro + ' aria-label="工种"' }) +
+                  '<input class="admin-input admin-edit-num" type="number" min="0" max="99" step="1" data-edit-report-workers="' + rid + '" value="' + esc(r.workers) + '"' + ro + ' aria-label="人数">' +
+                  '<input class="admin-input admin-edit-num" type="number" min="0" max="99" step="0.1" data-edit-report-equipment="' + rid + '" value="' + esc(r.equipment) + '"' + ro + ' aria-label="设备台班">' +
+                  pfield({ className: 'admin-input', value: r.work || '', maxlength: 200, placeholder: '今日完成', presets: 'reportWork', attrs: 'data-edit-report-work="' + rid + '"' + ro + ' aria-label="今日完成"' }) +
+                  pfield({ className: 'admin-input', value: r.issue || '', maxlength: 120, placeholder: '问题', presets: 'reportIssue', attrs: 'data-edit-report-issue="' + rid + '"' + ro + ' aria-label="问题"' }) +
+                  '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="updateDailyReport" data-id="' + id + '" data-report="' + rid + '"' + act('updateDailyReport') + '>保存</button>' +
+                '</div></details>' +
+                '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeDailyReport" data-id="' + id + '" data-report="' + rid + '"' + act('removeDailyReport') + '>删除</button>' +
+              '</span></li>';
           }).join('') + '</ul>'
         : '<p class="admin-muted">还没有施工日报。</p>') +
       '<div class="admin-form-row">' +
         '<label class="admin-field admin-field-inline"><span>日期</span><input class="admin-input" type="date" id="admin-report-date" value="' + esc(ymdToday()) + '"' + ro + '></label>' +
         '<label class="admin-field admin-field-inline"><span>天气</span><select class="admin-input" id="admin-report-weather"' + ro + '>' + rw.map(function (x) { return '<option value="' + esc(x[0]) + '">' + esc(x[1]) + '</option>'; }).join('') + '</select></label>' +
-        '<label class="admin-field admin-field-inline"><span>工种</span><input class="admin-input" id="admin-report-trade" maxlength="20" placeholder="例：水电"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline"><span>工种</span>' + pfield({ id: 'admin-report-trade', className: 'admin-input', maxlength: 20, placeholder: '例：水电（可点选）', presets: 'reportTrade', attrs: 'aria-label="工种"' + ro }) + '</label>' +
         '<label class="admin-field admin-field-inline"><span>人数</span><input class="admin-input" id="admin-report-workers" type="number" min="0" max="99" step="1" placeholder="0"' + ro + '></label>' +
         '<label class="admin-field admin-field-inline"><span>设备台班</span><input class="admin-input" id="admin-report-equipment" type="number" min="0" max="99" step="0.1" placeholder="0"' + ro + '></label>' +
-        '<label class="admin-field admin-field-inline admin-grow"><span>今日完成</span><input class="admin-input" id="admin-report-work" maxlength="200" placeholder="例：完成客餐厅墙面找平"' + ro + '></label>' +
-        '<label class="admin-field admin-field-inline admin-grow"><span>问题（选填）</span><input class="admin-input" id="admin-report-issue" maxlength="120"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>今日完成</span>' + pfield({ id: 'admin-report-work', className: 'admin-input', maxlength: 200, placeholder: '例：完成客餐厅墙面找平（可点选）', presets: 'reportWork', attrs: 'aria-label="今日完成"' + ro }) + '</label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>问题（选填）</span>' + pfield({ id: 'admin-report-issue', className: 'admin-input', maxlength: 120, placeholder: '可点选', presets: 'reportIssue', attrs: 'aria-label="问题"' + ro }) + '</label>' +
         '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="addDailyReport" data-id="' + id + '"' + act('addDailyReport') + '>保存日报</button>' +
       '</div>';
 
@@ -1049,8 +1157,16 @@
     h += '<div class="admin-subhead">材料消耗 <span class="admin-count" data-use-count>' + uses.length + '</span></div>' +
       (uses.length
         ? '<ul class="admin-mini-list" data-use-list>' + uses.map(function (u) {
-            return '<li data-use="' + esc(u.id) + '"><span><strong>' + esc(u.date || '') + '</strong> · ' + esc(purName[u.purchaseId] || u.purchaseId) + ' · ' + esc(u.qty) + '</span>' +
-              '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeMaterialUse" data-id="' + id + '" data-use="' + esc(u.id) + '"' + act('removeMaterialUse') + '>删除</button></li>';
+            var uid = esc(u.id);
+            return '<li data-use="' + uid + '"><span><strong>' + esc(u.date || '') + '</strong> · ' + esc(purName[u.purchaseId] || u.purchaseId) + ' · ' + esc(u.qty) + '</span>' +
+              '<span class="admin-mini-ops">' +
+                '<details class="admin-row-edit"><summary>修改</summary><div class="admin-form-row">' +
+                  '<input class="admin-input" type="date" data-edit-use-date="' + uid + '" value="' + esc(u.date || '') + '"' + ro + ' aria-label="消耗日期">' +
+                  '<input class="admin-input admin-edit-num" type="number" step="0.01" min="0" data-edit-use-qty="' + uid + '" value="' + esc(u.qty) + '"' + ro + ' aria-label="消耗数量">' +
+                  '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="updateMaterialUse" data-id="' + id + '" data-use="' + uid + '"' + act('updateMaterialUse') + '>保存</button>' +
+                '</div></details>' +
+                '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="removeMaterialUse" data-id="' + id + '" data-use="' + uid + '"' + act('removeMaterialUse') + '>删除</button>' +
+              '</span></li>';
           }).join('') + '</ul>'
         : '<p class="admin-muted">还没有材料消耗记录。</p>') +
       '<div class="admin-form-row">' +
@@ -1079,12 +1195,16 @@
     var journal = st.journal || [];
     h += '<div class="admin-subhead">施工日志 <span class="admin-count" data-journal-count>' + journal.length + '</span></div>' +
       (journal.length
-        ? '<ul class="admin-mini-list" data-journal-list>' + journal.map(function (j) {
-            return '<li><span><strong>' + esc(fmtTime(j.at)) + '</strong> · ' + esc(j.text || '') + '</span></li>';
+        ? '<ul class="admin-mini-list" data-journal-list>' + journal.map(function (j, ji) {
+            return '<li data-journal-index="' + ji + '"><span><strong>' + esc(fmtTime(j.at)) + '</strong> · ' + esc(j.text || '') + '</span>' +
+              '<span class="admin-mini-ops"><details class="admin-row-edit"><summary>修改</summary><div class="admin-form-row">' +
+                pfield({ className: 'admin-input', value: j.text || '', maxlength: 200, placeholder: '日志内容', presets: 'journal', attrs: 'data-edit-journal="' + ji + '"' + ro + ' aria-label="日志内容"' }) +
+                '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="updateJournal" data-id="' + id + '" data-index="' + ji + '"' + act('updateJournal') + '>保存</button>' +
+              '</div></details></span></li>';
           }).join('') + '</ul>'
         : '<p class="admin-muted">还没有施工日志。</p>') +
       '<div class="admin-form-row">' +
-        '<label class="admin-field admin-field-inline admin-grow"><span>日志内容（≤200 字）</span><input class="admin-input" id="admin-journal-text" maxlength="200" placeholder="例：水电开槽完成，已拍照留存"' + ro + '></label>' +
+        '<label class="admin-field admin-field-inline admin-grow"><span>日志内容（≤200 字）</span>' + pfield({ id: 'admin-journal-text', className: 'admin-input', maxlength: 200, placeholder: '例：水电开槽完成，已拍照留存（可点选）', presets: 'journal', attrs: 'aria-label="日志内容"' + ro }) + '</label>' +
         '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="addJournal" data-id="' + id + '"' + act('addJournal') + '>记录日志</button>' +
       '</div>';
     return h;
@@ -1115,16 +1235,208 @@
     var done2 = signed;
     var done3 = !!(b && (b.finishedAt || b.acceptedAt));
     var done4 = !!(b && b.acceptedAt);
-    function li(key, name, done, cur) {
+    function li(key, name, done, cur, jump) {
       var cls = done ? 'is-done' : (cur ? 'is-current' : 'is-todo');
-      return '<li data-flow-step="' + key + '" class="' + cls + '"><span class="admin-flow-idx">' + (done ? '✓' : '') + '</span><span>' + name + '</span></li>';
+      return '<li data-flow-step="' + key + '" data-flow-jump="' + jump + '" class="' + cls + '" title="跳到「' + name + '」"><span class="admin-flow-idx">' + (done ? '✓' : '') + '</span><span>' + name + '</span></li>';
     }
     return '<ol class="admin-flow" data-admin-flow>' +
-      li('onsite', '现场核查', done1, !done1) +
-      li('contract', '合同签订', done2, done1 && !done2) +
-      li('build', '采购施工', done3, signed && !done3) +
-      li('accept', '竣工验收', done4, !!(b && b.finishedAt && !b.acceptedAt)) +
+      li('onsite', '现场核查', done1, !done1, 'onsite') +
+      li('contract', '合同签订', done2, done1 && !done2, 'contract') +
+      li('build', '采购施工', done3, signed && !done3, 'nodes') +
+      li('accept', '竣工验收', done4, !!(b && b.finishedAt && !b.acceptedAt), 'accept') +
       '</ol>';
+  }
+
+  /* ---------- v1.11：合同条款 / 合同草稿修改 / 节点验收 / 下一步引导 ---------- */
+
+  // 与 calc.js 的 contractTerms 同文案（admin.html 不加载 calc.js，旧合同没有 terms 时用这份默认条款展示与编辑）。
+  function defaultContractTerms(pendingCount) {
+    return [
+      '本合同价款为现场确认后的暂估确认价，不含 ' + pendingCount + ' 项仍待核查项目；待核查项目经现场确认后另行签订补充协议，多退少补。',
+      '施工过程中如需增项、减项或变更材料，须经甲乙双方书面确认（含本系统内的变更记录）后方可施工，据实结算。',
+      '因不可抗力、业主原因或现场条件变化导致工期延误的，工期相应顺延，双方应及时书面确认。',
+      '工程所用材料以双方确认的采购清单为准（材料名 × 数量 × 单位），进场验收入场后方可使用。',
+      '12 道标准工序全部完成并竣工验收后，双方办理交接；保修期与保修范围按国家相关规定及双方约定执行。'
+    ];
+  }
+
+  function contractTermsOf(c) {
+    return (Array.isArray(c.terms) && c.terms.length) ? c.terms : defaultContractTerms(Number(c.pendingCount) || 0);
+  }
+
+  function contractTermsHtml(c) {
+    var terms = contractTermsOf(c);
+    return '<div class="admin-contract-terms" data-contract-terms>' +
+      '<div class="admin-subhead">合同条款 <span class="admin-count">' + terms.length + ' 条</span></div>' +
+      '<ol class="admin-terms">' + terms.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ol>' +
+      (c.note ? '<p class="admin-muted" data-contract-note>补充说明：' + esc(c.note) + '</p>' : '') +
+    '</div>';
+  }
+
+  // 合同草稿修改表单：只提交有改动的字段；改日期没改天数时由服务端按日期差重算工期。
+  function contractEditHtml(c, id) {
+    if (!can('updateContract')) return '<p class="admin-muted">' + esc(why('updateContract')) + '修改合同草稿。</p>';
+    var terms = contractTermsOf(c).slice();
+    var pays = (c.payPlan || []).slice();
+    var payRows = '';
+    for (var i = 0; i < 4; i++) {
+      var p = pays[i] || { name: '', pct: '' };
+      payRows += '<div class="admin-form-row admin-pay-edit" data-contract-pay-row="' + i + '">' +
+        '<label class="admin-field admin-field-inline"><span>第 ' + (i + 1) + ' 期名称</span><input class="admin-input" data-contract-pay="name" data-orig="' + esc(p.name || '') + '" value="' + esc(p.name || '') + '" maxlength="20" placeholder="空行忽略"></label>' +
+        '<label class="admin-field admin-field-inline"><span>比例 %</span><input class="admin-input admin-edit-num" type="number" step="0.01" min="0" max="100" data-contract-pay="pct" data-orig="' + esc(p.pct == null ? '' : p.pct) + '" value="' + esc(p.pct == null ? '' : p.pct) + '"></label>' +
+      '</div>';
+    }
+    var termRows = terms.map(function (t, i) {
+      return '<label class="admin-field admin-contract-term-field"><span>第 ' + (i + 1) + ' 条（≤200 字，清空即删除这条）</span>' +
+        '<textarea class="admin-input admin-textarea" rows="2" maxlength="200" data-contract-term="' + i + '" data-orig="' + esc(t) + '">' + esc(t) + '</textarea></label>';
+    }).join('');
+    function fld(key, label, value, maxlength, presets, extra) {
+      return '<label class="admin-field admin-field-inline' + (extra || '') + '"><span>' + label + '</span>' +
+        pfield({ className: 'admin-input', value: value == null ? '' : value, maxlength: maxlength || 0, presets: presets, attrs: 'data-contract-field="' + key + '" data-orig="' + esc(value == null ? '' : value) + '" aria-label="' + label + '"' }) + '</label>';
+    }
+    return '<details class="admin-details admin-contract-edit" data-contract-edit><summary>修改合同（草稿可改；生效后冻结）</summary>' +
+      '<div class="admin-form-row">' +
+        fld('partyA', '甲方', c.partyA, 30) +
+        fld('partyB', '乙方', c.partyB, 60) +
+      '</div>' +
+      '<div class="admin-form-row">' +
+        fld('address', '工程地址', c.address, 160, 'contractAddress', ' admin-grow') +
+        fld('contentLabel', '工程内容', c.contentLabel, 80, '', ' admin-grow') +
+      '</div>' +
+      '<div class="admin-form-row">' +
+        '<label class="admin-field admin-field-inline"><span>合同金额（元）</span><input class="admin-input admin-edit-num" type="number" step="0.01" min="0.01" data-contract-field="amount" data-orig="' + esc(c.amount) + '" value="' + esc(c.amount) + '"></label>' +
+        '<label class="admin-field admin-field-inline"><span>计划开始</span><input class="admin-input" type="date" data-contract-field="startDate" data-orig="' + esc(c.startDate || '') + '" value="' + esc(c.startDate || '') + '"></label>' +
+        '<label class="admin-field admin-field-inline"><span>计划结束</span><input class="admin-input" type="date" data-contract-field="endDate" data-orig="' + esc(c.endDate || '') + '" value="' + esc(c.endDate || '') + '"></label>' +
+        '<label class="admin-field admin-field-inline"><span>工期（天）</span><input class="admin-input admin-edit-num" type="number" step="1" min="1" max="365" data-contract-field="days" data-orig="' + esc(c.days) + '" value="' + esc(c.days) + '"></label>' +
+      '</div>' +
+      '<div class="admin-form-row">' +
+        fld('note', '补充说明（≤200 字）', c.note || '', 200, 'contractNote', ' admin-grow') +
+      '</div>' +
+      '<div class="admin-subhead">付款节点（1–4 期，比例合计 100%）</div>' + payRows +
+      '<div class="admin-subhead">合同条款（1–8 条）</div>' + termRows +
+      '<div class="admin-form-row">' +
+        '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-action="saveContractEdit" data-id="' + id + '"' + dis('updateContract') + '>保存修改</button>' +
+        '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="revokeContract" data-id="' + id + '"' + dis('revokeContract') + '>撤回重签</button>' +
+        '<span class="admin-muted">撤回会清空合同（含已签的甲方 / 乙方签字），回到「待生成合同」。</span>' +
+      '</div>' +
+    '</details>';
+  }
+
+  // 收集合同修改表单：只把「和原值不同」的字段放进 patch。
+  function saveContractEdit(id) {
+    var patch = {};
+    ['partyA', 'partyB', 'address', 'contentLabel', 'amount', 'days', 'startDate', 'endDate', 'note'].forEach(function (k) {
+      var el = document.querySelector('#admin-root [data-contract-field="' + k + '"]');
+      if (!el) return;
+      if (el.value !== (el.getAttribute('data-orig') || '')) patch[k] = el.value;
+    });
+    var payChanged = false;
+    Array.prototype.forEach.call(document.querySelectorAll('#admin-root [data-contract-pay]'), function (el) {
+      if (el.value !== (el.getAttribute('data-orig') || '')) payChanged = true;
+    });
+    if (payChanged) {
+      var names = document.querySelectorAll('#admin-root [data-contract-pay="name"]');
+      var pcts = document.querySelectorAll('#admin-root [data-contract-pay="pct"]');
+      var plan = [];
+      Array.prototype.forEach.call(names, function (nel, i) {
+        var nm = nel.value.trim();
+        var pctEl = pcts[i];
+        var pv = pctEl ? String(pctEl.value).trim() : '';
+        if (!nm && pv === '') return;
+        plan.push({ name: nm, pct: pv });
+      });
+      patch.payPlan = plan;
+    }
+    var termChanged = false;
+    Array.prototype.forEach.call(document.querySelectorAll('#admin-root [data-contract-term]'), function (el) {
+      if (el.value !== (el.getAttribute('data-orig') || '')) termChanged = true;
+    });
+    if (termChanged) {
+      var terms = [];
+      Array.prototype.forEach.call(document.querySelectorAll('#admin-root [data-contract-term]'), function (el) {
+        var tv = el.value.trim();
+        if (tv) terms.push(tv);
+      });
+      patch.terms = terms;
+    }
+    if (!Object.keys(patch).length) { toast('没有修改任何内容。', 'info'); return; }
+    runAction(id, 'updateContract', [patch], '合同修改已保存。');
+  }
+
+  function nodeBadgeHtml(n) {
+    if (n.status === 'done') {
+      if (Number(n.acceptAt) > 0) return '<span class="admin-badge is-ok" data-node-accept="accepted">客户已验收</span>';
+      return '<span class="admin-badge is-brand" data-node-accept="waiting">已完成 · 待客户验收</span>';
+    }
+    if (n.status === 'doing') return '<span class="admin-badge is-brand" data-node-accept="doing">施工中</span>';
+    return '<span class="admin-badge" data-node-accept="todo">未开始</span>';
+  }
+
+  // 详情页头下的「下一步」引导条：按当前状态给出该点的按钮 / 该去哪。
+  function nextStepOf(st, id) {
+    var b = st.build || null;
+    var c = st.contract || null;
+    var appt = st.appointment || null;
+    function out(kind, text, jump, jumpLabel, href, hrefLabel) {
+      return { kind: kind, text: text, jump: jump || '', jumpLabel: jumpLabel || '', href: href || '', hrefLabel: hrefLabel || '' };
+    }
+    if (b && Number(b.acceptedAt) > 0) return out('accepted', '已竣工验收（' + (b.acceptedBy || b.acceptBy || '客户') + ' 已确认），可查看材料与成本。', 'records', '查看材料与成本');
+    if (b && Number(b.acceptAppliedAt) > 0) {
+      if (b.acceptRejectNote) return out('rejected', '客户退回竣工验收：' + b.acceptRejectNote + '。整改后重新提交竣工验收。', 'accept', '去重新提交');
+      return out('submitted', '已提交竣工验收申请，等待客户在客户系统（施工 → 进度 → 竣工验收）确认。', '', '');
+    }
+    if (c && c.status !== 'signed') {
+      if (!c.signB) return out('contract-sign', '合同草稿：先由装修业务员做乙方签字，之后请客户在客户系统（合同）签甲方。', 'contract', '去乙方签字');
+      return out('contract-owner', '乙方已签，等待客户在客户系统（合同 → 双方签署）签甲方。', 'contract', '查看合同');
+    }
+    if (st.onsiteConfirmed && !c) return out('contract-create', '现场核查已确认：由装修业务员生成合同。', 'contract', '去生成合同');
+    if (!st.onsiteConfirmed) {
+      if (st.onsiteReport) return out('onsite-confirm', '核查单 ' + st.onsiteReport.code + ' 已出具：双方确认并更新报价。', 'onsite', '去双方确认');
+      var stats = onsiteCheckStats(st);
+      if (stats.missing.length) return out('onsite-record', '录入现场核查结论（还差 ' + stats.missing.length + ' 项）：' + stats.missing.slice(0, 3).join('、') + (stats.missing.length > 3 ? ' 等' : '') + '。', 'onsite', '去录入核查结论');
+      return out('onsite-issue', '核查结论已记录完整：出具核查单。', 'onsite', '去出具核查单');
+    }
+    if (appt && appt.status !== 'confirmed') return out('appointment', '预约还未由装修业务员确定（' + (appt.date || '') + ' ' + (appt.slot || '') + '）。', '', '', '#/appointments/' + id, '去预约确认');
+    if (!b) return out('onsite', '预约已确定：工程管家上门做现场核查并录入结论。', 'onsite', '去现场核查');
+    if (b.finishedAt) {
+      var accWait = (b.nodes || []).filter(function (n) { return n.status === 'done' && !(Number(n.acceptAt) > 0); });
+      if (accWait.length) return out('accept-wait', '全部工序已完成，等待客户在客户系统（施工 → 节点 / 进度 → 待您验收）确认最后 ' + accWait.length + ' 道工序的验收：' + accWait.map(function (n) { return n.name; }).join('、') + '。', '', '');
+      var accTodo = (b.nodes || []).filter(function (n) { return !(Number(n.acceptAt) > 0); });
+      if (!accTodo.length) return out('accept-ready', '全部 ' + (b.nodes || []).length + ' 道工序已由客户验收：提交竣工验收，等待客户确认。', 'accept', '提交竣工验收');
+    }
+    var doing = (b.nodes || []).filter(function (n) { return n.status === 'doing'; });
+    if (doing.length) return out('build-doing', '施工中「' + doing[0].name + '」：勾选施工项、填报进度，完成后点「完成节点」交客户验收。', 'nodes', '去施工节点');
+    var doneWait = (b.nodes || []).filter(function (n) { return n.status === 'done' && !(Number(n.acceptAt) > 0); });
+    if (doneWait.length) return out('accept-wait', '等待客户在客户系统（施工 → 节点 / 进度 → 待您验收）确认验收：' + doneWait.map(function (n) { return n.name; }).join('、') + '。', '', '');
+    var readyTodo = [];
+    (b.nodes || []).forEach(function (n, idx) {
+      if (n.status === 'todo' && !nodeBlockReason(st, idx)) readyTodo.push(n);
+    });
+    if (readyTodo.length) return out('build-ready', '可以开始「' + readyTodo[0].name + '」：到施工节点页签点「开始施工」。', 'nodes', '去开始施工');
+    var pendingBuy = (b.purchase || []).filter(function (p) { return p.status !== 'accepted'; });
+    if (pendingBuy.length) return out('purchase', '采购项还有 ' + pendingBuy.length + ' 项未进场：采购下单 → 登记到货 → 验收入场。', 'purchase', '去采购进场');
+    return out('build', '按施工节点顺序推进：开始施工 → 勾选施工项 / 填报进度 → 完成节点。', 'nodes', '去施工节点');
+  }
+
+  function nextStepHtml(st, id) {
+    var step = nextStepOf(st, id);
+    return '<div class="admin-next" data-admin-next data-next-kind="' + esc(step.kind) + '">' +
+      '<span class="admin-next-cap">下一步</span>' +
+      '<span class="admin-next-text" data-next-text>' + esc(step.text) + '</span>' +
+      (step.jump ? '<button type="button" class="admin-btn admin-btn-primary admin-btn-sm" data-next-jump="' + esc(step.jump) + '">' + esc(step.jumpLabel || '去处理') + ' →</button>' : '') +
+      (step.href ? '<a class="admin-btn admin-btn-primary admin-btn-sm" href="' + esc(step.href) + '">' + esc(step.hrefLabel || '去处理') + ' →</a>' : '') +
+    '</div>';
+  }
+
+  // 跳到详情页里的某张卡（data-card），并高亮约 2 秒。
+  function jumpToCard(card) {
+    var el = document.querySelector('#admin-root [data-card="' + card + '"]');
+    if (!el) return;
+    if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    Array.prototype.forEach.call(document.querySelectorAll('#admin-root .is-guide-target'), function (x) { x.classList.remove('is-guide-target'); });
+    el.classList.add('is-guide-target');
+    clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(function () { el.classList.remove('is-guide-target'); }, 2200);
   }
 
   function detailHtml() {
@@ -1157,6 +1469,8 @@
       '</div>' +
       '<div class="admin-detail-ops"><button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="undo" data-id="' + id + '"' + undoAttr + '>↺ 回退上一步' + undoText + '</button></div>' +
       '</div>';
+    // v1.11：详情页头下的「下一步」引导条（按状态派生该点的按钮 / 该去哪）
+    head += nextStepHtml(st, id);
 
     // ① 现场核查（v1.9：未出具 → 已出具 · 待双方确认 → 双方确认并更新报价）
     var onsite = onsiteCardHtml(st, id);
@@ -1190,7 +1504,11 @@
           : '<span class="admin-badge is-pending" data-contract-state="draft">待签署</span>') + '</dd>' +
         '<dt>付款节点</dt><dd class="admin-pays">' + (pay || '—') + '</dd>' +
         '</dl>' +
-        (detailRows ? '<details class="admin-details"><summary>合同明细（' + (c.rows || []).length + ' 行）</summary><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>项目</th><th class="admin-num">数量</th><th class="admin-num">单价</th><th class="admin-num">金额</th></tr></thead><tbody>' + detailRows + '</tbody></table></div></details>' : '');
+        (detailRows ? '<details class="admin-details"><summary>合同明细（' + (c.rows || []).length + ' 行）</summary><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>项目</th><th class="admin-num">数量</th><th class="admin-num">单价</th><th class="admin-num">金额</th></tr></thead><tbody>' + detailRows + '</tbody></table></div></details>' : '') +
+        contractTermsHtml(c) +
+        (c.status === 'signed'
+          ? '<p class="admin-muted" data-contract-locked>合同已生效，不能修改。</p>'
+          : contractEditHtml(c, id));
     }
 
     // ③ 12 道标准工序（含施工项勾选）
@@ -1238,14 +1556,24 @@
             '<div class="admin-node-head">' +
               '<span class="admin-node-idx">' + (idx + 1) + '</span>' +
               '<strong class="admin-node-name">' + esc(n.name) + '</strong>' +
-              '<span class="admin-badge ' + (n.status === 'done' ? 'is-ok' : (n.status === 'doing' ? 'is-brand' : '')) + '">' + esc(NODE_LABEL[n.status] || n.status) + '</span>' +
+              nodeBadgeHtml(n) +
               '<span class="admin-node-plan">' + esc((n.planStart || '—') + ' ~ ' + (n.planEnd || '—')) + '</span>' +
               '<span class="admin-node-pct">' + pct + '%</span>' +
               '<span class="admin-node-ops">' + ops + '</span>' +
             '</div>' +
             '<div class="admin-node-bar"><i style="width:' + pct + '%"></i></div>' +
             '<div class="admin-work-items">' + itemsHtml + '<span class="admin-work-count">' + doneItemsCount + ' / ' + items.length + '</span></div>' +
+            (n.note ? '<p class="admin-node-note" data-node-note-text="' + esc(n.id) + '">节点备注：' + esc(n.note) + '</p>' : '') +
+            (Number(n.acceptAt) > 0 ? '<p class="admin-node-acceptinfo" data-node-accepted="' + esc(n.id) + '">客户已验收：' + esc(n.acceptBy || '业主') + ' · ' + esc(fmtTime(n.acceptAt)) + (n.acceptNote ? ' · ' + esc(n.acceptNote) : '') + '</p>' : '') +
+            (n.status === 'done' && !(Number(n.acceptAt) > 0) ? '<p class="admin-node-waiting" data-node-waiting="' + esc(n.id) + '">已完工，等待客户在客户系统（施工 → 节点 / 进度 → 待您验收）确认验收。</p>' : '') +
+            (n.rejectNote && n.status !== 'done' ? '<p class="admin-reason" data-node-reject="' + esc(n.id) + '">客户退回原因：' + esc(n.rejectNote) + '</p>' : '') +
             (reason ? '<p class="admin-reason">还不能开始：' + esc(reason) + '</p>' : '') +
+            '<div class="admin-node-form admin-node-note-form">' +
+              '<label class="admin-field admin-field-inline admin-grow"><span>节点备注（≤200 字，可清空）</span>' +
+                pfield({ className: 'admin-input', value: n.note || '', maxlength: 200, placeholder: '给这道工序留个备注（可点选）', presets: 'nodeNote', attrs: 'data-node-note="' + esc(n.id) + '" aria-label="节点备注"' + (unlocked ? dis('setNodeNote') : ' disabled') }) +
+              '</label>' +
+              '<button type="button" class="admin-btn admin-btn-ghost admin-btn-sm" data-action="setNodeNote" data-id="' + id + '" data-node="' + esc(n.id) + '"' + (unlocked ? dis('setNodeNote') : ' disabled title="' + esc(LOCK) + '"') + '>保存备注</button>' +
+            '</div>' +
             (unlocked && n.status === 'doing'
               ? '<div class="admin-node-form" data-node-progress-form="' + esc(n.id) + '">' +
                   '<label class="admin-field admin-field-inline"><span>进度 %（1–99）</span><input class="admin-input" type="number" min="1" max="99" step="1" data-node-progress="' + esc(n.id) + '" placeholder="例：40"></label>' +
@@ -1294,17 +1622,41 @@
     // ⑤ 竣工验收
     var acceptHtml = '';
     if (build) {
-      if (build.acceptedAt) {
-        acceptHtml = '<h3>⑤ 竣工验收</h3><p class="admin-okline"><span class="admin-badge is-ok">已验收</span> ' + esc(build.acceptBy || '') + ' · ' + esc(fmtTime(build.acceptedAt)) + (build.acceptNote ? ' · ' + esc(build.acceptNote) : '') + '</p>';
-      } else if (build.finishedAt) {
-        acceptHtml = '<h3>⑤ 竣工验收</h3><p class="admin-muted">全部工序已完成（' + esc(fmtTime(build.finishedAt)) + '）。登记竣工验收后工地结项。</p>' +
-          '<div class="admin-form-row">' +
-            '<label class="admin-field admin-field-inline"><span>验收人</span><input class="admin-input" id="admin-accept-by" maxlength="30" value="' + esc(S.user.name || '') + '"' + (can('acceptBuild') ? '' : ' disabled') + '></label>' +
-            '<label class="admin-field admin-field-inline admin-grow"><span>备注</span><input class="admin-input" id="admin-accept-note" maxlength="120" placeholder="选填"></label>' +
-            '<button type="button" class="admin-btn admin-btn-primary" data-action="acceptBuild" data-id="' + id + '"' + dis('acceptBuild') + '>登记竣工验收</button>' +
-          '</div>';
+      var accNodes = build.nodes || [];
+      var accWaiting = accNodes.filter(function (n) { return n.status === 'done' && !(Number(n.acceptAt) > 0); });
+      var accNotYet = accNodes.filter(function (n) { return n.status !== 'done'; });
+      var accUnaccepted = accNodes.filter(function (n) { return !(Number(n.acceptAt) > 0); });
+      var accAccepted = Number(build.acceptedAt) > 0;
+      var accApplied = Number(build.acceptAppliedAt) > 0;
+      // v1.11 状态：todo（工序未完）/ waiting-nodes（完成但还有节点等客户验收）/ ready（可提交）/
+      //          submitted（已提交待客户确认，可改再提交）/ rejected（客户退回，可整改后重新提交）/ accepted（客户已确认）
+      var accState = accAccepted ? 'accepted' : (accApplied ? (build.acceptRejectNote ? 'rejected' : 'submitted') : (build.finishedAt ? (accUnaccepted.length ? 'waiting-nodes' : 'ready') : 'todo'));
+      acceptHtml = '<h3>⑤ 竣工验收 <span class="admin-count" data-accept-state="' + accState + '">' + ({ todo: '工序未完成', 'waiting-nodes': '待客户逐节点验收', ready: '可提交验收申请', submitted: '已提交 · 待客户确认', rejected: '客户已退回', accepted: '客户已确认' }[accState]) + '</span></h3>';
+      if (accState === 'todo') {
+        acceptHtml += '<p class="admin-muted">全部 ' + accNodes.length + ' 道工序完成、且每道工序都由客户确认验收后，才能提交竣工验收（还有 ' + accNotYet.length + ' 道未完成）。</p>';
+      } else if (accState === 'waiting-nodes') {
+        acceptHtml += '<p class="admin-muted">工序已全部完成（' + esc(fmtTime(build.finishedAt)) + '），还有 ' + accUnaccepted.length + ' 道工序等待客户确认验收，齐了才能提交竣工验收：</p>' +
+          '<ul class="admin-mini-list" data-accept-waiting>' + accUnaccepted.map(function (n) {
+            return '<li data-accept-waiting-node="' + esc(n.id) + '"><span><strong>' + esc(n.name) + '</strong> · ' + (n.status === 'done' ? '已完成 · 待客户验收' : '未完成') + '</span></li>';
+          }).join('') + '</ul>' +
+          '<p class="admin-muted">请客户在客户系统 → 施工 → 节点 / 进度 → 「待您验收」里逐项确认。</p>';
+      } else if (accState === 'accepted') {
+        acceptHtml += '<p class="admin-okline" data-accept-accepted><span class="admin-badge is-ok">客户已确认</span> ' + esc(build.acceptedBy || build.acceptBy || '') + ' · ' + esc(fmtTime(build.acceptedAt)) + ((build.acceptConfirmNote || build.acceptNote) ? ' · ' + esc(build.acceptConfirmNote || build.acceptNote) : '') + '</p>' +
+          (build.acceptBy ? '<p class="admin-muted">验收申请：' + esc(build.acceptBy) + ' · ' + esc(fmtTime(build.acceptAppliedAt)) + (build.acceptNote ? ' · ' + esc(build.acceptNote) : '') + '</p>' : '');
       } else {
-        acceptHtml = '<h3>⑤ 竣工验收</h3><p class="admin-muted">全部 ' + (build.nodes || []).length + ' 道工序完成后才能登记竣工验收。</p>';
+        if (accState === 'rejected') {
+          acceptHtml += '<p class="admin-reason" data-accept-reject-note>客户退回竣工验收：' + esc(build.acceptRejectNote) + '</p>';
+        } else if (accState === 'submitted') {
+          acceptHtml += '<p class="admin-muted">已于 ' + esc(fmtTime(build.acceptAppliedAt)) + ' 由 ' + esc(build.acceptBy || '') + ' 提交，等待客户在客户系统（施工 → 进度 → 竣工验收）确认；客户确认前可以改备注重新提交。</p>';
+        } else {
+          acceptHtml += '<p class="admin-muted">全部 ' + accNodes.length + ' 道工序已完成并由客户逐项验收（' + esc(fmtTime(build.finishedAt)) + '）。提交竣工验收后由客户在客户系统确认。</p>';
+        }
+        var accLock = can('acceptBuild') ? '' : ' disabled';
+        acceptHtml += '<div class="admin-form-row">' +
+            '<label class="admin-field admin-field-inline"><span>提交人</span>' + pfield({ id: 'admin-accept-by', className: 'admin-input', maxlength: 30, value: build.acceptBy || (S.user && S.user.name) || '', placeholder: '验收申请人', presets: ['张工', '李顾问', '管理员'], attrs: 'aria-label="提交人"' + accLock }) + '</label>' +
+            '<label class="admin-field admin-field-inline admin-grow"><span>申请备注（≤120 字）</span>' + pfield({ id: 'admin-accept-note', className: 'admin-input', maxlength: 120, value: build.acceptNote || '', placeholder: '选填（可点选）', presets: 'acceptNote', attrs: 'aria-label="申请备注"' + accLock }) + '</label>' +
+            '<button type="button" class="admin-btn admin-btn-primary" data-action="acceptBuild" data-id="' + id + '"' + dis('acceptBuild') + '>' + (accApplied ? '重新提交竣工验收' : '提交竣工验收') + '</button>' +
+          '</div>';
       }
     }
 
@@ -1335,6 +1687,7 @@
 
   function render() {
     if (!S.user) return;
+    if (window.B18 && window.B18.pick) window.B18.pick.close();
     root.innerHTML = topBar() + '<main class="admin-main" id="admin-main">' + viewHtml() + '</main>';
   }
 
@@ -1353,6 +1706,13 @@
   });
 
   root.addEventListener('click', function (ev) {
+    var jt = ev.target && ev.target.closest ? ev.target : null;
+    if (jt && root.contains(jt)) {
+      var nj = jt.closest('[data-next-jump]');
+      if (nj) { jumpToCard(nj.getAttribute('data-next-jump')); return; }
+      var fj = jt.closest('[data-flow-jump]');
+      if (fj) { jumpToCard(fj.getAttribute('data-flow-jump')); return; }
+    }
     var btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
     if (!btn || !root.contains(btn)) return;
     if (btn.hasAttribute('data-logout')) { logout(); return; }
@@ -1412,6 +1772,8 @@
     if (checkId) { sendAction('setOnsiteCheck', [checkId, { status: el.value }], ''); return; }
     var noteId = el.getAttribute('data-onsite-check-note');
     if (noteId) { sendAction('setOnsiteCheck', [noteId, { note: el.value }], ''); return; }
+    var nodeNoteId = el.getAttribute('data-node-note');
+    if (nodeNoteId) { sendAction('setNodeNote', [nodeNoteId, el.value], ''); return; }
   });
 
   window.addEventListener('hashchange', function () {
@@ -1420,6 +1782,7 @@
   });
 
   function boot() {
+    if (window.B18 && window.B18.pick) window.B18.pick.bind(root);
     call('GET', '/api/auth/me').then(function (r) {
       if (r.status === 200 && r.body && r.body.ok && r.body.user) {
         S.user = r.body.user;

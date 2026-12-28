@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="旧改云 v1.10 实施手册：现场核查可运行 + 全流程贯通（客户系统 → 预约 → 现场核查 → 出具核查单 → 双方确认 → 更新报价 → 合同 → 采购 → 施工 → 进度 → 验收）">
+<meta name="description" content="旧改云 v1.11 实施手册：客户逐节点验收 + 竣工验收两段 + 合同与已录入事项可改 + 点选预设 + 下一步引导（客户系统 → 预约 → 现场核查 → 核查单 → 合同 → 采购 → 施工 → 进度 → 验收）">
 <meta name="theme-color" content="#f6f1e7">
-<title>旧改云 v1.10 实施手册 · 现场核查可运行 + 全流程贯通</title>
+<title>旧改云 v1.11 实施手册 · 客户验收 + 可修改 + 点选录入 + 下一步引导</title>
 <style>
   :root {
     --paper: #fbf7ef; --paper-2: #f3ecdf; --ink: #26221c; --ink-2: #4a4338; --muted: #7b7264;
@@ -87,8 +87,8 @@
 </head>
 <body><header class="top">
   <p class="eyebrow">B18 · 旧改云 · 实施手册</p>
-  <h1>v1.10 实施手册：现场核查可运行 + 全流程贯通</h1>
-  <p class="sub">2026-12-29 · 仓库 <code>b18-jiugai-yun</code> · 版本 <b>1.10.0</b> · 本文件 <code>docs/flow-manual.html</code></p>
+  <h1>v1.11 实施手册：客户验收 + 可修改 + 点选录入 + 下一步引导</h1>
+  <p class="sub">2026-12-29 · 仓库 <code>b18-jiugai-yun</code> · 版本 <b>1.11.0</b> · 本文件 <code>docs/flow-manual.html</code>（第 01–10 节为 v1.10 的记录，v1.11 的增量见第 11 节）</p>
   <p class="lede">一句话：现场核查点不动，是四件事叠在一起 —— 本机 8787 上跑的是 v1.8 旧进程（引擎启动时把前端脚本缓存进 vm，接口里没有 <code>issueOnsiteReport</code>）；登录的是「只读」的管理员；管理端没有录核查内容的界面；那一单下单金额是 ¥0。v1.10 把这四件一起修了，并把「现场核查 → 出具核查单 → 双方确认 → 更新报价 → 合同签订 → 采购 → 施工 → 进度 → 验收」在管理系统里接通。</p>
 </header>
 
@@ -106,6 +106,7 @@
     <li><a href="#s8">08 测试与验收</a></li>
     <li><a href="#s9">09 上线、版本与排查</a></li>
     <li><a href="#s10">10 假设与未做</a></li>
+    <li><a href="#s11">11 v1.11 增量：客户验收 / 可修改 / 点选 / 引导</a></li>
   </ol>
 </nav>
 
@@ -401,11 +402,72 @@ curl.exe http://127.0.0.1:8787/api/health
     <li>未做（不在本次范围）：真实支付 / 电子签 / 照片上传 / 多订单与多访客隔离 / 权限管理后台 / HTTPS 与限流。</li>
   </ol>
 </section>
+
+<section id="s11">
+  <h2><span class="n">11</span>v1.11 增量：客户验收 / 可修改 / 点选 / 引导</h2>
+  <p>v1.11 只改「验收 / 可修改 / 录入 / 引导」四件事，不新增接口、不改 <code>state.version</code>（仍为 5）；所有新动作仍在同一个 <code>actions.js</code> 同构引擎里，前端本地模式与后端 <code>/api/actions</code>、<code>/api/guest/actions</code> 同一套校验。</p>
+
+  <h3>11.1 客户逐节点验收（门禁）</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>步骤</th><th>谁</th><th>动作</th><th>写什么</th><th>结果</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>工程管家</td><td><code>finishNode(id)</code></td><td>节点 <code>status='done'</code>、<code>doneAt</code></td><td>节点进入「已完成 · 待客户验收」（<code>acceptAt=0</code>）；下一道工序 <code>ready=false</code>，原因「等客户确认「X」验收」</td></tr>
+      <tr><td>2</td><td>客户（客户系统 → 施工 → 顶部「待您验收」卡）</td><td><code>confirmNodeAccept(id, { name?, note? })</code></td><td><code>acceptAt / acceptBy / acceptNote</code>，清 <code>rejectNote</code></td><td>下一道工序解锁；验收人缺省用预约联系人</td></tr>
+      <tr><td>2′</td><td>客户</td><td><code>rejectNodeAccept(id, { note })</code>（原因必填 ≤120）</td><td>节点回到 <code>doing</code>、<code>doneAt=0</code>、进度 80%、施工项清空、<code>rejectNote</code></td><td>工程管家返工 → 再完成 → 客户重新验收；已提交的竣工验收申请失效</td></tr>
+      <tr><td>3</td><td>工程管家 / 管理员</td><td><code>startNode</code> / <code>finishNode</code> / <code>setNodeNote(nodeId, note)</code></td><td>节点备注 ≤200 字，可清空</td><td>节点行与客户验收卡都显示节点备注</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>11.2 竣工验收两段（提交 ≠ 通过）</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>阶段</th><th>谁</th><th>动作</th><th>前置条件</th><th>写入</th></tr></thead>
+    <tbody>
+      <tr><td>提交申请</td><td>工程管家（管理员可代行）</td><td><code>acceptBuild({ by, note })</code></td><td>全部 12 道工序 <code>status='done'</code> 且每道工序 <code>acceptAt&gt;0</code>；提交人必填</td><td><code>acceptAppliedAt / acceptBy / acceptNote</code>；<code>acceptedAt</code> 仍为 0。客户确认前可改备注重新提交</td></tr>
+      <tr><td>客户确认</td><td>客户（客户系统 → 施工 → 顶部「竣工验收」卡）</td><td><code>confirmBuildAccept({ name?, note? })</code></td><td>已提交且未确认</td><td><code>acceptedAt / acceptedBy / acceptConfirmNote</code>；此后不能再改申请 / 不能撤回</td></tr>
+      <tr><td>客户退回</td><td>客户</td><td><code>rejectBuildAccept({ note })</code>（原因必填）</td><td>已提交且未确认</td><td>清 <code>acceptAppliedAt / acceptBy / acceptNote</code>，写 <code>acceptRejectNote</code>；工程管家改备注后重新提交</td></tr>
+    </tbody>
+  </table></div>
+  <p class="small">门禁：最后一道工序完成但客户未验收 → <code>acceptBuild</code> 返回「还有 1 道工序等待客户验收：竣工验收；请客户先在客户系统逐节点确认验收。」；客户退回某节点 → <code>acceptAppliedAt / finishedAt</code> 自动清零，返工并重新验收后再提交。</p>
+
+  <h3>11.3 合同草稿可修改 / 可撤回（生效后冻结）</h3>
+  <ul>
+    <li><code>updateContract(patch)</code>（装修业务员 / 管理员）：<code>partyA(≤30) / partyB(≤60) / address(≤160) / contentLabel(≤80) / note(≤200) / amount(>0, ≤1000 万) / days(1–365) / startDate / endDate / payPlan(1–4 期, 比例合计 100±0.01) / terms(1–8 条, 各 ≤200)</code>。金额变动 → 重算大写与各期付款金额（不改 <code>order.total</code>）；只改日期 → <code>days</code> 按日期差 +1；<code>terms</code> 清空的行丢弃（全空被拒）。</li>
+    <li><code>revokeContract()</code>（装修业务员 / 管理员）：仅草稿可撤（<code>contract=null</code>，含已签的甲乙签字），回到「待生成合同」；已生效 → 「合同已生效，不能撤回。」。</li>
+    <li><code>createContract</code> 生成时把默认 5 条条款快照进 <code>contract.terms</code>、<code>note</code> 为空串；客户系统合同页与管理端 ② 卡按 <code>terms / note</code> 渲染（旧合同缺省回落默认 5 条）。管理端 ② 卡「修改合同」只提交与原值不同的字段。</li>
+  </ul>
+
+  <h3>11.4 已录入事项可修改（工程管家 / 管理员）</h3>
+  <ul>
+    <li><code>updateSiteMeasure(id,{name?,qty?,unit?,note?})</code>、<code>updateSiteIssue(id,{title?,place?,level?,note?})</code>：核查单已出具未确认时同样返回锁定文案（先撤回重出）。</li>
+    <li><code>updateDailyReport(id,{date?,weather?,trade?,workers?,equipment?,work?,issue?})</code>、<code>updateMaterialUse(id,{date?,qty?})</code>（累计排除本条自身、不能超采购量）、<code>updateJournal(index,text)</code>（0 起下标，非空 ≤200）。</li>
+    <li>管理端 ① 实测 / 待整改、⑥ 施工日报 / 材料消耗 / 施工日志每行「修改」行内表单；③ 每道工序有节点备注输入（change 即保存）与「保存备注」按钮。</li>
+  </ul>
+
+  <h3>11.5 点选录入（模拟数据，不用手打）</h3>
+  <ul>
+    <li><code>assets/js/pick.js</code>（两端共用，不进服务端引擎）：<code>B18.pick.field({...})</code> 输出「输入框 + ▾」，点输入框或 ▾ 在页面顶层弹出选项；点一条 → 写回输入框 → 派发 <code>input</code> + <code>change</code>（冒泡）→ 各屏已有的 change 委托自动保存。仍可手打；<code>disabled</code> 的输入框不弹菜单。</li>
+    <li>预设目录 <code>catalog.js → PRESETS</code>（18 组约 80 条）：<code>onsitePeople / checkNote / measureName / measureNote / issueTitle / issuePlace / issueNote / onsiteNote / reportTrade / reportWork / reportIssue / journal / nodeNote / acceptNote / customerAcceptNote / contractAddress / contractNote / appointmentNote</code>。</li>
+    <li>接入选区：管理端现场核查录入区（在场人员 / 核查表备注 / 实测 / 待整改 / 核查单备注）、⑥ 施工记录（工种 / 今日完成 / 问题 / 日志及其「修改」表单）、③ 节点备注、⑤ 竣工验收提交人 / 备注、合同草稿修改表单；客户系统预约页（地址 / 联系人 / 备注）、现场核查页（在场人员 / 核查表备注 / 实测 / 待整改 / 双方确认姓名）、施工屏（验收备注 / 退回原因 / 竣工验收备注 / 日报 / 日志 / 提交申请）。</li>
+  </ul>
+
+  <h3>11.6 下一步引导与跳转</h3>
+  <ul>
+    <li>管理端工地详情页头下 <code>data-admin-next</code>：按状态给出文案 + 按钮（<code>data-next-jump</code> 滚动到对应 <code>data-card</code> 并高亮约 2 秒）：预约待确认 → 录入核查结论 → 出具核查单 → 双方确认并更新报价 → 生成合同 → 乙方签字 / 等客户签甲方 → 采购进场 → 开始 / 进行 / 完成节点 → 等客户验收（写清「客户系统 → 施工 → 节点 / 进度 → 待您验收」）→ 提交竣工验收 → 等待客户确认竣工验收 → 已竣工验收。</li>
+    <li>管理端页头 4 步条（现场核查 / 合同签订 / 采购施工 / 竣工验收）每项 <code>data-flow-jump</code> 可点跳转；预约详情确定预约后给出「下一步：去工地进度做现场核查」链接。</li>
+    <li>客户系统施工屏 <code>data-build-next</code> 引导条：有待验收 → 「有 n 项工序待您验收」+「去验收 ↓」；已提交竣工验收 → 「查看竣工验收 ↓」；其余写明该等谁 / 该做什么。</li>
+  </ul>
+
+  <h3>11.7 测试与验收（v1.11）</h3>
+  <ul>
+    <li><code>tests/calc.test.js</code> 96 组 / 2329 条断言；<code>tests/api.test.js</code> 12 组 / 694 条断言；<code>tests/e2e.mjs</code> 569 条检查；<code>tests/admin.e2e.mjs</code> 153 条检查，全部通过。</li>
+    <li>版本 <code>1.11.0</code>：<code>assets/js/contract.js</code>、<code>package.json</code>；<code>/api/health</code> 跟引擎走；<code>state.version</code> 仍为 5。</li>
+  </ul>
+</section>
 </main>
 </div>
 
 <footer>
-  <p>旧改云 · B18 命题演示原型 · v1.10.0 实施手册 · 文件位置 <code>docs/flow-manual.html</code> · 单文件离线可读，可直接打印（A4，打印时隐藏目录）。</p>
+  <p>旧改云 · B18 命题演示原型 · v1.11.0 实施手册（v1.10 记录 + v1.11 增量）· 文件位置 <code>docs/flow-manual.html</code> · 单文件离线可读，可直接打印（A4，打印时隐藏目录）。</p>
 </footer>
 
 <script>

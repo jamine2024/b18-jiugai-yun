@@ -368,6 +368,21 @@ async function main() {
   ok(draftRow.includes('26 天'), '合同工期 26 天（12 道标准工序）');
   ok(draftRow.includes('甲方 待签') && draftRow.includes('乙方 待签'), '双方均待签');
   await shot('a06-admin-contract-draft');
+  // v1.11：合同草稿可改（补充说明 / 条款）—— 业务员在工地详情「② 合同签订」保存
+  await evaluate("location.hash = '#/sites/' + " + orderId);
+  await waitFor("!!document.querySelector('[data-contract-edit]')", 'v111 contract edit form');
+  ok((await evaluate("document.querySelectorAll('[data-contract-terms] li').length")) === 5, 'v1.11 合同：草稿显示 5 条默认条款');
+  ok((await evaluate(q('[data-card="contract"] [data-action="revokeContract"]') + '.disabled')) === false, 'v1.11 合同：草稿期可「撤回重签」');
+  await evaluate("(function(){document.querySelector('[data-contract-field=note]').value='补充约定：周末不施工。';return true;})()");
+  await click('[data-card="contract"] [data-action="saveContractEdit"]', 'v1.11 合同：保存补充说明');
+  await waitFor("!!document.querySelector('[data-contract-note]') && document.querySelector('[data-contract-note]').innerText.indexOf('周末不施工') >= 0", 'v111 contract note saved');
+  ok((await text('[data-card="contract"]')).includes('待签署'), 'v1.11 合同：改草稿不影响「待签署」状态');
+  await evaluate("(function(){document.querySelector('[data-contract-term]').value='条款一：验收前请提前一天通知业主';return true;})()");
+  await click('[data-card="contract"] [data-action="saveContractEdit"]', 'v1.11 合同：保存条款修改');
+  await waitFor("document.querySelector('[data-contract-terms] li') && document.querySelector('[data-contract-terms] li').innerText.indexOf('验收前请提前一天通知') >= 0", 'v111 contract terms saved');
+  ok((await evaluate("document.querySelectorAll('[data-contract-terms] li').length")) === 5, 'v1.11 合同：改 1 条条款后仍是 5 条');
+  await click('[data-nav="contracts"]', 'v1.11 合同：回合同列表');
+  await waitFor("!!document.querySelector('[data-contract-table]') && " + stateAttr(crow, 'data-contract-status') + ' === "draft"', 'contracts table after edit');
   ok(await evaluate(q(crow + ' [data-action="signContract"]') + '.disabled === false'), '业务员可点「乙方签字」');
   await click(crow + ' [data-action="signContract"]', '乙方签字');
   await waitFor(q(crow) + '.innerText.indexOf("乙方 已签") >= 0', 'sales signed');
@@ -421,6 +436,18 @@ async function main() {
   await click('[data-node="kickoff"] [data-action="finishNode"]', '完成开工交底');
   await waitFor(stateAttr('[data-node="kickoff"]', 'data-node-status') + ' === "done"', 'kickoff done');
   ok((await text('[data-node-count]')).includes('1 / 12'), '工序计数 1 / 12');
+  // v1.11：完成节点 → 待客户验收（下一道工序被门禁挡住）→ 共用访客（客户系统）确认验收后才解锁
+  ok((await evaluate(q('[data-node="kickoff"] [data-node-accept]') + '.innerText')).includes('待客户验收'), 'v1.11：完成节点后徽标显示「已完成 · 待客户验收」');
+  ok((await evaluate(q('[data-admin-next]') + '.innerText')).includes('客户'), 'v1.11：下一步引导条提示等待客户验收');
+  ok(await evaluate(q('[data-node="protect"] [data-action="startNode"]') + '.disabled === true'), 'v1.11：客户未验收时下一道工序（成品保护）不可开工');
+  ok((await evaluate(q('[data-node="kickoff"] [data-node-waiting]') + '.innerText')).includes('等待客户'), 'v1.11：节点行提示等待客户在客户系统确认验收');
+  const gacc = await apiCall('POST', '/api/guest/actions', { action: 'confirmNodeAccept', args: ['kickoff', { name: '王女士', note: '交底清楚' }] });
+  ok(gacc.status === 200 && gacc.body.ok === true && gacc.body.state.build.nodes[0].acceptAt > 0, 'v1.11 API：共用访客（客户系统）确认开工交底验收');
+  await evaluate('location.reload()');
+  await waitFor("!!document.querySelector('[data-node-count]') && document.querySelector('[data-purchase-row=\"mat-paint\"]') && document.querySelector('[data-node=\"kickoff\"]').getAttribute('data-node-status') === 'done'", 'site detail reloaded after guest accept');
+  ok((await evaluate(q('[data-node="kickoff"] [data-node-accepted]') + '.innerText')).includes('王女士'), 'v1.11：节点行显示客户验收人');
+  ok((await evaluate(q('[data-node="kickoff"] [data-node-accepted]') + '.innerText')).includes('交底清楚'), 'v1.11：节点行显示客户验收备注');
+  ok((await evaluate(q('[data-node="protect"] [data-action="startNode"]') + '.disabled')) === false, 'v1.11：客户验收后下一道工序（成品保护）解锁');
   ok(await evaluate(q('[data-node="paint"] [data-action="startNode"]') + '.disabled === true'), '墙面施工：前序未完成且采购未进场 → 禁用');
   // 采购：下单 → 到货 → 验收入场
   ok(await evaluate(q('[data-purchase-row="mat-paint"] [data-action="orderPurchase"]') + '.disabled === false'), '工程管家可对采购项下单');
@@ -479,8 +506,29 @@ async function main() {
   await waitFor('!!document.querySelector("[data-journal-list]")', 'journal added');
   ok((await text('[data-journal-count]')).includes('1'), 'v1.10：管理员可代行工程管家写施工日志');
   ok(await evaluate(q('[data-action="undo"]') + '.disabled === false'), 'v1.10：有操作后「↺ 回退上一步」可点');
-  await click('[data-action="undo"]', '管理员：回退上一步');
-  await waitFor('!document.querySelector("[data-journal-list]")', 'journal undone');
+  // v1.11：管理端点选预设（节点备注：点输入框 → 弹菜单 → 点选 → change 自动保存）、详情引导条、4 步条可点
+  ok(await evaluate("!!document.querySelector('[data-admin-next]')"), 'v1.11 管理端：详情页头有「下一步」引导条');
+  ok(await evaluate("document.querySelectorAll('[data-flow-jump]').length === 4"), 'v1.11 管理端：页头 4 步条都可点击跳转');
+  await evaluate(q('[data-node="kickoff"] [data-node-note]') + '.click()');
+  await waitFor("!!document.querySelector('[data-pick-menu] [data-pick-value]')", 'v111 admin pick menu open');
+  ok((await evaluate("document.querySelectorAll('[data-pick-menu] [data-pick-value]').length")) >= 3, 'v1.11 管理端：节点备注点选菜单列出预设');
+  const admNote = await evaluate("document.querySelector('[data-pick-menu] [data-pick-value]').getAttribute('data-pick-value')");
+  await click('[data-pick-menu] [data-pick-value]', 'v1.11 管理端：点选一条节点备注');
+  await waitFor("!!document.querySelector('[data-node-note-text]') && document.querySelector('[data-node-note-text]').innerText.indexOf(" + JSON.stringify(admNote) + ") >= 0", 'v111 node note saved');
+  ok((await evaluate(q('[data-node="kickoff"]') + '.innerText')).includes('节点备注'), 'v1.11 管理端：节点行显示节点备注');
+  ok((await evaluate(q('[data-node="kickoff"] [data-node-note]') + '.value')) === admNote, 'v1.11 管理端：节点备注输入框保留已选内容');
+  // v1.11：⑥ 施工日志行内修改（details「修改」→ 改正文 → 保存）
+  await evaluate("(function(){document.querySelector('[data-edit-journal]').value='管理员代行：竣工验收资料已归档（改）';return true;})()");
+  await click('[data-card="records"] [data-action="updateJournal"]', 'v1.11 管理端：保存日志修改');
+  await waitFor("document.querySelector('[data-journal-list]') && document.querySelector('[data-journal-list]').innerText.indexOf('（改）') >= 0", 'journal edited v111');
+  await click('[data-action="undo"]', '管理员：回退上一步（撤销日志修改）');
+  await waitFor("document.querySelector('[data-journal-list]') && document.querySelector('[data-journal-list]').innerText.indexOf('（改）') < 0", 'journal edit undone');
+  ok(true, 'v1.11：管理端「回退上一步」先撤销日志修改');
+  await click('[data-action="undo"]', '管理员：再回退一步（撤销节点备注）');
+  await waitFor('!document.querySelector("[data-node-note-text]")', 'node note undone');
+  ok(true, 'v1.11：再回退一步撤销节点备注');
+  await click('[data-action="undo"]', '管理员：再回退一步（撤销新增日志）');
+  await waitFor('!document.querySelector("[data-journal-list]")', 'journal add undone');
   ok(true, 'v1.10：管理端「回退上一步」撤销了刚才的施工日志');
   await shot('a13-admin-site-admin-can-operate');
   await click('[data-logout]', 'admin logout');
