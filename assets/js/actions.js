@@ -40,10 +40,12 @@
     return h.slice(-40);
   }
 
-  function commit(partial, evt, coalesce) {
+  // v1.5：每次提交都带上回退标签（事件文案，缺省用显式 label）；coalesce 操作沿用 history 的合并键。
+  function commit(partial, evt, coalesce, label) {
     var s = B18.store.get();
     if (evt) partial.history = appendEvent(s, evt, coalesce);
-    return B18.store.patch(partial);
+    var key = coalesce && evt ? evt.type + (evt.meta && evt.meta.itemId ? ':' + evt.meta.itemId : '') : '';
+    return B18.store.patch(partial, { label: evt ? evt.text : (label || '更新当前步骤'), coalesce: key });
   }
 
   function selectScheme(name) {
@@ -69,7 +71,7 @@
       if (list.length >= 3) return { ok: false, error: '最多同时对比 3 个颜色，先移除一个再加入。' };
       list.push(colorId);
     }
-    B18.store.patch({ compareColors: list });
+    B18.store.patch({ compareColors: list }, { label: (i >= 0 ? '对比色：移出 ' : '对比色：加入 ') + colorName(colorId) });
     return { ok: true };
   }
 
@@ -80,7 +82,7 @@
     var list = (s.favorites || []).slice();
     var i = list.indexOf(colorId);
     if (i >= 0) list.splice(i, 1); else list.push(colorId);
-    B18.store.patch({ favorites: list });
+    B18.store.patch({ favorites: list }, { label: (i >= 0 ? '取消收藏：' : '收藏：') + colorName(colorId) });
     return { ok: true, favorited: i < 0 };
   }
 
@@ -201,13 +203,18 @@
       apptPrep: [],
       onsiteConfirmed: false,
       onsiteNote: '',
+      onsiteInfo: { date: '', weather: '', people: '', startDate: '' },
+      onsiteChecks: {},
+      onsiteMeasures: [],
+      onsiteIssues: [],
+      onsiteSign: { owner: '', inspector: '', agreed: false },
       journal: [],
       order: null,
       build: null,
       customItems: items,
       officialEdits: {},
       history: hist
-    });
+    }, { label: '切换改造范围：' + scope.label });
     return { ok: true, label: scope.label };
   }
 
@@ -233,7 +240,7 @@
       if (v === null || v === '') { delete next[k]; return; }
       if (typeof v === 'string' && CONSULT_OPTIONS[k].indexOf(v) >= 0) next[k] = v;
     });
-    commit({ consult: { answers: next, at: Date.now() } }, null);
+    commit({ consult: { answers: next, at: Date.now() } }, null, false, '更新咨询需求');
     return { ok: true, answers: next };
   }
 
@@ -245,7 +252,7 @@
     var list = (s.learned || []).slice();
     if (list.indexOf(n) >= 0) return { ok: true };
     list.push(n);
-    B18.store.patch({ learned: list });
+    B18.store.patch({ learned: list }, { label: '已读问答：第 ' + (n + 1) + ' 题' });
     return { ok: true };
   }
 
@@ -262,7 +269,7 @@
     var text = B18.quote.isOfficialTemplate(s)
       ? '生成暂估单：官方样例 ' + t.officialTotal + ' 元，待核 ' + t.officialPending + ' 项'
       : '生成暂估单：演示合计 ' + t.total + ' 元，待核 ' + t.pendingCount + ' 项';
-    commit({ step: maxStep(s.step, 'estimate') }, was ? null : makeEvent('estimate_created', text));
+    commit({ step: maxStep(s.step, 'estimate') }, was ? null : makeEvent('estimate_created', text), false, '生成暂估单');
     return { ok: true };
   }
 
@@ -315,7 +322,7 @@
     var list = (s.apptPrep || []).slice();
     var i = list.indexOf(id);
     if (i >= 0) list.splice(i, 1); else list.push(id);
-    B18.store.patch({ apptPrep: list });
+    B18.store.patch({ apptPrep: list }, { label: '上门准备：' + (i >= 0 ? '取消 ' : '勾选 ') + id });
     return { ok: true, checked: i < 0 };
   }
 
@@ -471,7 +478,7 @@
     if (vnode.status !== 'todo') return { ok: false, error: '「' + vnode.name + '」' + (vnode.status === 'doing' ? '已经在施工中。' : '已经完成了。') };
     if (!vnode.ready) return { ok: false, error: '还不能开始「' + vnode.name + '」：' + vnode.reasons.join('；') };
     var b = cloneBuild(s.build);
-    b.nodes.forEach(function (n) { if (n.id === id) { n.status = 'doing'; n.startedAt = Date.now(); } });
+    b.nodes.forEach(function (n) { if (n.id === id) { n.status = 'doing'; n.startedAt = Date.now(); n.progress = 0; } });
     commit({ build: b }, makeEvent('node_started', '开始施工：' + vnode.name));
     return { ok: true };
   }
@@ -487,6 +494,7 @@
     if (node.status !== 'doing') return { ok: false, error: node.status === 'done' ? '「' + node.name + '」已经完成了。' : '先开始「' + node.name + '」，再完成它。' };
     node.status = 'done';
     node.doneAt = Date.now();
+    node.progress = 100;
     var allDone = b.nodes.every(function (n) { return n.status === 'done'; });
     if (allDone) b.finishedAt = Date.now();
     commit({ build: b }, makeEvent('node_done', '完成节点：' + node.name + (allDone ? ' · 已完工' : '')));
@@ -502,6 +510,353 @@
     list.push({ at: Date.now(), text: t });
     commit({ journal: list }, makeEvent('journal_added', '施工日志：' + t.slice(0, 60)));
     return { ok: true };
+  }
+
+  /* ---------- v1.5：现场核查扩展（信息 / 核查表 / 实测 / 待整改 / 双方确认） ---------- */
+
+  var ONSITE_WEATHER_IDS = ['', 'sunny', 'cloudy', 'rain', 'snow', 'other'];
+  var CHECK_STATUS_IDS = ['', 'ok', 'fix', 'na'];
+  var REPORT_WEATHER_IDS = ['sunny', 'cloudy', 'rain', 'snow', 'other'];
+  var ISSUE_LEVEL_IDS = ['normal', 'important', 'urgent'];
+  var CHECK_NAMES = {};
+  (B18.catalog.ONSITE_CHECKS || []).forEach(function (c) { CHECK_NAMES[c.id] = c.name; });
+  var CHECK_LABELS = { '': '待记录', ok: '正常', fix: '需处理', na: '不涉及' };
+  var ISSUE_LEVEL_LABELS = { normal: '一般', important: '重要', urgent: '紧急' };
+
+  function makeId(prefix, list) {
+    var arr = list || [];
+    var n = arr.length + 1;
+    var id = prefix + '-' + Date.now().toString(36) + '-' + n;
+    while (arr.some(function (x) { return x.id === id; })) { n += 1; id = prefix + '-' + Date.now().toString(36) + '-' + n; }
+    return id;
+  }
+
+  function ymOrEmpty(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!s) return '';
+    return B18.quote.build.validYmd(s) ? s : null;
+  }
+
+  var ONSITE_INFO_LABEL = { date: '核查日期', weather: '天气', people: '在场人员', startDate: '可施工日期' };
+
+  function setOnsiteInfo(patch) {
+    var p = patch || {};
+    var s = B18.store.get();
+    var cur = s.onsiteInfo || { date: '', weather: '', people: '', startDate: '' };
+    var next = { date: cur.date, weather: cur.weather, people: cur.people, startDate: cur.startDate };
+    var touched = [];
+    if (Object.prototype.hasOwnProperty.call(p, 'date')) {
+      var d = ymOrEmpty(p.date);
+      if (d === null) return { ok: false, error: '核查日期格式应为 YYYY-MM-DD。' };
+      next.date = d; touched.push('date');
+    }
+    if (Object.prototype.hasOwnProperty.call(p, 'weather')) {
+      if (ONSITE_WEATHER_IDS.indexOf(p.weather) < 0) return { ok: false, error: '没有这个天气选项。' };
+      next.weather = p.weather; touched.push('weather');
+    }
+    if (Object.prototype.hasOwnProperty.call(p, 'people')) {
+      next.people = String(p.people == null ? '' : p.people).trim().slice(0, 40); touched.push('people');
+    }
+    if (Object.prototype.hasOwnProperty.call(p, 'startDate')) {
+      var sd = ymOrEmpty(p.startDate);
+      if (sd === null) return { ok: false, error: '可施工日期格式应为 YYYY-MM-DD。' };
+      next.startDate = sd; touched.push('startDate');
+    }
+    if (!touched.length) return { ok: true };
+    if (next.date === cur.date && next.weather === cur.weather && next.people === cur.people && next.startDate === cur.startDate) return { ok: true };
+    B18.store.patch({ onsiteInfo: next }, { label: '现场信息：' + touched.map(function (k) { return ONSITE_INFO_LABEL[k]; }).join('、'), coalesce: 'onsite-info:' + touched.join(',') });
+    return { ok: true };
+  }
+
+  function setOnsiteCheck(id, patch) {
+    if (!CHECK_NAMES[id]) return { ok: false, error: '没有这个核查项。' };
+    var s = B18.store.get();
+    var cur = (s.onsiteChecks && s.onsiteChecks[id]) || { status: '', note: '' };
+    var next = { status: cur.status, note: cur.note };
+    var p = patch || {};
+    var label = '';
+    if (Object.prototype.hasOwnProperty.call(p, 'status')) {
+      if (CHECK_STATUS_IDS.indexOf(p.status) < 0) return { ok: false, error: '核查结论只能是 正常 / 需处理 / 不涉及。' };
+      next.status = p.status;
+      label = '核查结论：' + CHECK_NAMES[id] + ' → ' + CHECK_LABELS[p.status];
+    }
+    if (Object.prototype.hasOwnProperty.call(p, 'note')) {
+      next.note = String(p.note == null ? '' : p.note).trim().slice(0, 80);
+      if (!label) label = '核查备注：' + CHECK_NAMES[id];
+    }
+    if (next.status === cur.status && next.note === cur.note) return { ok: true };
+    var all = Object.assign({}, s.onsiteChecks || {});
+    if (!next.status && !next.note) delete all[id]; else all[id] = next;
+    B18.store.patch({ onsiteChecks: all }, { label: label, coalesce: 'onsite-check:' + id });
+    return { ok: true };
+  }
+
+  function addSiteMeasure(payload) {
+    var p = payload || {};
+    var s = B18.store.get();
+    var list = (s.onsiteMeasures || []).slice();
+    if (list.length >= 12) return { ok: false, error: '现场实测最多记录 12 条。' };
+    var name = String(p.name == null ? '' : p.name).trim();
+    if (!name) return { ok: false, error: '请填写实测项目名称。' };
+    var qty = Number(p.qty);
+    if (p.qty === '' || p.qty == null || !isFinite(qty) || qty <= 0 || qty > 1000000) return { ok: false, error: '实测数量需要是大于 0 的数字。' };
+    var unit = String(p.unit == null ? '' : p.unit).trim();
+    if (B18.catalog.UNITS.indexOf(unit) < 0) unit = '项';
+    var item = { id: makeId('om', list), name: name.slice(0, 20), qty: Math.round(qty * 100) / 100, unit: unit, note: String(p.note == null ? '' : p.note).trim().slice(0, 60) };
+    list.push(item);
+    commit({ onsiteMeasures: list }, makeEvent('site_measure_added', '现场实测：' + item.name + ' ' + item.qty + ' ' + item.unit));
+    return { ok: true, id: item.id };
+  }
+
+  function removeSiteMeasure(id) {
+    var s = B18.store.get();
+    var target = null;
+    var list = (s.onsiteMeasures || []).filter(function (x) { if (x.id === id) { target = x; return false; } return true; });
+    if (!target) return { ok: false, error: '没有找到这条实测记录。' };
+    commit({ onsiteMeasures: list }, makeEvent('site_measure_removed', '移除现场实测：' + target.name));
+    return { ok: true };
+  }
+
+  function addSiteIssue(payload) {
+    var p = payload || {};
+    var s = B18.store.get();
+    var list = (s.onsiteIssues || []).slice();
+    if (list.length >= 10) return { ok: false, error: '待整改问题最多记录 10 条。' };
+    var title = String(p.title == null ? '' : p.title).trim();
+    if (!title) return { ok: false, error: '请填写问题描述。' };
+    var level = ISSUE_LEVEL_IDS.indexOf(p.level) >= 0 ? p.level : 'normal';
+    var item = {
+      id: makeId('oi', list), title: title.slice(0, 40),
+      place: String(p.place == null ? '' : p.place).trim().slice(0, 30),
+      level: level, note: String(p.note == null ? '' : p.note).trim().slice(0, 120),
+      status: 'open', at: Date.now(), fixedAt: 0
+    };
+    list.push(item);
+    commit({ onsiteIssues: list }, makeEvent('site_issue_added', '现场问题：' + item.title + '（' + ISSUE_LEVEL_LABELS[level] + '）'));
+    return { ok: true, id: item.id };
+  }
+
+  function setSiteIssueStatus(id, status) {
+    if (status !== 'open' && status !== 'fixed') return { ok: false, error: '状态只能是待整改或已整改。' };
+    var s = B18.store.get();
+    var list = (s.onsiteIssues || []).map(function (x) { return Object.assign({}, x); });
+    var target = null;
+    list.forEach(function (x) { if (x.id === id) target = x; });
+    if (!target) return { ok: false, error: '没有找到这条现场问题。' };
+    if (target.status === status) return { ok: true };
+    target.status = status;
+    target.fixedAt = status === 'fixed' ? Date.now() : 0;
+    commit({ onsiteIssues: list }, makeEvent(status === 'fixed' ? 'site_issue_fixed' : 'site_issue_reopened', (status === 'fixed' ? '现场问题已整改：' : '现场问题重新打开：') + target.title));
+    return { ok: true };
+  }
+
+  function removeSiteIssue(id) {
+    var s = B18.store.get();
+    var target = null;
+    var list = (s.onsiteIssues || []).filter(function (x) { if (x.id === id) { target = x; return false; } return true; });
+    if (!target) return { ok: false, error: '没有找到这条现场问题。' };
+    commit({ onsiteIssues: list }, makeEvent('site_issue_removed', '移除现场问题：' + target.title));
+    return { ok: true };
+  }
+
+  var ONSITE_SIGN_LABEL = { owner: '业主 / 委托人', inspector: '现场核查人', agreed: '已说明' };
+
+  function setOnsiteSign(patch) {
+    var p = patch || {};
+    var s = B18.store.get();
+    var cur = s.onsiteSign || { owner: '', inspector: '', agreed: false };
+    var next = { owner: cur.owner, inspector: cur.inspector, agreed: cur.agreed };
+    var touched = [];
+    if (Object.prototype.hasOwnProperty.call(p, 'owner')) { next.owner = String(p.owner == null ? '' : p.owner).trim().slice(0, 30); touched.push('owner'); }
+    if (Object.prototype.hasOwnProperty.call(p, 'inspector')) { next.inspector = String(p.inspector == null ? '' : p.inspector).trim().slice(0, 30); touched.push('inspector'); }
+    if (Object.prototype.hasOwnProperty.call(p, 'agreed')) { next.agreed = p.agreed === true; touched.push('agreed'); }
+    if (!touched.length) return { ok: true };
+    if (next.owner === cur.owner && next.inspector === cur.inspector && next.agreed === cur.agreed) return { ok: true };
+    B18.store.patch({ onsiteSign: next }, { label: '双方确认：' + touched.map(function (k) { return ONSITE_SIGN_LABEL[k]; }).join('、'), coalesce: 'onsite-sign:' + touched.join(',') });
+    return { ok: true };
+  }
+
+  /* ---------- v1.5：施工计划 / 进度填报 / 日报 / 材料消耗 / 人材机单价 / 验收 ---------- */
+
+  function reportNodeProgress(nodeId, pct, note) {
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var node = null;
+    b.nodes.forEach(function (n) { if (n.id === nodeId) node = n; });
+    if (!node) return { ok: false, error: '没有找到这个施工节点。' };
+    if (node.status !== 'doing') return { ok: false, error: node.status === 'todo' ? '先开始「' + node.name + '」，再填报进度。' : '「' + node.name + '」已经完成了。' };
+    var v = Number(pct);
+    if (pct === '' || pct == null || !isFinite(v) || Math.floor(v) !== v || v < 1 || v > 99) {
+      return { ok: false, error: '进度请填 1–99 的整数；做到 100% 请点「完成节点」。' };
+    }
+    var t = String(note == null ? '' : note).trim().slice(0, 120);
+    b.progressEntries = b.progressEntries || [];
+    b.progressEntries.push({ id: makeId('pe', b.progressEntries), nodeId: nodeId, pct: v, note: t, at: Date.now() });
+    if (b.progressEntries.length > 60) b.progressEntries = b.progressEntries.slice(-60);
+    node.progress = v;
+    commit({ build: b }, makeEvent('node_progress', '进度填报：' + node.name + ' ' + v + '%' + (t ? ' · ' + t.slice(0, 40) : '')));
+    return { ok: true };
+  }
+
+  function setNodePlan(nodeId, planStart, planEnd) {
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var node = null;
+    b.nodes.forEach(function (n) { if (n.id === nodeId) node = n; });
+    if (!node) return { ok: false, error: '没有找到这个施工节点。' };
+    var ps = String(planStart == null ? '' : planStart).trim();
+    var pe = String(planEnd == null ? '' : planEnd).trim();
+    if (!B18.quote.build.validYmd(ps) || !B18.quote.build.validYmd(pe)) return { ok: false, error: '计划日期格式应为 YYYY-MM-DD。' };
+    var a = B18.quote.build.dayOf(ps), e = B18.quote.build.dayOf(pe);
+    if (e < a) return { ok: false, error: '计划完成日期不能早于计划开始日期。' };
+    if (e - a + 1 > 90) return { ok: false, error: '单个节点的计划工期不能超过 90 天。' };
+    var base = B18.quote.build.dayOf(B18.quote.build.ymd(b.at));
+    if (a < base - 30 || e > base + 120) return { ok: false, error: '计划日期需在施工单生成日 −30 天到 +120 天之间。' };
+    if (node.planStart === ps && node.planEnd === pe) return { ok: true };
+    node.planStart = ps;
+    node.planEnd = pe;
+    commit({ build: b }, makeEvent('node_plan', '调整计划：' + node.name + ' ' + ps + ' → ' + pe));
+    return { ok: true };
+  }
+
+  function addDailyReport(payload) {
+    var p = payload || {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var date = String(p.date == null ? '' : p.date).trim();
+    if (!B18.quote.build.validYmd(date)) return { ok: false, error: '请选择日报日期。' };
+    var weather = REPORT_WEATHER_IDS.indexOf(p.weather) >= 0 ? p.weather : 'other';
+    var trade = String(p.trade == null ? '' : p.trade).trim().slice(0, 20);
+    var workers = Number(p.workers);
+    if (p.workers === '' || p.workers == null || !isFinite(workers) || Math.floor(workers) !== workers || workers < 0 || workers > 99) {
+      return { ok: false, error: '人数请填 0–99 的整数。' };
+    }
+    var equipment = (p.equipment === '' || p.equipment == null) ? 0 : Number(p.equipment);
+    if (!isFinite(equipment) || equipment < 0 || equipment > 99) return { ok: false, error: '设备台班请填 0–99 的数字。' };
+    var work = String(p.work == null ? '' : p.work).trim();
+    if (!work) return { ok: false, error: '请填写今日完成的内容。' };
+    var b = cloneBuild(s.build);
+    b.reports = b.reports || [];
+    var item = {
+      id: makeId('rp', b.reports), date: date, weather: weather, trade: trade, workers: workers,
+      equipment: Math.round(equipment * 10) / 10, work: work.slice(0, 200),
+      issue: String(p.issue == null ? '' : p.issue).trim().slice(0, 120), at: Date.now()
+    };
+    b.reports = b.reports.concat([item]).slice(-60);
+    commit({ build: b }, makeEvent('daily_report', '施工日报：' + date + ' · ' + (trade || '施工') + ' ' + workers + ' 人 · ' + work.slice(0, 40)));
+    return { ok: true, id: item.id };
+  }
+
+  function removeDailyReport(id) {
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var target = null;
+    b.reports = (b.reports || []).filter(function (r) { if (r.id === id) { target = r; return false; } return true; });
+    if (!target) return { ok: false, error: '没有找到这条日报。' };
+    commit({ build: b }, makeEvent('daily_report_removed', '删除施工日报：' + target.date));
+    return { ok: true };
+  }
+
+  function addMaterialUse(payload) {
+    var p = payload || {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var date = String(p.date == null ? '' : p.date).trim();
+    if (!B18.quote.build.validYmd(date)) return { ok: false, error: '请选择消耗日期。' };
+    var b = cloneBuild(s.build);
+    var pur = null;
+    b.purchase.forEach(function (x) { if (x.id === p.purchaseId) pur = x; });
+    if (!pur) return { ok: false, error: '请选择一条采购项。' };
+    if (pur.status !== 'accepted') return { ok: false, error: '「' + pur.material + '」还没验收入场，不能登记消耗。' };
+    var qty = Number(p.qty);
+    if (p.qty === '' || p.qty == null || !isFinite(qty) || qty <= 0) return { ok: false, error: '消耗数量需要是大于 0 的数字。' };
+    qty = Math.round(qty * 100) / 100;
+    var used = 0;
+    (b.materialUses || []).forEach(function (u) { if (u.purchaseId === pur.id) used += Number(u.qty) || 0; });
+    used = Math.round(used * 100) / 100;
+    var left = Math.round((pur.qty - used) * 100) / 100;
+    if (qty > left + 1e-9) return { ok: false, error: '累计消耗不能超过采购量（已用 ' + used + '，剩 ' + left + ' ' + pur.unit + '）。' };
+    b.materialUses = b.materialUses || [];
+    var item = { id: makeId('mu', b.materialUses), purchaseId: pur.id, qty: qty, date: date, at: Date.now() };
+    b.materialUses = b.materialUses.concat([item]).slice(-80);
+    commit({ build: b }, makeEvent('material_use', '材料消耗：' + pur.material + ' ' + qty + ' ' + pur.unit));
+    return { ok: true, id: item.id };
+  }
+
+  function removeMaterialUse(id) {
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var target = null;
+    b.materialUses = (b.materialUses || []).filter(function (u) { if (u.id === id) { target = u; return false; } return true; });
+    if (!target) return { ok: false, error: '没有找到这条消耗记录。' };
+    commit({ build: b }, makeEvent('material_use_removed', '删除材料消耗记录'));
+    return { ok: true };
+  }
+
+  function parseRateValue(v, name) {
+    if (v === null || v === undefined || v === '') return { ok: true, value: null };
+    var n = Number(v);
+    if (!isFinite(n) || n < 0 || n > 1000000) return { ok: false, error: name + '需要是 0–1000000 的数字。' };
+    return { ok: true, value: Math.round(n * 100) / 100 };
+  }
+
+  function setBuildRates(patch) {
+    var p = patch || {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    var b = cloneBuild(s.build);
+    var cur = b.rates && typeof b.rates === 'object' ? b.rates : { labor: null, equipment: null, material: {} };
+    var rates = { labor: cur.labor == null ? null : cur.labor, equipment: cur.equipment == null ? null : cur.equipment, material: Object.assign({}, cur.material || {}) };
+    var labels = [];
+    if (Object.prototype.hasOwnProperty.call(p, 'labor')) {
+      var a = parseRateValue(p.labor, '人工单价');
+      if (!a.ok) return a;
+      rates.labor = a.value; labels.push('人工');
+    }
+    if (Object.prototype.hasOwnProperty.call(p, 'equipment')) {
+      var c = parseRateValue(p.equipment, '设备单价');
+      if (!c.ok) return c;
+      rates.equipment = c.value; labels.push('设备');
+    }
+    if (p.material && typeof p.material === 'object') {
+      var keys = Object.keys(p.material);
+      for (var i = 0; i < keys.length; i++) {
+        var pid = keys[i];
+        var exists = b.purchase.some(function (x) { return x.id === pid; });
+        if (!exists) return { ok: false, error: '没有找到对应的采购项。' };
+        var r = parseRateValue(p.material[pid], '材料单价');
+        if (!r.ok) return r;
+        if (r.value === null) delete rates.material[pid]; else rates.material[pid] = r.value;
+      }
+      if (keys.length) labels.push('材料');
+    }
+    if (!labels.length) return { ok: true };
+    b.rates = rates;
+    commit({ build: b }, makeEvent('rates_saved', '填写人材机单价：' + labels.join('、')));
+    return { ok: true };
+  }
+
+  function acceptBuild(payload) {
+    var p = payload || {};
+    var s = B18.store.get();
+    if (!s.build) return { ok: false, error: '现场确认后才会生成施工单。' };
+    if (!s.build.finishedAt) return { ok: false, error: '全部节点完成后才能登记竣工验收。' };
+    var by = String(p.by == null ? '' : p.by).trim();
+    if (!by) return { ok: false, error: '请填写验收人。' };
+    var b = cloneBuild(s.build);
+    b.acceptedAt = Date.now();
+    b.acceptBy = by.slice(0, 30);
+    b.acceptNote = String(p.note == null ? '' : p.note).trim().slice(0, 120);
+    commit({ build: b }, makeEvent('build_accepted', '竣工验收：' + b.acceptBy + ' 验收通过'));
+    return { ok: true };
+  }
+
+  function undo() {
+    return B18.store.undo();
   }
 
   function buildTemplateItems(template) {
@@ -544,13 +899,18 @@
       apptPrep: [],
       onsiteConfirmed: false,
       onsiteNote: '',
+      onsiteInfo: { date: '', weather: '', people: '', startDate: '' },
+      onsiteChecks: {},
+      onsiteMeasures: [],
+      onsiteIssues: [],
+      onsiteSign: { owner: '', inspector: '', agreed: false },
       journal: [],
       order: null,
       build: null,
       customItems: customItems,
       officialEdits: {},
       history: hist
-    });
+    }, { label: '切换方案：' + tpl.name });
     return { ok: true };
   }
 
@@ -558,7 +918,7 @@
     var s = B18.store.get();
     var hist = appendEvent(s, makeEvent('template_switched', '恢复官方样例：保留木地板的客厅', { templateId: 'official' }));
     var next = Object.assign({}, B18.DEFAULT_STATE, { history: hist, updatedAt: Date.now() });
-    B18.store.replace(next);
+    B18.store.replace(next, { label: '恢复官方样例' });
     return { ok: true };
   }
 
@@ -712,6 +1072,23 @@
     startNode: startNode,
     finishNode: finishNode,
     addJournal: addJournal,
+    setOnsiteInfo: setOnsiteInfo,
+    setOnsiteCheck: setOnsiteCheck,
+    addSiteMeasure: addSiteMeasure,
+    removeSiteMeasure: removeSiteMeasure,
+    addSiteIssue: addSiteIssue,
+    setSiteIssueStatus: setSiteIssueStatus,
+    removeSiteIssue: removeSiteIssue,
+    setOnsiteSign: setOnsiteSign,
+    reportNodeProgress: reportNodeProgress,
+    setNodePlan: setNodePlan,
+    addDailyReport: addDailyReport,
+    removeDailyReport: removeDailyReport,
+    addMaterialUse: addMaterialUse,
+    removeMaterialUse: removeMaterialUse,
+    setBuildRates: setBuildRates,
+    acceptBuild: acceptBuild,
+    undo: undo,
     switchTemplate: switchTemplate,
     restoreOfficialSample: restoreOfficialSample,
     addLibraryItem: addLibraryItem,

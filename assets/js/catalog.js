@@ -109,15 +109,32 @@
   }
 
   var BUILD_NODE_ORDER = ['protect', 'mep', 'redo', 'masonry', 'paint', 'install', 'final'];
+  // days = 演示默认工期（日历天），施工单生成时按节点顺序顺延出默认计划，可逐节点改。
   var BUILD_NODES = {
-    protect: { id: 'protect', name: '成品保护' },
-    mep: { id: 'mep', name: '水电改造' },
-    redo: { id: 'redo', name: '整间重做' },
-    masonry: { id: 'masonry', name: '泥瓦铺贴' },
-    paint: { id: 'paint', name: '墙面施工' },
-    install: { id: 'install', name: '主材安装' },
-    final: { id: 'final', name: '竣工验收' }
+    protect: { id: 'protect', name: '成品保护', days: 1 },
+    mep: { id: 'mep', name: '水电改造', days: 4 },
+    redo: { id: 'redo', name: '整间重做', days: 4 },
+    masonry: { id: 'masonry', name: '泥瓦铺贴', days: 3 },
+    paint: { id: 'paint', name: '墙面施工', days: 3 },
+    install: { id: 'install', name: '主材安装', days: 2 },
+    final: { id: 'final', name: '竣工验收', days: 1 }
   };
+
+  // v1.5：现场核查表（官方模板 8 行，扩展模板只显示 4 行通用项）；结论只记录，不影响金额。
+  var ONSITE_CHECKS = [
+    { id: 'paint', name: '墙面涂刷', sub: '32 平方米 · 已计价', officialOnly: true },
+    { id: 'repair', name: '基层局部修补', sub: '本次确认 · 按实测面积计价', officialOnly: true },
+    { id: 'edge', name: '窗边起皮整体处理范围', sub: '仍待核查 · 仅记录，不改变金额', officialOnly: true },
+    { id: 'floor', name: '木地板保护', sub: '仍待核查 · 仅记录，不改变金额', officialOnly: true },
+    { id: 'door', name: '入户门与门套', sub: '常规检查 · 只记录', officialOnly: false },
+    { id: 'window', name: '窗户开合与密封', sub: '常规检查 · 只记录', officialOnly: false },
+    { id: 'plumbing', name: '给排水点位', sub: '常规检查 · 只记录', officialOnly: false },
+    { id: 'electric', name: '开关插座与回路', sub: '常规检查 · 只记录', officialOnly: false }
+  ];
+  var ONSITE_CHECK_STATUS = [['', '待记录'], ['ok', '正常'], ['fix', '需处理'], ['na', '不涉及']];
+  var ONSITE_WEATHER = [['', '未填'], ['sunny', '晴'], ['cloudy', '阴'], ['rain', '雨'], ['snow', '雪'], ['other', '其它']];
+  var REPORT_WEATHER = [['sunny', '晴'], ['cloudy', '阴'], ['rain', '雨'], ['snow', '雪'], ['other', '其它']];
+  var ISSUE_LEVELS = [['normal', '一般'], ['important', '重要'], ['urgent', '紧急']];
   // 模板只给出“演示范围 + 示例数量”；非官方模板的单价一律留空，由使用者以演示填写。
   var TEMPLATES = [
     {
@@ -357,6 +374,11 @@
     PRICING_LABELS: PRICING_LABELS,
     BUILD_NODE_ORDER: BUILD_NODE_ORDER,
     BUILD_NODES: BUILD_NODES,
-    nodeOfItem: nodeOfItem
+    nodeOfItem: nodeOfItem,
+    ONSITE_CHECKS: ONSITE_CHECKS,
+    ONSITE_CHECK_STATUS: ONSITE_CHECK_STATUS,
+    ONSITE_WEATHER: ONSITE_WEATHER,
+    REPORT_WEATHER: REPORT_WEATHER,
+    ISSUE_LEVELS: ISSUE_LEVELS
   };
 })();

@@ -3,7 +3,7 @@
 
   var B18 = window.B18 = window.B18 || {};
 
-  B18.version = '1.4.0';
+  B18.version = '1.5.0';
   B18.STORAGE_KEY = 'b18' + '.demo' + '.v1';
 
   // 七个屏与进度阶段的固定顺序。屏 id 同时是路由 #/<id>。
@@ -52,7 +52,7 @@
   B18.SCHEMES = schemes;
 
   B18.DEFAULT_STATE = {
-    version: 3,
+    version: 4,
     templateId: 'official',
     step: 'inquiry',
     scheme: null,
@@ -66,6 +66,11 @@
     apptPrep: [],
     onsiteConfirmed: false,
     onsiteNote: '',
+    onsiteInfo: { date: '', weather: '', people: '', startDate: '' },
+    onsiteChecks: {},
+    onsiteMeasures: [],
+    onsiteIssues: [],
+    onsiteSign: { owner: '', inspector: '', agreed: false },
     journal: [],
     order: null,
     build: null,

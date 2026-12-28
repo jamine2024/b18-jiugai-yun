@@ -226,3 +226,42 @@
 - 推送：`origin/main` 由 `21fa3ef` fast-forward 到 `e7ffaf5`（`git ls-remote origin refs/heads/main` 与本地 HEAD 一致）。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **325 checks, 0 failed**（2026-12-28 20:25；GitHub Pages 已切到新版本：index 引用 build.js / build.css，旧 progress.js 返回 404；无站外请求、控制台零错误）。线上验收用 `e7ffaf5` 的独立 worktree 运行，与 Pages 实际内容一致。
 - 提交快照本地复跑（同上 worktree）：`node tests/calc.test.js` → 51 组 / 956 条断言；`node tests/e2e.mjs` → 325 条检查，0 失败。
+
+
+---
+
+# v1.5 全屏上一步 / 多步回退 + 现场核查扩展 + 施工进度扩展 验收记录
+
+验收日期：2026-12-28  
+验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（`main`）
+
+## 本轮改动文件
+
+- assets/js/catalog.js：BUILD_NODES 每项加 days（1 / 4 / 4 / 3 / 3 / 2 / 1）；新增 ONSITE_CHECKS（8 行，官方 4 + 通用 4）、ONSITE_CHECK_STATUS、ONSITE_WEATHER、REPORT_WEATHER、ISSUE_LEVELS
+- assets/js/contract.js：版本 1.5.0；DEFAULT_STATE version 4，新增 onsiteInfo / onsiteChecks / onsiteMeasures / onsiteIssues / onsiteSign
+- assets/js/calc.js：build 段重写 —— 节点带 planStart / planEnd / progress；defaultPlan；view 增 pct（Σnode.pct / total）、lateDays、gantt、curve（S 曲线）、cost（人材机成本）、entries / reports / materialUses / materialSummary / issues
+- assets/js/store.js：undo 栈（最多 20 步、8 秒 coalesce、独立存储键 `<STORAGE_KEY>.undo`、刷新保留、reset 清空、无 redo）；patch / replace 同态不通知；cleanBuild 重写（计划 / 进度记录 / 日报 / 材料消耗 / 单价 / 验收白名单）；新增 onsite 清洗；normalize v4；v3 → v4 自动补默认计划
+- assets/js/actions.js：setOnsiteInfo / setOnsiteCheck / addSiteMeasure / removeSiteMeasure / addSiteIssue / setSiteIssueStatus / removeSiteIssue / setOnsiteSign；reportNodeProgress / setNodePlan / addDailyReport / removeDailyReport / addMaterialUse / removeMaterialUse / setBuildRates / acceptBuild / undo；切换范围 / 切模板清空 onsite 扩展；confirmOnsite 用可施工日期做默认计划起点
+- assets/js/app.js + assets/css/base.css：每屏注入「← 上一步」「↺ 回退」（knowledge 不显示上一步）；全局 undo 点击 + toast
+- assets/js/screens/onsite.js + assets/css/onsite.css：现场信息卡、8 行核查表（结论按钮 + 备注）、多条实测、待整改、双方确认、可打印核查单（print 只留核查单）；官方与扩展模板共用
+- assets/js/screens/build.js + assets/css/build.css：进度页签扩展（当前阶段 / 甘特图 + 计划日期 / S 曲线 / 进度填报与进度记录 / 现场待整改 / 施工日报 / 材料消耗 / 人材机与成本 / 竣工验收）；保留采购 / 节点页签与 v1.4 的选择器
+- tests/calc.test.js：69 组 / 1380 条断言
+- tests/e2e.mjs：397 条检查
+- README.md / docs/one-page.html：v1.5 说明
+
+## 口径复核
+
+- [x] 官方口径不变：960 → 1,080、3 项待核查、2 采购项、3 节点；没有进度填报时 pct 仍为 0 → 33 → 67 → 100
+- [x] 上一步：固定 7 屏顺序（咨询 → 范围 → 风格配色 → 暂估 → 预约 → 现场核查 → 施工），knowledge 不显示上一步；每屏有 `.b18-pager`
+- [x] 回退：每次改状态前压入整份快照；最多 20 步；同键 8 秒内合并；刷新后仍可回退；reset 清空；空栈返回 ok:false；可回退现场确认（onsiteConfirmed / order / build / step 一起还原）与切换方案 / 应用范围
+- [x] 现场：8 行核查表（官方）/ 4 行（扩展）；实测 ≤12；待整改 ≤10；结论不改报价；切范围清空扩展、确认后保留；可施工日期决定施工单默认计划起点
+- [x] 计划：默认按目录工期顺延；单节点 1–90 天、施工单生成日 −30 天到 +120 天；完成早于开始被拒绝；被拒绝的修改不写状态
+- [x] 进度：只对「施工中」节点、1–99 整数（100% 走完成节点）；pct = round(Σnode.pct / 节点数)（60% → 20）；延期按「今天或完成日 vs 计划完成日」派生
+- [x] 甘特 / S 曲线：最多 150 列；计划线性累计；实际只算今天及以前（未来为 null）
+- [x] 日报：日期 / 人数（0–99 整数）/ 今日完成必填；累计工日与台班；材料消耗须已验收入场且累计 ≤ 采购量；单价留空不计成本并入「未填单价」；验收须全部节点完成 + 验收人必填
+- [x] 存储：v3 → v4 补默认计划；进度记录 / 日报 / 消耗 / 单价 / 现场扩展白名单清洗；reset 清空回退栈
+
+## 自动化结果（2026-12-28 本地 file://）
+
+- node tests/calc.test.js → 69 test groups passed, 1380 assertions.
+- node tests/e2e.mjs → 397 checks, 0 failed（无外部网络请求；控制台零错误；375px 现场核查与施工进度无横向溢出；核查单 Page.printToPDF 成功）

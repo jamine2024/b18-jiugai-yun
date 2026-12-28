@@ -59,6 +59,80 @@
       priceInput.addEventListener('input', sync);
       updateLivePreview(root, api);
     }
+
+    // v1.5：现场核查表结论 / 备注、现场信息、双方确认 —— change / click 时写状态（app 订阅后重渲染）。
+    Array.prototype.forEach.call(root.querySelectorAll('[data-check]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var res = api.actions.setOnsiteCheck(btn.getAttribute('data-check'), { status: btn.getAttribute('data-check-status') });
+        if (res && res.ok === false) api.ui.toast(res.error || '保存失败', 'error');
+      });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-check-note]'), function (inp) {
+      inp.addEventListener('change', function () {
+        api.actions.setOnsiteCheck(inp.getAttribute('data-check-note'), { note: inp.value });
+      });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-onsite-info-field]'), function (el) {
+      el.addEventListener('change', function () {
+        var patch = {};
+        patch[el.getAttribute('data-onsite-info-field')] = el.value;
+        var res = api.actions.setOnsiteInfo(patch);
+        if (res && res.ok === false) api.ui.toast(res.error || '保存失败', 'error');
+      });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-onsite-sign-field]'), function (el) {
+      el.addEventListener('change', function () {
+        var key = el.getAttribute('data-onsite-sign-field');
+        var patch = {};
+        if (key === 'agreed') patch.agreed = el.checked === true; else patch[key] = el.value;
+        api.actions.setOnsiteSign(patch);
+      });
+    });
+    var addMeasureBtn = root.querySelector('[data-action="add-measure"]');
+    if (addMeasureBtn) {
+      addMeasureBtn.addEventListener('click', function () {
+        var val = function (id) { var el = root.querySelector('#' + id); return el ? el.value : ''; };
+        var res = api.actions.addSiteMeasure({ name: val('measure-name'), qty: val('measure-qty'), unit: val('measure-unit') || '项', note: val('measure-note') });
+        if (res && res.ok) api.ui.toast('已添加现场实测');
+        else if (res && res.error) api.ui.toast(res.error, 'error');
+      });
+    }
+    Array.prototype.forEach.call(root.querySelectorAll('[data-measure-remove]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var res = api.actions.removeSiteMeasure(btn.getAttribute('data-measure-remove'));
+        if (res && res.ok) api.ui.toast('已移除实测记录');
+        else if (res && res.error) api.ui.toast(res.error, 'error');
+      });
+    });
+    var addIssueBtn = root.querySelector('[data-action="add-issue"]');
+    if (addIssueBtn) {
+      addIssueBtn.addEventListener('click', function () {
+        var val = function (id) { var el = root.querySelector('#' + id); return el ? el.value : ''; };
+        var res = api.actions.addSiteIssue({ title: val('issue-title'), place: val('issue-place'), level: val('issue-level') || 'normal', note: val('issue-note') });
+        if (res && res.ok) api.ui.toast('已记录待整改问题');
+        else if (res && res.error) api.ui.toast(res.error, 'error');
+      });
+    }
+    Array.prototype.forEach.call(root.querySelectorAll('[data-issue-toggle]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var id = btn.getAttribute('data-issue-toggle');
+        var cur = null;
+        (api.state.onsiteIssues || []).forEach(function (x) { if (x.id === id) cur = x; });
+        if (!cur) return;
+        var res = api.actions.setSiteIssueStatus(id, cur.status === 'fixed' ? 'open' : 'fixed');
+        if (res && res.ok) api.ui.toast(cur.status === 'fixed' ? '已重新打开' : '已标记为已整改');
+        else if (res && res.error) api.ui.toast(res.error, 'error');
+      });
+    });
+    Array.prototype.forEach.call(root.querySelectorAll('[data-issue-remove]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var res = api.actions.removeSiteIssue(btn.getAttribute('data-issue-remove'));
+        if (res && res.ok) api.ui.toast('已删除现场问题');
+        else if (res && res.error) api.ui.toast(res.error, 'error');
+      });
+    });
+    var printOnsiteBtn = root.querySelector('[data-print-onsite]');
+    if (printOnsiteBtn) printOnsiteBtn.addEventListener('click', function () { window.print(); });
   }
 
   // 只改页面上的预览数字；真正的合计在确认时由 confirmOnsite() 按输入重算并写入状态。
@@ -92,6 +166,212 @@
       : ((Math.round(qty * 100) / 100 === 3 && Math.round(price * 100) / 100 === 40)
           ? '默认口径：3 平方米 × 40 元 = 120 元'
           : '按现场实测重算；确认后会写入「官方改写」，标「已修改」并可还原。'));
+  }
+
+  /* ---------- v1.5：现场核查扩展区（信息 / 核查表 / 实测 / 待整改 / 双方确认 / 可打印核查单） ---------- */
+
+  function checkLabel(api, status) {
+    var out = '待记录';
+    (api.catalog.ONSITE_CHECK_STATUS || []).forEach(function (o) { if (o[0] === (status || '')) out = o[1]; });
+    return out;
+  }
+
+  function infoCardHtml(state, api) {
+    var ui = api.ui;
+    var info = state.onsiteInfo || { date: '', weather: '', people: '', startDate: '' };
+    var appt = state.appointment || {};
+    var dateVal = info.date || appt.date || '';
+    var weatherOpts = (api.catalog.ONSITE_WEATHER || []).map(function (o) {
+      return '<option value="' + ui.esc(o[0]) + '"' + ((info.weather || '') === o[0] ? ' selected' : '') + '>' + ui.esc(o[1]) + '</option>';
+    }).join('');
+    return '<article class="b18-card onsite-info" data-onsite-info aria-labelledby="onsite-info-title">' +
+      '<div class="onsite-block-head">' +
+        '<h2 class="b18-section-title" id="onsite-info-title">现场信息</h2>' +
+        '<span class="b18-badge b18-badge-info">' + (appt.code ? '预约 ' + ui.esc(appt.code) : '现场记录') + '</span>' +
+      '</div>' +
+      '<div class="onsite-info-grid">' +
+        '<div class="b18-field"><label for="onsite-date">核查日期</label><input class="b18-input" id="onsite-date" type="date" data-onsite-info-field="date" value="' + ui.esc(dateVal) + '"></div>' +
+        '<div class="b18-field"><label for="onsite-weather">天气</label><select class="b18-input" id="onsite-weather" data-onsite-info-field="weather">' + weatherOpts + '</select></div>' +
+        '<div class="b18-field"><label for="onsite-people">在场人员</label><input class="b18-input" id="onsite-people" type="text" maxlength="40" data-onsite-info-field="people" value="' + ui.esc(info.people) + '" placeholder="例如：业主、工长、设计师"></div>' +
+        '<div class="b18-field"><label for="onsite-start-date">可施工日期 <span class="opt">选填 · 施工单默认计划从这天起</span></label><input class="b18-input" id="onsite-start-date" type="date" data-onsite-info-field="startDate" value="' + ui.esc(info.startDate) + '"></div>' +
+      '</div>' +
+      (appt.address ? '<p class="b18-hint onsite-info-addr">上门地址：' + ui.esc(appt.address) + (appt.contact ? ' · 联系人：' + ui.esc(appt.contact) : '') + '</p>' : '') +
+    '</article>';
+  }
+
+  function checklistHtml(state, api, official) {
+    var ui = api.ui;
+    var rows = (api.catalog.ONSITE_CHECKS || []).filter(function (c) { return official || !c.officialOnly; });
+    var filled = 0;
+    var body = rows.map(function (c) {
+      var v = (state.onsiteChecks && state.onsiteChecks[c.id]) || { status: '', note: '' };
+      if (v.status || v.note) filled += 1;
+      var opts = (api.catalog.ONSITE_CHECK_STATUS || []).map(function (o) {
+        var active = (v.status || '') === o[0];
+        var cls = 'check-opt' + (active ? ' is-active' : '') + (active && o[0] === 'fix' ? ' is-fix' : '');
+        return '<button type="button" class="' + cls + '" data-check="' + ui.esc(c.id) + '" data-check-status="' + ui.esc(o[0]) + '" aria-pressed="' + (active ? 'true' : 'false') + '">' + ui.esc(o[1]) + '</button>';
+      }).join('');
+      return '<li class="onsite-check' + (v.status ? ' is-set' : '') + (v.status === 'fix' ? ' is-fix' : '') + '" data-check-id="' + ui.esc(c.id) + '">' +
+        '<div class="onsite-check-main"><strong>' + ui.esc(c.name) + '</strong><small>' + ui.esc(c.sub) + '</small></div>' +
+        '<div class="onsite-check-opts" role="group" aria-label="' + ui.esc(c.name) + ' 核查结论">' + opts + '</div>' +
+        '<input class="b18-input onsite-check-note" type="text" maxlength="80" data-check-note="' + ui.esc(c.id) + '" value="' + ui.esc(v.note || '') + '" placeholder="备注（选填）" aria-label="' + ui.esc(c.name) + ' 备注">' +
+      '</li>';
+    }).join('');
+    return '<article class="b18-card onsite-checks" data-onsite-checks aria-labelledby="onsite-checks-title">' +
+      '<div class="onsite-block-head">' +
+        '<h2 class="b18-section-title" id="onsite-checks-title">现场核查表</h2>' +
+        '<span class="b18-badge b18-badge-info">已记录 ' + filled + ' / ' + rows.length + ' 项</span>' +
+      '</div>' +
+      '<ul class="onsite-check-table">' + body + '</ul>' +
+      '<p class="b18-hint">结论只作现场记录（正常 / 需处理 / 不涉及）；不影响报价合计——报价只在暂估单与官方修补实测里改。</p>' +
+    '</article>';
+  }
+
+  function measuresHtml(state, api) {
+    var ui = api.ui;
+    var list = state.onsiteMeasures || [];
+    var rows = list.length ? list.map(function (m) {
+      return '<li class="measure-row" data-measure-id="' + ui.esc(m.id) + '">' +
+        '<span class="measure-name">' + ui.esc(m.name) + '</span>' +
+        '<span class="measure-qty b18-num">' + ui.esc(m.qty + ' ' + m.unit) + '</span>' +
+        (m.note ? '<span class="measure-note">' + ui.esc(m.note) + '</span>' : '') +
+        '<button class="b18-textlink measure-remove" type="button" data-measure-remove="' + ui.esc(m.id) + '">移除</button>' +
+      '</li>';
+    }).join('') : '<li class="measure-empty b18-hint">还没有实测记录。例如踢脚线长度、门洞宽、窗台石长度。</li>';
+    var units = (api.catalog.UNITS || []).map(function (u) { return '<option value="' + ui.esc(u) + '">' + ui.esc(u) + '</option>'; }).join('');
+    return '<article class="b18-card onsite-measures" data-onsite-measures aria-labelledby="onsite-measures-title">' +
+      '<div class="onsite-block-head">' +
+        '<h2 class="b18-section-title" id="onsite-measures-title">现场实测记录</h2>' +
+        '<span class="b18-badge b18-badge-info">' + list.length + ' / 12 条</span>' +
+      '</div>' +
+      '<ul class="measure-list">' + rows + '</ul>' +
+      '<div class="onsite-inline-form measure-form">' +
+        '<label class="sr-only" for="measure-name">实测项目</label><input class="b18-input" id="measure-name" type="text" maxlength="20" placeholder="项目（如 踢脚线长度）">' +
+        '<label class="sr-only" for="measure-qty">数量</label><input class="b18-input b18-num measure-qty-input" id="measure-qty" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="数量">' +
+        '<label class="sr-only" for="measure-unit">单位</label><select class="b18-input measure-unit-select" id="measure-unit">' + units + '</select>' +
+        '<label class="sr-only" for="measure-note">备注</label><input class="b18-input" id="measure-note" type="text" maxlength="60" placeholder="备注（选填）">' +
+        '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="add-measure">添加实测</button>' +
+      '</div>' +
+      '<p class="b18-hint">多条实测只作现场记录，不进报价合计、不生成采购项。</p>' +
+    '</article>';
+  }
+
+  function issueRowHtml(i, ui, levels) {
+    var levelLabel = '一般';
+    (levels || []).forEach(function (l) { if (l[0] === i.level) levelLabel = l[1]; });
+    var fixed = i.status === 'fixed';
+    return '<li class="issue-row ' + (fixed ? 'issue-row--fixed' : 'issue-row--open') + '" data-issue-id="' + ui.esc(i.id) + '">' +
+      '<div class="issue-main"><strong>' + ui.esc(i.title) + '</strong>' +
+        '<span class="issue-meta">' + (i.place ? ui.esc(i.place) + ' · ' : '') + '<span class="issue-level">' + ui.esc(levelLabel) + '</span>' + (i.note ? ' · ' + ui.esc(i.note) : '') + '</span>' +
+      '</div>' +
+      '<span class="b18-badge ' + (fixed ? 'b18-badge-ok' : 'b18-badge-pending') + '">' + (fixed ? '已整改' : '待整改') + '</span>' +
+      '<button class="b18-btn b18-btn-sm b18-btn-ghost issue-toggle" type="button" data-issue-toggle="' + ui.esc(i.id) + '">' + (fixed ? '重新打开' : '标记已整改') + '</button>' +
+      '<button class="b18-textlink issue-remove" type="button" data-issue-remove="' + ui.esc(i.id) + '">删除</button>' +
+    '</li>';
+  }
+
+  function issuesHtml(state, api) {
+    var ui = api.ui;
+    var list = state.onsiteIssues || [];
+    var levels = api.catalog.ISSUE_LEVELS || [];
+    var rows = list.length ? list.map(function (i) { return issueRowHtml(i, ui, levels); }).join('')
+      : '<li class="issue-empty b18-hint">还没有待整改问题。现场发现的问题记在这里，施工时可逐个标记已整改。</li>';
+    var levelOpts = (api.catalog.ISSUE_LEVELS || []).map(function (l) { return '<option value="' + ui.esc(l[0]) + '">' + ui.esc(l[1]) + '</option>'; }).join('');
+    return '<article class="b18-card onsite-issues" data-onsite-issues aria-labelledby="onsite-issues-title">' +
+      '<div class="onsite-block-head">' +
+        '<h2 class="b18-section-title" id="onsite-issues-title">待整改问题</h2>' +
+        '<span class="b18-badge ' + (list.some(function (x) { return x.status !== 'fixed'; }) ? 'b18-badge-pending' : 'b18-badge-info') + '">' + list.length + ' / 10 条</span>' +
+      '</div>' +
+      '<ul class="issue-list">' + rows + '</ul>' +
+      '<div class="onsite-inline-form issue-form">' +
+        '<label class="sr-only" for="issue-title">问题描述</label><input class="b18-input" id="issue-title" type="text" maxlength="40" placeholder="问题（如 窗边基层受潮）">' +
+        '<label class="sr-only" for="issue-place">位置</label><input class="b18-input issue-place-input" id="issue-place" type="text" maxlength="30" placeholder="位置">' +
+        '<label class="sr-only" for="issue-level">等级</label><select class="b18-input issue-level-select" id="issue-level">' + levelOpts + '</select>' +
+        '<label class="sr-only" for="issue-note">备注</label><input class="b18-input" id="issue-note" type="text" maxlength="120" placeholder="备注（选填）">' +
+        '<button class="b18-btn b18-btn-sm b18-btn-primary" type="button" data-action="add-issue">记录问题</button>' +
+      '</div>' +
+      '<p class="b18-hint">待整改问题不改金额，也不阻塞开工；进入施工后可在「进度」页签逐个标记已整改。</p>' +
+    '</article>';
+  }
+
+  function signHtml(state, api) {
+    var ui = api.ui;
+    var sign = state.onsiteSign || { owner: '', inspector: '', agreed: false };
+    var appt = state.appointment || {};
+    return '<article class="b18-card onsite-sign" data-onsite-sign aria-labelledby="onsite-sign-title">' +
+      '<div class="onsite-block-head">' +
+        '<h2 class="b18-section-title" id="onsite-sign-title">双方确认</h2>' +
+        '<span class="b18-badge ' + (sign.agreed ? 'b18-badge-ok' : 'b18-badge-info') + '">' + (sign.agreed ? '已确认' : '待确认') + '</span>' +
+      '</div>' +
+      '<div class="onsite-sign-grid">' +
+        '<div class="b18-field"><label for="sign-owner">业主 / 委托人</label><input class="b18-input" id="sign-owner" type="text" maxlength="30" data-onsite-sign-field="owner" value="' + ui.esc(sign.owner) + '" placeholder="' + ui.esc(appt.contact || '姓名') + '"></div>' +
+        '<div class="b18-field"><label for="sign-inspector">现场核查人</label><input class="b18-input" id="sign-inspector" type="text" maxlength="30" data-onsite-sign-field="inspector" value="' + ui.esc(sign.inspector) + '" placeholder="例如：旧改云现场工程师"></div>' +
+      '</div>' +
+      '<label class="onsite-agree"><input type="checkbox" id="sign-agreed" data-onsite-sign-field="agreed"' + (sign.agreed ? ' checked' : '') + '> 已向业主 / 委托人说明本次确认内容、仍待核查项与后续流程</label>' +
+    '</article>';
+  }
+
+  function reportHtml(state, api, official) {
+    var ui = api.ui;
+    var info = state.onsiteInfo || {};
+    var appt = state.appointment || {};
+    var sign = state.onsiteSign || {};
+    var totals = api.quote.totals(state);
+    var checks = (api.catalog.ONSITE_CHECKS || []).filter(function (c) { return official || !c.officialOnly; });
+    var checksHtml = checks.map(function (c) {
+      var v = (state.onsiteChecks && state.onsiteChecks[c.id]) || { status: '', note: '' };
+      return '<li><span>' + ui.esc(c.name) + '</span><b>' + ui.esc(checkLabel(api, v.status)) + '</b>' + (v.note ? '<em>' + ui.esc(v.note) + '</em>' : '') + '</li>';
+    }).join('');
+    var measures = (state.onsiteMeasures || []).map(function (m) {
+      return '<li><span>' + ui.esc(m.name) + '</span><b>' + ui.esc(m.qty + ' ' + m.unit) + '</b>' + (m.note ? '<em>' + ui.esc(m.note) + '</em>' : '') + '</li>';
+    }).join('') || '<li class="report-empty">暂无实测记录</li>';
+    var issues = (state.onsiteIssues || []).map(function (i) {
+      return '<li><span>' + ui.esc(i.title) + '</span><b>' + (i.status === 'fixed' ? '已整改' : '待整改') + '</b>' + (i.place ? '<em>' + ui.esc(i.place) + '</em>' : '') + '</li>';
+    }).join('') || '<li class="report-empty">暂无待整改问题</li>';
+    var weatherLabel = '未填';
+    (api.catalog.ONSITE_WEATHER || []).forEach(function (w) { if (w[0] === (info.weather || '')) weatherLabel = w[1]; });
+    var when = state.build && state.build.at ? ui.when(state.build.at) : '';
+    var moneyLine = official
+      ? '暂估合计 ' + ui.money(totals.officialTotal) + '（仍待核查 ' + totals.officialPending + ' 项不计入）'
+      : (totals.hasPriced ? '合计 ' + ui.money(totals.total) + '（待核价 ' + totals.pendingCount + ' 项不计入）' : '待核价（' + totals.pendingCount + ' 项未填价）');
+    return '<section class="b18-card onsite-report" data-onsite-report aria-labelledby="onsite-report-title">' +
+      '<div class="onsite-report-head">' +
+        '<div><p class="eyebrow">旧改云 · 实地记录</p><h2 id="onsite-report-title">现场核查单</h2></div>' +
+        '<div class="onsite-report-actions no-print"><button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-print-onsite>打印核查单</button></div>' +
+      '</div>' +
+      '<dl class="onsite-report-meta">' +
+        '<div><dt>订单号</dt><dd>' + ui.esc(state.build && state.build.orderCode ? state.build.orderCode : (appt.code || '待生成')) + '</dd></div>' +
+        '<div><dt>上门地址</dt><dd>' + ui.esc(appt.address || '未填写') + '</dd></div>' +
+        '<div><dt>联系人</dt><dd>' + ui.esc(appt.contact || '未填写') + '</dd></div>' +
+        '<div><dt>核查日期</dt><dd>' + ui.esc(info.date || appt.date || '未填写') + '</dd></div>' +
+        '<div><dt>天气</dt><dd>' + ui.esc(weatherLabel) + '</dd></div>' +
+        '<div><dt>在场人员</dt><dd>' + ui.esc(info.people || '未填写') + '</dd></div>' +
+        '<div><dt>可施工日期</dt><dd>' + ui.esc(info.startDate || '未定') + '</dd></div>' +
+        '<div><dt>报价</dt><dd>' + ui.esc(moneyLine) + '</dd></div>' +
+      '</dl>' +
+      '<h3>核查表</h3><ul class="report-list">' + checksHtml + '</ul>' +
+      '<h3>现场实测</h3><ul class="report-list">' + measures + '</ul>' +
+      '<h3>待整改问题</h3><ul class="report-list">' + issues + '</ul>' +
+      '<div class="onsite-report-sign">' +
+        '<div><span>业主 / 委托人</span><b>' + ui.esc(sign.owner || appt.contact || '未填写') + '</b></div>' +
+        '<div><span>现场核查人</span><b>' + ui.esc(sign.inspector || '未填写') + '</b></div>' +
+        '<div><span>说明确认</span><b>' + (sign.agreed ? '已确认' : '未确认') + '</b></div>' +
+        '<div><span>确认时间</span><b>' + ui.esc(when || '尚未确认') + '</b></div>' +
+      '</div>' +
+      '<p class="onsite-report-foot">本单为现场记录，不构成最终结算；金额以暂估单与现场确认后的报价为准。</p>' +
+    '</section>';
+  }
+
+  function extrasHtml(state, api, official, opts) {
+    var o = opts || {};
+    var html = '';
+    if (o.info !== false) html += infoCardHtml(state, api);
+    if (o.checklist !== false) html += checklistHtml(state, api, official);
+    html += measuresHtml(state, api);
+    html += issuesHtml(state, api);
+    html += signHtml(state, api);
+    if (o.report !== false) html += reportHtml(state, api, official);
+    return html;
   }
 
   function renderPending(root, api) {
@@ -178,19 +458,8 @@
               '</div>' +
             '</article>' +
 
-            '<article class="b18-card onsite-checklist" aria-labelledby="onsite-checklist-title">' +
-              '<div class="onsite-block-head">' +
-                '<h2 class="b18-section-title" id="onsite-checklist-title">现场核查清单</h2>' +
-                '<span class="b18-badge b18-badge-info">本次确认 1 项 · 仍待确认 3 项</span>' +
-              '</div>' +
-              '<ul class="onsite-check-list">' +
-                '<li class="check-row is-done"><span class="check-ico" aria-hidden="true">✓</span><div class="check-main"><strong>墙面涂刷</strong><small>32 平方米 × 30 元 = 960 元 · 核查前暂估</small></div><span class="b18-badge b18-badge-ok">已确认</span></li>' +
-                '<li class="check-row is-today"><span class="check-ico" aria-hidden="true">＋</span><div class="check-main"><strong>窗边起皮 → 基层局部修补</strong><small>现场打开检查后新增的额外工序，按实测面积计价</small></div><span class="b18-badge b18-badge-clay">本次确认</span></li>' +
-                '<li class="check-row"><span class="check-ico" aria-hidden="true">?</span><div class="check-main"><strong>窗边起皮整体处理范围</strong><small>范围待查看：不估价、不写 0 元，也不写成免费</small></div><span class="b18-badge b18-badge-pending">仍待确认</span></li>' +
-                '<li class="check-row"><span class="check-ico" aria-hidden="true">?</span><div class="check-main"><strong>木地板保护</strong><small>原样保留，保护费用待核</small></div><span class="b18-badge b18-badge-pending">仍待确认</span></li>' +
-                '<li class="check-row"><span class="check-ico" aria-hidden="true">?</span><div class="check-main"><strong>可施工日期</strong><small>周五前，未确认</small></div><span class="b18-badge b18-badge-pending">仍待确认</span></li>' +
-              '</ul>' +
-            '</article>' +
+            infoCardHtml(state, api) +
+            checklistHtml(state, api, true) +
 
             '<article class="b18-card onsite-measure" aria-labelledby="onsite-measure-title">' +
               '<div class="onsite-block-head">' +
@@ -233,6 +502,7 @@
               '窗边起皮的整体处理范围、木地板保护费与可施工日期仍需确认，仍为待核查项，不计入本次合计。' +
             '</p>' +
             extraBlock +
+            extrasHtml(state, api, true, { info: false, checklist: false, report: false }) +
           '</div>' +
 
           '<aside class="b18-card onsite-impact" aria-labelledby="onsite-impact-title">' +
@@ -271,6 +541,7 @@
             '<p class="b18-hint onsite-impact-foot">本页为现场记录演示，不构成真实报价或施工承诺。</p>' +
           '</aside>' +
         '</div>' +
+        reportHtml(state, api, true) +
       '</div>';
 
     bind(root, api);
@@ -368,6 +639,7 @@
         '</div>' +
 
         extraBlock +
+        extrasHtml(state, api, true, {}) +
 
         '<div class="b18-card b18-card--soft onsite-next">' +
           '<div>' +
@@ -485,6 +757,7 @@
             '<p class="b18-note onsite-scope-note">' +
               '<strong>为什么这里没有 1,080 元？</strong> 1,080 元只属于官方样例「保留木地板的客厅」。扩展模板只带项目范围与示例数量，单价全部为空并标「待核价」；页面固定提示「非组委会数据」。' +
             '</p>' +
+            extrasHtml(state, api, false, { report: false }) +
           '</div>' +
 
           '<aside class="b18-card onsite-impact" aria-labelledby="onsite-ext-impact-title">' +
@@ -516,6 +789,7 @@
             '<p class="b18-hint onsite-impact-foot">本页为扩展模板演示，不构成真实报价或施工承诺。</p>' +
           '</aside>' +
         '</div>' +
+        reportHtml(state, api, false) +
       '</div>';
 
     bind(root, api);
@@ -599,6 +873,7 @@
           '</div>' +
           '<button class="b18-btn b18-btn-sm b18-btn-ghost" type="button" data-action="open-onsite-picker">＋ 添加现场新增项</button>' +
         '</div>' +
+        extrasHtml(state, api, false, {}) +
 
         '<div class="b18-card b18-card--soft onsite-next">' +
           '<div>' +

@@ -174,9 +174,11 @@
     return out;
   }
 
-  /* ---------- v1.4：施工（施工单 · 采购项 · 节点 · 进度） ---------- */
+  /* ---------- v1.4 / v1.5：施工（施工单 · 采购项 · 节点 · 计划 · 进度 · 成本） ---------- */
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function round2(n) { return Math.round(Number(n) * 100) / 100; }
+  function clamp01(x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
 
   // 单号：前缀-YYYYMMDD-NNNN（与预约号 YY- 同规则）。
   function newCode(prefix, ts) {
@@ -184,7 +186,32 @@
     return prefix + '-' + d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '-' + String(1000 + (Date.now() % 9000));
   }
 
+  // 本地日期 YYYY-MM-DD（不用 toISOString：那是 UTC，会和本地日期差一天）。
+  function ymd(ts) {
+    var d = ts == null ? new Date() : new Date(ts);
+    if (isNaN(d.getTime())) d = new Date();
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  }
+
+  // 'YYYY-MM-DD' → UTC 天序号（按 UTC 零点算，避免夏令时 / 时区把天数算歪）；非法日期返回 null。
+  function dayOf(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s == null ? '' : s));
+    if (!m) return null;
+    var y = Number(m[1]), mo = Number(m[2]), da = Number(m[3]);
+    var t0 = Date.UTC(y, mo - 1, da);
+    var d = new Date(t0);
+    if (d.getUTCFullYear() !== y || d.getUTCMonth() !== mo - 1 || d.getUTCDate() !== da) return null;
+    return Math.round(t0 / 86400000);
+  }
+  function ymdOfDay(n) {
+    var d = new Date(n * 86400000);
+    return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate());
+  }
+  function validYmd(s) { return dayOf(s) !== null; }
+  function addDays(s, n) { var d = dayOf(s); return d === null ? '' : ymdOfDay(d + n); }
+
   // 节点列表：成品保护 → 有采购项的工种节点（按固定顺序）→ 竣工验收。
+  // v1.5：节点带 planStart / planEnd / progress（由 makeBuild / cleanBuild 填默认计划）。
   function nodesFor(purchaseList) {
     var present = {};
     (purchaseList || []).forEach(function (p) { if (p && p.nodeId) present[p.nodeId] = true; });
@@ -196,11 +223,26 @@
     ids.push('final');
     return ids.map(function (id) {
       var meta = B18.catalog.BUILD_NODES[id] || { id: id, name: id };
-      return { id: id, name: meta.name, status: 'todo', startedAt: 0, doneAt: 0 };
+      return { id: id, name: meta.name, status: 'todo', startedAt: 0, doneAt: 0, planStart: '', planEnd: '', progress: 0 };
     });
   }
 
+  // 默认计划：从 startYmd（缺省今天）起，按节点顺序与 catalog.BUILD_NODES[id].days 顺延。
+  function defaultPlan(nodes, startYmd) {
+    var cur = dayOf(startYmd);
+    if (cur === null) cur = dayOf(ymd());
+    var out = {};
+    (nodes || []).forEach(function (n) {
+      var meta = B18.catalog.BUILD_NODES[n.id] || {};
+      var days = Math.max(1, Number(meta.days) || 1);
+      out[n.id] = { planStart: ymdOfDay(cur), planEnd: ymdOfDay(cur + days - 1) };
+      cur += days;
+    });
+    return out;
+  }
+
   // 施工现场单：现场确认后按已定价的清单行生成一次，之后只改状态（不改数量与金额）。
+  // v1.5：计划起点 = 现场填写的可施工日期（有效时），否则施工单生成日；默认工期来自目录，可后续调整。
   function makeBuild(state, opts) {
     var o = opts || {};
     var ts = Number(o.at) || Date.now();
@@ -210,13 +252,24 @@
         status: 'todo', orderedAt: 0, arrivedAt: 0, acceptedAt: 0, arrivedQty: null
       };
     });
+    var nodes = nodesFor(purchases);
+    var startYmd = state && state.onsiteInfo && validYmd(state.onsiteInfo.startDate) ? state.onsiteInfo.startDate : ymd(ts);
+    var plan = defaultPlan(nodes, startYmd);
+    nodes.forEach(function (n) { n.planStart = plan[n.id].planStart; n.planEnd = plan[n.id].planEnd; n.progress = 0; });
     return {
       code: o.code || newCode('SG', ts),
       at: ts,
       orderCode: o.orderCode || '',
-      nodes: nodesFor(purchases),
+      nodes: nodes,
       purchase: purchases,
-      finishedAt: 0
+      finishedAt: 0,
+      progressEntries: [],
+      reports: [],
+      materialUses: [],
+      rates: { labor: null, equipment: null, material: {} },
+      acceptedAt: 0,
+      acceptBy: '',
+      acceptNote: ''
     };
   }
 
@@ -229,33 +282,193 @@
     });
   }
 
-  // 施工单视图：节点可开工 = 前一节点已完成 && 本节点全部采购项已进场（accepted）。
-  // 进度 = 已完成节点数 / 总节点数（四舍五入成 %）。不设计划日期与延期。
+  function rateOrNull(v) {
+    var n = numOrNull(v);
+    return n !== null && n >= 0 && n <= 1000000 ? n : null;
+  }
+
+  // 施工单视图（v1.5）：节点 ready / 原因 / pct / 计划 / 延期 / 甘特 / S 曲线 / 成本 / 进度记录全部派生，不写存储。
+  // 总进度 pct = round(Σ node.pct / 节点数)；没有进度填报时与 v1.4 的 done/total 完全一致（33 / 67 / 100）。
   function buildView(state) {
     if (!state || !state.build) return null;
     var b = state.build;
+    var today = ymd();
+    var todayDay = dayOf(today);
     var purchase = purchaseView(b);
-    var nodes = b.nodes.map(function (n, i) {
+    var entriesRaw = Array.isArray(b.progressEntries) ? b.progressEntries : [];
+    var reportsRaw = Array.isArray(b.reports) ? b.reports : [];
+    var usesRaw = Array.isArray(b.materialUses) ? b.materialUses : [];
+    var ratesRaw = (b.rates && typeof b.rates === 'object') ? b.rates : {};
+    var budget = state.order && isFinite(Number(state.order.total)) ? Math.round(Number(state.order.total) * 100) / 100 : 0;
+
+    var nodes = b.nodes.map(function (n, idx) {
       var reasons = [];
-      var prev = i > 0 ? b.nodes[i - 1] : null;
+      var prev = idx > 0 ? b.nodes[idx - 1] : null;
       if (n.status === 'todo') {
         if (prev && prev.status !== 'done') reasons.push('等「' + prev.name + '」完成');
         var waiting = purchase.filter(function (p) { return p.nodeId === n.id && p.status !== 'accepted'; });
         if (waiting.length) reasons.push('等 ' + waiting.map(function (p) { return p.material; }).join('、') + ' 进场');
       }
+      var pct = n.status === 'done' ? 100 : (n.status === 'doing' ? Math.max(0, Math.min(99, Math.round(Number(n.progress) || 0))) : 0);
+      var planStart = n.planStart || '';
+      var planEnd = n.planEnd || '';
+      var ps = dayOf(planStart), pe = dayOf(planEnd);
+      var doneDay = n.doneAt ? dayOf(ymd(n.doneAt)) : null;
+      var lateDays = 0;
+      if (pe !== null) {
+        if (n.status === 'done' && doneDay !== null) lateDays = Math.max(0, doneDay - pe);
+        else if (n.status !== 'done') lateDays = Math.max(0, todayDay - pe);
+      }
       return {
         id: n.id, name: n.name, status: n.status, ready: n.status === 'todo' && reasons.length === 0,
-        reasons: reasons, startedAt: n.startedAt || 0, doneAt: n.doneAt || 0
+        reasons: reasons, startedAt: n.startedAt || 0, doneAt: n.doneAt || 0,
+        pct: pct, planStart: planStart, planEnd: planEnd,
+        planDays: (ps !== null && pe !== null) ? Math.max(1, pe - ps + 1) : 0,
+        actualStart: n.startedAt ? ymd(n.startedAt) : '',
+        actualEnd: n.doneAt ? ymd(n.doneAt) : '',
+        lateDays: lateDays, late: lateDays > 0
       };
     });
+    var total = nodes.length;
     var done = nodes.filter(function (n) { return n.status === 'done'; }).length;
     var accepted = purchase.filter(function (p) { return p.status === 'accepted'; }).length;
-    var total = nodes.length;
+    var sumPct = 0;
+    nodes.forEach(function (n) { sumPct += n.pct; });
+    var pct = total ? Math.round(sumPct / total) : 0;
+
+    // 甘特范围：计划起止 + 实际起止 + 今天；最多 150 列。
+    var cand = [todayDay];
+    nodes.forEach(function (n) {
+      [n.planStart, n.planEnd, n.actualStart, n.actualEnd].forEach(function (s) { var d = dayOf(s); if (d !== null) cand.push(d); });
+    });
+    var startDay = Math.min.apply(null, cand);
+    var endDay = Math.max.apply(null, cand);
+    if (endDay - startDay > 149) endDay = startDay + 149;
+    var days = [];
+    for (var d = startDay; d <= endDay; d++) days.push(ymdOfDay(d));
+    var todayIndex = (todayDay >= startDay && todayDay <= endDay) ? (todayDay - startDay) : -1;
+
+    var ganttRows = nodes.map(function (n) {
+      var ps = dayOf(n.planStart), pe = dayOf(n.planEnd);
+      var as = dayOf(n.actualStart), ae = dayOf(n.actualEnd);
+      return {
+        id: n.id, name: n.name, status: n.status, pct: n.pct,
+        planFrom: ps === null ? -1 : ps - startDay, planTo: pe === null ? -1 : pe - startDay,
+        actualFrom: as === null ? -1 : as - startDay, actualTo: ae === null ? -1 : ae - startDay,
+        lateDays: n.lateDays
+      };
+    });
+
+    // S 曲线：计划按 [planStart, planEnd] 线性累计；实际取当天及以前「最新一条进度填报」或完成日 100，节点等权。
+    var planArr = [], actualArr = [];
+    for (var di = 0; di < days.length; di++) {
+      var day = startDay + di;
+      var planSum = 0, actSum = 0;
+      for (var k = 0; k < nodes.length; k++) {
+        var nd = nodes[k];
+        var a = dayOf(nd.planStart), e2 = dayOf(nd.planEnd);
+        if (a !== null && e2 !== null && e2 >= a) planSum += clamp01((day - a + 1) / (e2 - a + 1)) * 100;
+        if (day <= todayDay) {
+          var dd = nd.doneAt ? dayOf(ymd(nd.doneAt)) : null;
+          if (nd.status === 'done' && dd !== null && dd <= day) actSum += 100;
+          else {
+            var latest = 0;
+            for (var j = 0; j < entriesRaw.length; j++) {
+              var en = entriesRaw[j];
+              if (!en || en.nodeId !== nd.id) continue;
+              var ed = dayOf(ymd(en.at));
+              if (ed !== null && ed <= day) latest = Number(en.pct) || 0;
+            }
+            actSum += latest;
+          }
+        }
+      }
+      planArr.push(total ? Math.round(planSum / total) : 0);
+      actualArr.push(day <= todayDay ? (total ? Math.round(actSum / total) : 0) : null);
+    }
+    var ti = todayIndex >= 0 ? todayIndex : (days.length - 1);
+    var planToday = planArr[ti] || 0;
+    var actualToday = actualArr[ti] == null ? 0 : actualArr[ti];
+    var curve = { dates: days, plan: planArr, actual: actualArr, planToday: planToday, actualToday: actualToday, delta: actualToday - planToday };
+
+    // 人材机消耗与成本对比（单价全部由使用者填写；未填的不计成本，列入 missingRates）
+    var laborDays = 0, equipmentShifts = 0;
+    reportsRaw.forEach(function (r) { laborDays += Number(r.workers) || 0; equipmentShifts += Number(r.equipment) || 0; });
+    laborDays = round2(laborDays); equipmentShifts = round2(equipmentShifts);
+    var materialSummary = purchase.map(function (p) {
+      var used = 0;
+      usesRaw.forEach(function (u) { if (u.purchaseId === p.id) used += Number(u.qty) || 0; });
+      used = round2(used);
+      return { id: p.id, material: p.material, unit: p.unit, qty: p.qty, accepted: p.status === 'accepted', used: used, left: round2(Math.max(0, p.qty - used)) };
+    });
+    var materialRateRaw = (ratesRaw.material && typeof ratesRaw.material === 'object') ? ratesRaw.material : {};
+    var laborRate = rateOrNull(ratesRaw.labor);
+    var equipmentRate = rateOrNull(ratesRaw.equipment);
+    var missing = [];
+    var laborCost = 0, equipmentCost = 0, materialCost = 0;
+    if (laborRate !== null) laborCost = round2(laborDays * laborRate);
+    else if (laborDays > 0) missing.push('人工');
+    if (equipmentRate !== null) equipmentCost = round2(equipmentShifts * equipmentRate);
+    else if (equipmentShifts > 0) missing.push('设备');
+    var materialRates = {};
+    materialSummary.forEach(function (m) {
+      var r = rateOrNull(materialRateRaw[m.id]);
+      if (r !== null) materialRates[m.id] = r;
+      if (r === null) { if (m.used > 0) missing.push(m.material); return; }
+      materialCost += m.used * r;
+    });
+    materialCost = round2(materialCost);
+    var totalCost = round2(laborCost + equipmentCost + materialCost);
+    var cost = {
+      budget: budget, laborDays: laborDays, equipmentShifts: equipmentShifts,
+      laborCost: laborCost, equipmentCost: equipmentCost, materialCost: materialCost,
+      totalCost: totalCost, remaining: round2(budget - totalCost),
+      usedPct: budget > 0 ? Math.round(totalCost / budget * 100) : 0,
+      missingRates: missing,
+      hasRates: laborRate !== null || equipmentRate !== null || Object.keys(materialRates).length > 0
+    };
+
+    // 进度记录（追加式，最新在前，≤30 条）
+    var log = [];
+    nodes.forEach(function (n) {
+      if (n.startedAt) log.push({ at: n.startedAt, type: 'node_started', text: '开始施工：' + n.name });
+      if (n.doneAt) log.push({ at: n.doneAt, type: 'node_done', text: '完成节点：' + n.name });
+    });
+    entriesRaw.forEach(function (e) {
+      var nm = '';
+      nodes.forEach(function (n) { if (n.id === e.nodeId) nm = n.name; });
+      log.push({ at: e.at, type: 'node_progress', text: '进度填报：' + (nm || e.nodeId) + ' ' + e.pct + '%' + (e.note ? ' · ' + e.note : '') });
+    });
+    reportsRaw.forEach(function (r) { log.push({ at: r.at, type: 'daily_report', text: '施工日报 ' + r.date + '：' + (r.trade || '施工') + ' ' + r.workers + ' 人 · ' + r.work }); });
+    usesRaw.forEach(function (u) {
+      var mm = null;
+      materialSummary.forEach(function (m) { if (m.id === u.purchaseId) mm = m; });
+      log.push({ at: u.at, type: 'material_use', text: '材料消耗：' + (mm ? mm.material : u.purchaseId) + ' ' + u.qty + (mm ? ' ' + mm.unit : '') });
+    });
+    if (b.acceptedAt) log.push({ at: b.acceptedAt, type: 'acceptance', text: '竣工验收：' + (b.acceptBy || '') + (b.acceptNote ? ' · ' + b.acceptNote : '') });
+    log.sort(function (p1, p2) { return (p2.at || 0) - (p1.at || 0); });
+    var entries = log.slice(0, 30).map(function (e) { return { at: e.at, type: e.type, text: String(e.text).slice(0, 160) }; });
+    var reports = reportsRaw.slice().sort(function (p1, p2) { return (p2.at || 0) - (p1.at || 0); });
+    var materialUses = usesRaw.slice().sort(function (p1, p2) { return (p2.at || 0) - (p1.at || 0); });
+    var issues = Array.isArray(state.onsiteIssues) ? state.onsiteIssues.slice() : [];
+
     return {
       code: b.code, at: b.at, orderCode: b.orderCode, finishedAt: b.finishedAt || 0,
-      nodes: nodes, purchase: purchase, done: done, total: total,
-      pct: total ? Math.round(done / total * 100) : 0,
-      accepted: accepted, purchaseTotal: purchase.length
+      nodes: nodes, purchase: purchase, done: done, total: total, pct: pct,
+      accepted: accepted, purchaseTotal: purchase.length,
+      gantt: { days: days, todayIndex: todayIndex, rows: ganttRows },
+      curve: curve,
+      cost: cost,
+      entries: entries,
+      reports: reports,
+      materialUses: materialUses,
+      materialSummary: materialSummary,
+      issues: issues,
+      openIssues: issues.filter(function (x) { return x.status !== 'fixed'; }),
+      acceptedAt: Number(b.acceptedAt) || 0,
+      acceptBy: b.acceptBy || '',
+      acceptNote: b.acceptNote || '',
+      rates: { labor: laborRate, equipment: equipmentRate, material: materialRates }
     };
   }
 
@@ -268,7 +481,12 @@
       newCode: newCode,
       nodesFor: nodesFor,
       makeBuild: makeBuild,
-      view: buildView
+      view: buildView,
+      ymd: ymd,
+      dayOf: dayOf,
+      addDays: addDays,
+      validYmd: validYmd,
+      defaultPlan: defaultPlan
     }
   };
 })();

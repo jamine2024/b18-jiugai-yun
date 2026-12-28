@@ -6,6 +6,11 @@
   var listeners = [];
   // 先声明、等下面的常量（CONSULT_OPTIONS 等）初始化完再读存储，避免 read() 用到尚未赋值的 var。
   var current;
+  // v1.5 回退栈：最多 20 步，单独存一个 localStorage 键；reset() 清空。
+  var UNDO_MAX = 20;
+  var UNDO_TTL = 8000;
+  var UNDO_KEY = B18.STORAGE_KEY + '.undo';
+  var undoStack = [];
 
   function clone(obj) {
     return JSON.parse(JSON.stringify(obj));
@@ -160,9 +165,13 @@
 
   var BUILD_NODE_STATUS = ['todo', 'doing', 'done'];
   var PURCHASE_STATUS = ['todo', 'ordered', 'arrived', 'accepted'];
+  var REPORT_WEATHER_IDS = ['sunny', 'cloudy', 'rain', 'snow', 'other'];
+  var ONSITE_CHECK_STATUS = ['', 'ok', 'fix', 'na'];
+  var ONSITE_WEATHER_IDS = ['', 'sunny', 'cloudy', 'rain', 'snow', 'other'];
+  var ISSUE_LEVELS = ['normal', 'important', 'urgent'];
 
-  // v1.4 施工单：nodes 只认 catalog.BUILD_NODES 里的节点 id（名称由目录重算），
-  // purchase 只认白名单字段与枚举状态；未知值丢弃，不信任 localStorage 里的外部字符串。
+  // v1.4 / v1.5 施工单：nodes 只认 catalog.BUILD_NODES 里的节点 id（名称与默认工期由目录重算），
+  // purchase 只认白名单字段与枚举状态；计划 / 进度填报 / 日报 / 材料消耗 / 单价 / 验收都做白名单清洗。
   function cleanBuild(b) {
     if (!b || typeof b !== 'object') return null;
     var code = text(b.code, 24);
@@ -175,15 +184,34 @@
       var meta = B18.catalog && B18.catalog.BUILD_NODES ? B18.catalog.BUILD_NODES[id] : null;
       if (!meta || seenNode[id]) return;
       seenNode[id] = true;
+      var status = BUILD_NODE_STATUS.indexOf(n.status) >= 0 ? n.status : 'todo';
       nodes.push({
         id: id,
         name: meta.name,
-        status: BUILD_NODE_STATUS.indexOf(n.status) >= 0 ? n.status : 'todo',
+        status: status,
         startedAt: Number(n.startedAt) || 0,
-        doneAt: Number(n.doneAt) || 0
+        doneAt: Number(n.doneAt) || 0,
+        planStart: dateOrEmpty(n.planStart),
+        planEnd: dateOrEmpty(n.planEnd),
+        progress: status === 'done' ? 100 : (status === 'doing' ? Math.max(0, Math.min(99, Math.round(Number(n.progress) || 0))) : 0)
       });
     });
     if (!nodes.length) return null;
+
+    // v3 → v4：旧施工单没有计划日期时，按施工单生成日 + catalog 工期补默认计划；缺失的从上一个节点结束日顺延。
+    var cursor = B18.quote.build.ymd(Number(b.at) || Date.now());
+    nodes.forEach(function (n) {
+      var ps = n.planStart, pe = n.planEnd;
+      if (!ps || !pe || B18.quote.build.dayOf(pe) < B18.quote.build.dayOf(ps)) {
+        var days = Math.max(1, Number((B18.catalog.BUILD_NODES[n.id] || {}).days) || 1);
+        ps = cursor;
+        pe = B18.quote.build.addDays(cursor, days - 1);
+      }
+      n.planStart = ps;
+      n.planEnd = pe;
+      cursor = B18.quote.build.addDays(pe, 1);
+    });
+
     var purchase = [];
     var seenP = {};
     (Array.isArray(b.purchase) ? b.purchase : []).forEach(function (p) {
@@ -212,13 +240,81 @@
         arrivedQty: arrivedQty === null ? null : Math.round(arrivedQty * 100) / 100
       });
     });
+    purchase = purchase.slice(0, 60);
+
+    var nodeIds = {}, purchaseIds = {};
+    nodes.forEach(function (n) { nodeIds[n.id] = true; });
+    purchase.forEach(function (p) { purchaseIds[p.id] = true; });
+
+    var progressEntries = [];
+    (Array.isArray(b.progressEntries) ? b.progressEntries : []).forEach(function (e) {
+      if (!e || typeof e !== 'object' || progressEntries.length >= 60) return;
+      var id = text(e.id, 32);
+      var nodeId = text(e.nodeId, 20);
+      var pct = Math.round(Number(e.pct));
+      if (!id || !nodeIds[nodeId] || !isFinite(pct) || pct < 1 || pct > 99) return;
+      progressEntries.push({ id: id, nodeId: nodeId, pct: pct, note: text(e.note, 120), at: Number(e.at) || 0 });
+    });
+
+    var reports = [];
+    (Array.isArray(b.reports) ? b.reports : []).forEach(function (r) {
+      if (!r || typeof r !== 'object' || reports.length >= 60) return;
+      var id = text(r.id, 32);
+      var work = text(r.work, 200);
+      if (!id || !work) return;
+      var workers = Math.round(Number(r.workers));
+      if (!isFinite(workers) || workers < 0 || workers > 99) workers = 0;
+      var equipment = Number(r.equipment);
+      if (!isFinite(equipment) || equipment < 0 || equipment > 99) equipment = 0;
+      reports.push({
+        id: id, date: dateOrEmpty(r.date),
+        weather: REPORT_WEATHER_IDS.indexOf(r.weather) >= 0 ? r.weather : 'other',
+        trade: text(r.trade, 20), workers: workers,
+        equipment: Math.round(equipment * 10) / 10,
+        work: work, issue: text(r.issue, 120), at: Number(r.at) || 0
+      });
+    });
+
+    var materialUses = [];
+    (Array.isArray(b.materialUses) ? b.materialUses : []).forEach(function (u) {
+      if (!u || typeof u !== 'object' || materialUses.length >= 80) return;
+      var id = text(u.id, 32);
+      var pid = text(u.purchaseId, 80);
+      var qty = Number(u.qty);
+      if (!id || !purchaseIds[pid] || !isFinite(qty) || qty <= 0) return;
+      materialUses.push({ id: id, purchaseId: pid, qty: Math.round(qty * 100) / 100, date: dateOrEmpty(u.date), at: Number(u.at) || 0 });
+    });
+
+    var rates = { labor: null, equipment: null, material: {} };
+    if (b.rates && typeof b.rates === 'object') {
+      var rl = b.rates.labor === '' || b.rates.labor == null ? NaN : Number(b.rates.labor);
+      if (isFinite(rl) && rl >= 0 && rl <= 1000000) rates.labor = Math.round(rl * 100) / 100;
+      var re = b.rates.equipment === '' || b.rates.equipment == null ? NaN : Number(b.rates.equipment);
+      if (isFinite(re) && re >= 0 && re <= 1000000) rates.equipment = Math.round(re * 100) / 100;
+      if (b.rates.material && typeof b.rates.material === 'object') {
+        Object.keys(b.rates.material).forEach(function (pid) {
+          if (!purchaseIds[pid]) return;
+          var v = b.rates.material[pid];
+          var n = v === '' || v == null ? NaN : Number(v);
+          if (isFinite(n) && n >= 0 && n <= 1000000) rates.material[pid] = Math.round(n * 100) / 100;
+        });
+      }
+    }
+
     return {
       code: code,
       at: Number(b.at) || 0,
       orderCode: text(b.orderCode, 24),
       nodes: nodes,
-      purchase: purchase.slice(0, 60),
-      finishedAt: Number(b.finishedAt) || 0
+      purchase: purchase,
+      finishedAt: Number(b.finishedAt) || 0,
+      progressEntries: progressEntries,
+      reports: reports,
+      materialUses: materialUses,
+      rates: rates,
+      acceptedAt: Number(b.acceptedAt) || 0,
+      acceptBy: text(b.acceptBy, 30),
+      acceptNote: text(b.acceptNote, 120)
     };
   }
 
@@ -232,6 +328,85 @@
       out.push({ at: Number(j.at) || 0, text: t });
     });
     return out.slice(-20);
+  }
+
+  // ---------- v1.5：现场核查扩展（白名单清洗） ----------
+  function dateOrEmpty(v) {
+    var s = text(v, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(s) && B18.quote.build.validYmd(s) ? s : '';
+  }
+
+  function cleanOnsiteInfo(o) {
+    var out = { date: '', weather: '', people: '', startDate: '' };
+    if (!o || typeof o !== 'object') return out;
+    out.date = dateOrEmpty(o.date);
+    out.weather = ONSITE_WEATHER_IDS.indexOf(o.weather) >= 0 ? o.weather : '';
+    out.people = text(o.people, 40);
+    out.startDate = dateOrEmpty(o.startDate);
+    return out;
+  }
+
+  function cleanOnsiteChecks(o) {
+    var out = {};
+    if (!o || typeof o !== 'object') return out;
+    var ids = ((B18.catalog && B18.catalog.ONSITE_CHECKS) || []).map(function (c) { return c.id; });
+    ids.forEach(function (id) {
+      var v = o[id];
+      if (!v || typeof v !== 'object') return;
+      var status = ONSITE_CHECK_STATUS.indexOf(v.status) >= 0 ? v.status : '';
+      var note = text(v.note, 80);
+      if (status || note) out[id] = { status: status, note: note };
+    });
+    return out;
+  }
+
+  function cleanOnsiteMeasures(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    var seen = {};
+    list.forEach(function (m) {
+      if (!m || typeof m !== 'object' || out.length >= 12) return;
+      var id = text(m.id, 24);
+      var name = text(m.name, 20);
+      if (!id || !name || seen[id]) return;
+      var qty = Number(m.qty);
+      if (!isFinite(qty) || qty <= 0 || qty > 1000000) return;
+      var unit = text(m.unit, 8);
+      if (B18.catalog.UNITS.indexOf(unit) < 0) unit = '项';
+      seen[id] = true;
+      out.push({ id: id, name: name, qty: Math.round(qty * 100) / 100, unit: unit, note: text(m.note, 60) });
+    });
+    return out;
+  }
+
+  function cleanOnsiteIssues(list) {
+    if (!Array.isArray(list)) return [];
+    var out = [];
+    var seen = {};
+    list.forEach(function (i) {
+      if (!i || typeof i !== 'object' || out.length >= 10) return;
+      var id = text(i.id, 24);
+      var title = text(i.title, 40);
+      if (!id || !title || seen[id]) return;
+      seen[id] = true;
+      var status = (i.status === 'fixed' || i.status === 'open') ? i.status : 'open';
+      out.push({
+        id: id, title: title, place: text(i.place, 30),
+        level: ISSUE_LEVELS.indexOf(i.level) >= 0 ? i.level : 'normal',
+        note: text(i.note, 120), status: status,
+        at: Number(i.at) || 0, fixedAt: status === 'fixed' ? (Number(i.fixedAt) || 0) : 0
+      });
+    });
+    return out;
+  }
+
+  function cleanOnsiteSign(o) {
+    var out = { owner: '', inspector: '', agreed: false };
+    if (!o || typeof o !== 'object') return out;
+    out.owner = text(o.owner, 30);
+    out.inspector = text(o.inspector, 30);
+    out.agreed = o.agreed === true;
+    return out;
   }
 
   function cleanNumber(v, allowZero) {
@@ -325,7 +500,7 @@
     if (!state || typeof state !== 'object') return out;
 
     var fromVersion = Number(state.version) || 1;
-    out.version = 3;
+    out.version = 4;
     var templateId = typeof state.templateId === 'string' && has(B18.catalog.TEMPLATE_BY_ID, state.templateId) ? state.templateId : 'official';
     out.templateId = templateId;
     if (B18.STEP_ORDER.indexOf(state.step) >= 0) out.step = state.step;
@@ -339,6 +514,11 @@
     out.learned = cleanLearned(state.learned);
     out.onsiteConfirmed = state.onsiteConfirmed === true;
     out.onsiteNote = text(state.onsiteNote, 200);
+    out.onsiteInfo = cleanOnsiteInfo(state.onsiteInfo);
+    out.onsiteChecks = cleanOnsiteChecks(state.onsiteChecks);
+    out.onsiteMeasures = cleanOnsiteMeasures(state.onsiteMeasures);
+    out.onsiteIssues = cleanOnsiteIssues(state.onsiteIssues);
+    out.onsiteSign = cleanOnsiteSign(state.onsiteSign);
     // 非官方模板不继承 v1 旧版的现场确认状态（v1 只有官方样例字段）。
     if (templateId !== 'official' && fromVersion < 2) out.onsiteConfirmed = false;
     out.journal = cleanJournal(state.journal);
@@ -390,8 +570,74 @@
     return current;
   }
 
-  // 普通动作：step 只允许前进，现场确认后不允许回退。
-  function patch(partial) {
+  function sameState(a, b) {
+    if (a === b) return true;
+    var x = Object.assign({}, a);
+    var y = Object.assign({}, b);
+    x.updatedAt = 0;
+    y.updatedAt = 0;
+    return JSON.stringify(x) === JSON.stringify(y);
+  }
+
+  // 回退快照：变更前把当前状态深拷贝入栈；同 coalesce 键 8 秒内合并为一步（输入框连续修改不刷屏）。
+  function pushUndo(meta) {
+    var m = meta || {};
+    if (m.undo === false) return;
+    var label = text(m.label, 80) || '上一步操作';
+    var key = m.coalesce ? String(m.coalesce).slice(0, 60) : '';
+    var top = undoStack[undoStack.length - 1];
+    if (key && top && top.coalesce === key && Date.now() - top.at < UNDO_TTL) { top.at = Date.now(); return; }
+    undoStack.push({ label: label, at: Date.now(), coalesce: key, state: JSON.parse(JSON.stringify(current)) });
+    while (undoStack.length > UNDO_MAX) undoStack.shift();
+    saveUndo();
+  }
+
+  function saveUndo() {
+    try {
+      if (!undoStack.length) { window.localStorage.removeItem(UNDO_KEY); return; }
+      var raw = JSON.stringify({ stack: undoStack });
+      while (undoStack.length > 1 && raw.length > 300000) {
+        undoStack.shift();
+        raw = JSON.stringify({ stack: undoStack });
+      }
+      window.localStorage.setItem(UNDO_KEY, raw);
+    } catch (err) {
+      // 本地存储不可用 / 超限时回退栈只在内存里，不影响当前状态。
+    }
+  }
+
+  function readUndo() {
+    undoStack = [];
+    try {
+      var raw = window.localStorage.getItem(UNDO_KEY);
+      if (!raw) return;
+      var obj = JSON.parse(raw);
+      var list = obj && Array.isArray(obj.stack) ? obj.stack : [];
+      list.slice(-UNDO_MAX).forEach(function (it) {
+        if (!it || typeof it !== 'object' || !it.state || typeof it.state !== 'object') return;
+        undoStack.push({ label: text(it.label, 80) || '上一步操作', at: Number(it.at) || 0, coalesce: text(it.coalesce, 60), state: it.state });
+      });
+    } catch (err) { undoStack = []; }
+  }
+
+  function undoInfo() {
+    var top = undoStack[undoStack.length - 1];
+    return { depth: undoStack.length, label: top ? top.label : '' };
+  }
+
+  // 回退：弹栈还原整份快照（允许 step 回退、onsiteConfirmed 还原）；不做 redo。
+  function undo() {
+    if (!undoStack.length) return { ok: false, error: '没有可回退的操作。' };
+    var entry = undoStack.pop();
+    current = normalize(entry.state);
+    saveUndo();
+    save();
+    notify();
+    return { ok: true, label: entry.label, remaining: undoStack.length };
+  }
+
+  // 普通动作：step 只允许前进，现场确认后不允许回退（回退走 undo() 整份快照）。
+  function patch(partial, meta) {
     if (!partial || typeof partial !== 'object') return current;
     var next = Object.assign({}, current);
     Object.keys(partial).forEach(function (key) {
@@ -405,17 +651,23 @@
     });
     if (current.onsiteConfirmed) next.onsiteConfirmed = true;
     next.updatedAt = Date.now();
-    current = normalize(next);
+    var normalized = normalize(next);
+    if (sameState(normalized, current)) return current;
+    pushUndo(meta);
+    current = normalized;
     save();
     notify();
     return current;
   }
 
   // 切换模板/恢复官方样例：允许重置流程状态（step 可回退），由 actions 负责组装完整 next。
-  function replace(nextState) {
+  function replace(nextState, meta) {
     if (!nextState || typeof nextState !== 'object') return current;
-    var next = Object.assign({}, current, nextState, { updatedAt: Date.now(), version: 3 });
-    current = normalize(next);
+    var next = Object.assign({}, current, nextState, { updatedAt: Date.now(), version: 4 });
+    var normalized = normalize(next);
+    if (sameState(normalized, current)) return current;
+    pushUndo(meta);
+    current = normalized;
     save();
     notify();
     return current;
@@ -423,7 +675,11 @@
 
   function reset() {
     current = normalize(null);
-    try { window.localStorage.removeItem(B18.STORAGE_KEY); } catch (err) {}
+    undoStack = [];
+    try {
+      window.localStorage.removeItem(B18.STORAGE_KEY);
+      window.localStorage.removeItem(UNDO_KEY);
+    } catch (err) {}
     notify();
     return current;
   }
@@ -438,6 +694,7 @@
   }
 
   current = read();
+  readUndo();
 
-  B18.store = { get: get, patch: patch, replace: replace, reset: reset, subscribe: subscribe };
+  B18.store = { get: get, patch: patch, replace: replace, reset: reset, subscribe: subscribe, undo: undo, undoInfo: undoInfo };
 })();

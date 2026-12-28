@@ -146,6 +146,13 @@ async function goto(hash) {
   await sleep(350);
 }
 
+function localDate(offset) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
 function localTomorrow() {
   const d = new Date();
   d.setDate(d.getDate() + 1);
@@ -692,7 +699,7 @@ async function main() {
 
   // 现场核查：清单 / 实测录入 / 实时演算 / 备注 / 改写 / 还原
   await goto('#/onsite');
-  await waitFor("document.querySelectorAll('.onsite-checklist .check-row').length===5 && !!document.getElementById('onsite-repair-qty')", 'onsite v12 pending');
+  await waitFor("document.querySelectorAll('[data-onsite-checks] .onsite-check').length===8 && !!document.getElementById('onsite-repair-qty')", 'onsite v12 pending');
   ok((await evaluate('document.getElementById("onsite-repair-qty").value')) === '3', '现场：默认面积 3');
   ok((await evaluate('document.getElementById("onsite-repair-price").value')) === '40', '现场：默认单价 40');
   ok((await evaluate('document.querySelectorAll(".onsite-sketch").length')) === 2, '现场：2 张示意图（非实拍）');
@@ -975,6 +982,237 @@ async function main() {
   await sleep(250);
   await checkNoOverflow('375 v1.3 范围暂估单');
   await shot('37-mobile-scope-quote');
+  await evaluate('B18.actions.resetDemo()');
+
+  /* ================= v1.5 验收：全屏上一步 / 多步回退 + 现场核查扩展 + 施工进度扩展 ================= */
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
+  await evaluate('B18.actions.resetDemo()');
+  await goto('#/knowledge');
+  await sleep(200);
+
+  // 1) 每屏统一「上一步 / 回退」：固定 7 屏顺序，第一屏不显示上一步
+  const v15Screens = [
+    ['knowledge', '咨询', null],
+    ['scope', '范围', 'knowledge'],
+    ['design', '风格配色', 'scope'],
+    ['quote', '暂估', 'design'],
+    ['appointment', '预约', 'quote'],
+    ['onsite', '现场核查', 'appointment'],
+    ['build', '施工', 'onsite']
+  ];
+  for (const [id, label, prev] of v15Screens) {
+    await goto('#/' + id);
+    await sleep(160);
+    ok(await evaluate('!!document.querySelector(".screen [data-b18-pager]")'), 'v1.5 ' + id + ' 有统一的上一步 / 回退条');
+    if (prev) {
+      const got = await evaluate('(function(){var a=document.querySelector("[data-b18-pager] [data-pager=\\"prev\\"]");return a?{href:a.getAttribute("href"),text:a.innerText}:null;})()');
+      ok(got && got.href === '#/' + prev && got.text.indexOf('上一步') >= 0 && got.text.indexOf(label) < 0, 'v1.5 ' + id + ' 上一步指向 ' + prev, got);
+    } else {
+      ok(await evaluate('!document.querySelector("[data-b18-pager] [data-pager=\\"prev\\"]") && !!document.querySelector(".b18-pager-hint")'), 'v1.5 首页不显示上一步，显示第 1 步提示');
+    }
+    ok(await evaluate('document.querySelector("[data-b18-pager] [data-action=\\"undo\\"]").disabled === true'), 'v1.5 ' + id + ' 初始无可回退操作');
+  }
+
+  // 2) 操作后回退：按钮可用 → 点击还原 → 刷新后仍可回退
+  await goto('#/design');
+  await waitFor("document.querySelectorAll('.design-card').length===2", 'v15 design cards');
+  await click('.design-card[data-scheme="cream"]', 'v1.5 选米白');
+  await waitFor("B18.store.get().scheme==='cream'", 'v15 scheme cream');
+  ok(await evaluate('document.querySelector("[data-b18-pager] [data-action=\\"undo\\"]").disabled === false'), 'v1.5 操作后回退按钮可用');
+  ok((await evaluate('document.querySelector("[data-b18-pager] [data-action=\\"undo\\"]").innerText')).includes('回退：'), 'v1.5 回退按钮显示将回退的操作');
+  await click('[data-b18-pager] [data-action="undo"]', 'v1.5 点回退');
+  await waitFor("B18.store.get().scheme===null", 'v15 undo scheme');
+  ok((await evaluate('document.getElementById("toast").innerText')).includes('已回退'), 'v1.5 回退后提示已回退');
+  ok(await evaluate('document.querySelector("[data-b18-pager] [data-action=\\"undo\\"]").disabled === true'), 'v1.5 回退到空栈后按钮禁用');
+  await click('.design-card[data-scheme="cream"]', 'v1.5 再选一次米白');
+  await waitFor("B18.store.get().scheme==='cream'", 'v15 scheme cream again');
+  await send('Page.reload', { ignoreCache: true });
+  await waitFor("document.readyState==='complete' && !!document.querySelector('[data-b18-pager]')", 'v15 reload design');
+  await sleep(200);
+  ok(await evaluate('document.querySelector("[data-b18-pager] [data-action=\\"undo\\"]").disabled === false'), 'v1.5 刷新后回退栈仍在');
+  await click('[data-b18-pager] [data-action="undo"]', 'v1.5 刷新后回退');
+  await waitFor("B18.store.get().scheme===null", 'v15 undo after reload');
+  ok(true, 'v1.5 刷新后回退生效：scheme 回到 null');
+
+  // 3) 现场核查扩展：现场信息 / 8 行核查表 / 实测 / 待整改 / 双方确认 / 打印核查单
+  await evaluate('B18.actions.resetDemo()');
+  await goto('#/onsite');
+  await waitFor("document.querySelectorAll('[data-onsite-checks] .onsite-check').length===8", 'v15 onsite checklist');
+  ok(await evaluate('!!document.querySelector("[data-onsite-info]")'), 'v1.5 现场：现场信息卡（日期 / 天气 / 人员 / 可施工日期）');
+  ok(await evaluate('!!document.querySelector("#onsite-date") && !!document.querySelector("#onsite-weather") && !!document.querySelector("#onsite-people") && !!document.querySelector("#onsite-start-date")'), 'v1.5 现场：4 个现场信息字段');
+  ok((await evaluate('document.querySelectorAll("[data-onsite-checks] .onsite-check .check-opt").length')) === 32, 'v1.5 现场：8 行 × 4 个结论按钮');
+  await setValue('#onsite-date', '2026-12-28');
+  await setValue('#onsite-weather', 'sunny');
+  await setValue('#onsite-people', '王女士、李工');
+  await setValue('#onsite-start-date', '2027-01-04');
+  await waitFor("B18.store.get().onsiteInfo.weather==='sunny' && B18.store.get().onsiteInfo.startDate==='2027-01-04' && B18.store.get().onsiteInfo.people==='王女士、李工'", 'v15 onsite info saved');
+  ok((await evaluate('document.getElementById("onsite-weather").value')) === 'sunny', 'v1.5 现场：天气回显 sunny');
+
+  await click('[data-check-id="paint"] [data-check-status="ok"]', 'v1.5 现场：墙面涂刷记「正常」');
+  await waitFor("B18.store.get().onsiteChecks && B18.store.get().onsiteChecks.paint && B18.store.get().onsiteChecks.paint.status==='ok'", 'v15 check paint ok');
+  ok(await evaluate('document.querySelector("[data-check-id=\\"paint\\"] [data-check-status=\\"ok\\"]").classList.contains("is-active")'), 'v1.5 现场：核查结论按钮高亮');
+  await click('[data-check-id="door"] [data-check-status="fix"]', 'v1.5 现场：入户门记「需处理」');
+  await waitFor("B18.store.get().onsiteChecks.door && B18.store.get().onsiteChecks.door.status==='fix'", 'v15 check door fix');
+  await setValue('[data-check-note="door"]', '门套松动');
+  await waitFor("B18.store.get().onsiteChecks.door.note==='门套松动'", 'v15 check note');
+  ok((await evaluate('document.querySelector("[data-onsite-checks] .onsite-block-head .b18-badge").innerText')).includes('2 / 8'), 'v1.5 现场：已记录 2 / 8 项');
+
+  await setValue('#measure-name', '踢脚线长度');
+  await setValue('#measure-qty', '12.5');
+  await setValue('#measure-unit', '米');
+  await setValue('#measure-note', '客厅与走廊');
+  await click('[data-action="add-measure"]', 'v1.5 现场：添加实测');
+  await waitFor("B18.store.get().onsiteMeasures.length===1", 'v15 measure added');
+  ok((await evaluate('document.querySelector("[data-onsite-measures] .measure-row").innerText')).includes('12.5 米'), 'v1.5 现场：实测行显示 12.5 米');
+
+  await setValue('#issue-title', '窗边基层受潮');
+  await setValue('#issue-place', '客厅窗边');
+  await setValue('#issue-level', 'important');
+  await setValue('#issue-note', '铲到基层后重做');
+  await click('[data-action="add-issue"]', 'v1.5 现场：记录待整改问题');
+  await waitFor("B18.store.get().onsiteIssues.length===1", 'v15 issue added');
+  ok((await evaluate('document.querySelector("[data-onsite-issues] .issue-row").innerText')).includes('窗边基层受潮'), 'v1.5 现场：待整改列表显示问题');
+  await click('[data-onsite-issues] [data-issue-toggle]', 'v1.5 现场：标记已整改');
+  await waitFor("B18.store.get().onsiteIssues[0].status==='fixed'", 'v15 issue fixed');
+  await click('[data-onsite-issues] [data-issue-toggle]', 'v1.5 现场：重新打开');
+  await waitFor("B18.store.get().onsiteIssues[0].status==='open'", 'v15 issue reopened');
+
+  await setValue('#sign-owner', '王女士');
+  await setValue('#sign-inspector', '李工');
+  await evaluate('document.getElementById("sign-agreed").click()');
+  await waitFor("B18.store.get().onsiteSign.agreed===true && B18.store.get().onsiteSign.owner==='王女士' && B18.store.get().onsiteSign.inspector==='李工'", 'v15 sign saved');
+  ok((await evaluate('document.querySelector("[data-onsite-sign] .onsite-block-head .b18-badge").innerText')).includes('已确认'), 'v1.5 现场：双方确认徽标已确认');
+  ok(await evaluate('!!document.querySelector("[data-print-onsite]") && !!document.querySelector("[data-onsite-report]")'), 'v1.5 现场：可打印核查单存在');
+  const onsitePdf = await send('Page.printToPDF', { printBackground: true });
+  ok(!!(onsitePdf && onsitePdf.data && onsitePdf.data.length > 10000), 'v1.5 现场：核查单可打印（printToPDF 成功）');
+  await shot('40-v15-onsite');
+
+  // 现场确认 → 施工单默认计划起点 = 可施工日期；实测 / 待整改保留
+  await evaluate("(function(){B18.actions.selectScheme('cream');B18.actions.generateEstimate();B18.actions.bookAppointment({date:'2026-12-29',slot:'上午 9:00–12:00',address:'昆明市五华区演示路 18 号（演示）',contact:'王女士（演示）',note:''});})()");
+  await goto('#/onsite');
+  await waitFor("!!document.querySelector('[data-action=\"confirm-onsite\"]')", 'v15 onsite confirm ready');
+  ok((await evaluate('document.querySelectorAll("[data-onsite-checks] .onsite-check.is-set").length')) === 2, 'v1.5 现场：核查结论在确认前保留');
+  await click('[data-action="confirm-onsite"]', 'v1.5 现场：确认');
+  await waitFor("B18.store.get().onsiteConfirmed===true && !!B18.store.get().build", 'v15 onsite confirmed');
+  ok((await evaluate('B18.store.get().build.nodes[0].planStart')) === '2027-01-04', 'v1.5 现场：可施工日期决定施工单默认计划起点');
+  ok((await evaluate('B18.store.get().onsiteMeasures.length')) === 1 && (await evaluate('B18.store.get().onsiteIssues.length')) === 1, 'v1.5 现场：确认后实测与待整改保留');
+  ok((await evaluate('document.querySelectorAll(".onsite-check-list--mini .check-row.is-done").length')) === 2, 'v1.5 现场：确认页仍显示 2 项已确认');
+  await shot('40b-v15-onsite-confirmed');
+
+  // 4) 施工进度扩展：采购进场 → 开工 → 甘特 / S 曲线 / 进度填报 / 计划日期 / 日报 / 材料 / 成本 / 验收
+  await evaluate("['mat-paint','mat-repair'].forEach(function(id){B18.actions.orderPurchase(id);B18.actions.receivePurchase(id);B18.actions.acceptPurchase(id);})");
+  await goto('#/build');
+  await waitFor("document.querySelectorAll('[data-build-tab]').length===3 && !!document.querySelector('.build-page')", 'v15 build rendered');
+  ok((await evaluate(`B18.store.get().build.purchase.filter(function(p){return p.status==='accepted';}).length`)) === 2, 'v1.5 施工：2 项采购已验收入场');
+  await click('[data-build-tab="nodes"]', 'v1.5 施工：节点页签');
+  await waitFor("document.querySelectorAll('[data-node]').length===3", 'v15 build nodes');
+  await click('[data-node-start="protect"]', 'v1.5 施工：成品保护开工');
+  await waitFor("B18.store.get().build.nodes[0].status==='doing'", 'v15 protect doing');
+  await click('[data-build-tab="progress"]', 'v1.5 施工：进度页签');
+  await waitFor("!!document.querySelector('[data-build-now]') && document.querySelectorAll('.gantt-row[data-gantt-node]').length===3", 'v15 progress rendered');
+  ok(await evaluate('!!document.querySelector(".curve-svg polyline.curve-plan")'), 'v1.5 施工：S 曲线有 SVG 计划线');
+  ok((await evaluate('document.querySelectorAll(".gantt-row[data-gantt-node] .gantt-plan").length')) === 3, 'v1.5 施工：甘特图 3 个计划条');
+  ok((await evaluate('document.querySelectorAll(".gantt-row[data-gantt-node] .gantt-actual").length')) === 1, 'v1.5 施工：开工节点有实际条');
+  ok((await evaluate('document.querySelectorAll("[data-plan-start]").length')) === 3 && (await evaluate('document.querySelectorAll("[data-plan-end]").length')) === 3, 'v1.5 施工：3 个节点都有计划开始 / 完成日期输入');
+  ok((await evaluate('document.querySelector("[data-build-now]").innerText')).includes('成品保护'), 'v1.5 施工：当前阶段显示成品保护');
+  ok((await evaluate('document.querySelector("[data-build-curve]").innerText')).includes('计划'), 'v1.5 施工：S 曲线文案显示实际 / 计划对比');
+  ok((await evaluate('document.querySelector("[data-build-issues] .issue-row") !== null')), 'v1.5 施工：进度页签列出现场待整改');
+
+  await setValue('#progress-pct', '60');
+  await setValue('#progress-note', '成品保护铺设完成');
+  await click('[data-action="report-progress"]', 'v1.5 施工：填报节点进度 60%');
+  await waitFor("B18.store.get().build.nodes[0].progress===60", 'v15 progress 60');
+  await waitFor("document.querySelector('[data-build-pct]').innerText.indexOf('20%')>=0", 'v15 pct 20');
+  ok((await evaluate('document.querySelectorAll(".progress-log li").length')) >= 2, 'v1.5 施工：进度记录列出开工与填报');
+  ok((await evaluate('document.querySelector("[data-build-now]").innerText')).includes('60%'), 'v1.5 施工：当前阶段显示 60%');
+  ok((await evaluate('document.querySelector(\'.gantt-row[data-gantt-node="protect"] .gantt-actual i\').style.width')) === '60%', 'v1.5 施工：甘特实际条按节点进度填充 60%');
+
+  await setValue('[data-plan-start="paint"]', localDate(2));
+  await waitFor("B18.store.get().build.nodes[1].planStart === " + JSON.stringify(localDate(2)), 'v15 plan start changed');
+  await setValue('[data-plan-end="paint"]', localDate(6));
+  await waitFor("B18.store.get().build.nodes[1].planEnd === " + JSON.stringify(localDate(6)), 'v15 plan end changed');
+  ok((await evaluate('B18.store.get().build.nodes[1].planStart')) !== (await evaluate('B18.store.get().build.nodes[0].planStart')), 'v1.5 施工：计划日期可改并写回施工单');
+
+  await setValue('#report-trade', '油漆工');
+  await setValue('#report-workers', '2');
+  await setValue('#report-equipment', '1');
+  await setValue('#report-work', '成品保护铺设完成');
+  await setValue('#report-issue', '无');
+  await click('[data-action="add-report"]', 'v1.5 施工：保存施工日报');
+  await waitFor("B18.store.get().build.reports.length===1", 'v15 daily report');
+  ok((await evaluate('document.querySelectorAll(".report-list li").length')) === 1, 'v1.5 施工：日报列表 1 条');
+  ok((await evaluate('B18.quote.build.view(B18.store.get()).cost.laborDays')) === 2, 'v1.5 施工：日报累计 2 工日');
+
+  await setValue('#use-qty', '12');
+  await click('[data-action="add-use"]', 'v1.5 施工：登记材料消耗 12');
+  await waitFor("B18.store.get().build.materialUses.length===1", 'v15 material use');
+  ok((await evaluate('B18.quote.build.view(B18.store.get()).materialSummary[0].used')) === 12, 'v1.5 施工：材料已消耗 12');
+  ok((await evaluate('document.querySelector("[data-material-row=\\"mat-paint\\"]").innerText')).includes('12 平方米'), 'v1.5 施工：材料消耗表显示已消耗 12 平方米');
+
+  await setValue('#rate-labor', '300');
+  await setValue('#rate-equipment', '200');
+  await setValue('[data-rate-material="mat-paint"]', '50');
+  await click('[data-action="save-rates"]', 'v1.5 施工：保存人材机单价');
+  await waitFor("B18.store.get().build.rates.labor===300 && B18.store.get().build.rates.equipment===200", 'v15 rates saved');
+  ok((await evaluate('B18.store.get().build.rates.material["mat-paint"]')) === 50, 'v1.5 施工：材料单价写入');
+  const costTxt = await evaluate('document.querySelector("[data-build-cost]").innerText');
+  ok(costTxt.includes('1,400') && costTxt.includes('130%'), 'v1.5 施工：成本 2×300 + 1×200 + 12×50 = 1,400，占预算 130%', costTxt);
+
+  await click('[data-build-tab="nodes"]', 'v1.5 施工：回到节点页签');
+  await waitFor("!!document.querySelector('[data-node-finish=\"protect\"]')", 'v15 protect finish btn');
+  await click('[data-node-finish="protect"]', 'v1.5 施工：完成成品保护');
+  await waitFor("B18.store.get().build.nodes[0].status==='done'", 'v15 protect done');
+  await click('[data-node-start="paint"]', 'v1.5 施工：墙面施工开工');
+  await waitFor("B18.store.get().build.nodes[1].status==='doing'", 'v15 paint doing');
+  await click('[data-node-finish="paint"]', 'v1.5 施工：完成墙面施工');
+  await waitFor("B18.store.get().build.nodes[1].status==='done'", 'v15 paint done');
+  await click('[data-node-start="final"]', 'v1.5 施工：竣工验收开工');
+  await waitFor("B18.store.get().build.nodes[2].status==='doing'", 'v15 final doing');
+  await click('[data-node-finish="final"]', 'v1.5 施工：完成竣工验收');
+  await waitFor("B18.store.get().build.finishedAt>0", 'v15 finished');
+  await click('[data-build-tab="progress"]', 'v1.5 施工：进度页签（完工）');
+  await waitFor("!!document.querySelector('#accept-by')", 'v15 accept form');
+  ok((await evaluate('document.querySelector("[data-build-now]").innerText')).includes('全部节点已完成'), 'v1.5 施工：当前阶段显示全部节点已完成');
+
+  await click('[data-build-issues] [data-issue-toggle]', 'v1.5 施工：标记现场问题已整改');
+  await waitFor("B18.store.get().onsiteIssues[0].status==='fixed'", 'v15 build issue fixed');
+  ok((await evaluate('document.querySelector("[data-build-issues] .issue-row").innerText')).includes('已整改'), 'v1.5 施工：进度页签的待整改状态同步');
+
+  await setValue('#accept-by', '王女士');
+  await setValue('#accept-note', '现场验收通过');
+  await click('[data-action="accept-build"]', 'v1.5 施工：登记竣工验收');
+  await waitFor("B18.store.get().build.acceptedAt>0", 'v15 accepted');
+  ok((await evaluate('document.querySelector("[data-build-accept]").innerText')).includes('已验收'), 'v1.5 施工：显示已验收');
+  ok((await evaluate('document.querySelector("[data-build-accept]").innerText')).includes('王女士'), 'v1.5 施工：显示验收人');
+
+  // 回退竣工验收
+  await click('[data-b18-pager] [data-action="undo"]', 'v1.5 施工：回退竣工验收');
+  await waitFor("B18.store.get().build.acceptedAt===0", 'v15 undo accept');
+  ok(await evaluate('!!document.querySelector("#accept-by")'), 'v1.5 施工：回退后验收表单恢复');
+
+  // 刷新后进度数据保留
+  await send('Page.reload', { ignoreCache: true });
+  await waitFor("document.readyState==='complete' && !!document.querySelector('.build-page')", 'v15 reload build');
+  await click('[data-build-tab="progress"]', 'v1.5 施工：刷新后进度页签');
+  await waitFor("!!document.querySelector('.gantt-row[data-gantt-node]') && document.querySelectorAll('.progress-log li').length>=3", 'v15 progress after reload');
+  ok((await evaluate('B18.store.get().build.nodes[1].planStart')) === localDate(2), 'v1.5 施工：刷新后计划日期保留');
+  ok((await evaluate('B18.store.get().build.materialUses.length')) === 1, 'v1.5 施工：刷新后材料消耗保留');
+  ok((await evaluate('B18.store.get().build.reports.length')) === 1, 'v1.5 施工：刷新后施工日报保留');
+  ok((await evaluate('B18.store.get().build.rates.labor')) === 300, 'v1.5 施工：刷新后单价保留');
+  ok((await evaluate('document.querySelector("[data-build-curve]").innerText')).includes('实际'), 'v1.5 施工：刷新后 S 曲线仍渲染');
+  await shot('41-v15-build-progress');
+
+  // 375 视图：v1.5 新增的进度页签与现场核查无横向溢出
+  await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
+  await sleep(250);
+  await checkNoOverflow('375 v1.5 施工进度');
+  await shot('42-v15-build-progress-mobile');
+  await goto('#/onsite');
+  await waitFor("document.querySelectorAll('[data-onsite-checks] .onsite-check').length===8", 'v15 mobile onsite');
+  await sleep(200);
+  await checkNoOverflow('375 v1.5 现场核查');
+  await shot('43-v15-onsite-mobile');
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1100, deviceScaleFactor: 1, mobile: false });
   await evaluate('B18.actions.resetDemo()');
 
   ok(externalRequests.length === 0, '无外部网络请求', externalRequests);

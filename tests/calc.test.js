@@ -103,7 +103,7 @@ test('模拟数据保留组委会 7 条原始记录', () => {
 
 test('初始状态与官方初始暂估：960 元，3 项待核查，无扩展', () => {
   const s = B18.store.get();
-  eq(s.version, 3);
+  eq(s.version, 4);
   eq(s.templateId, 'official');
   eq(s.step, 'inquiry');
   eq(s.scheme, null);
@@ -272,15 +272,17 @@ test('step 只前进不回退，现场确认不回退', () => {
   eq(B18.quote.totals(B18.store.get()).total, 1080);
 });
 
-test('未知字段不进入状态；version=2；subscribe 可取消', () => {
+test('未知字段不进入状态；version=4；无变化的 patch 不通知；subscribe 可取消', () => {
   let calls = 0;
   const off = B18.store.subscribe(() => { calls += 1; });
   B18.store.patch({ evil: 'x', extra: 1 });
-  eq(calls, 1);
+  eq(calls, 0, '只含未知字段的 patch：清洗后状态不变，不通知');
   ok(!('evil' in B18.store.get()) && !('extra' in B18.store.get()));
-  eq(B18.store.get().version, 3);
-  off();
+  eq(B18.store.get().version, 4);
   B18.store.patch({ scheme: 'grey' });
+  eq(calls, 1);
+  off();
+  B18.store.patch({ scheme: 'cream' });
   eq(calls, 1);
 });
 
@@ -471,7 +473,7 @@ test('v1 旧状态迁移到 v2 官方样例，不丢已选配色与现场状态'
   };
   const B = boot(makeStorage({ [key]: JSON.stringify(seed) }));
   const s = B.store.get();
-  eq(s.version, 3); eq(s.templateId, 'official'); eq(s.scheme, 'grey');
+  eq(s.version, 4); eq(s.templateId, 'official'); eq(s.scheme, 'grey');
   eq(s.onsiteConfirmed, true); eq(s.customItems.length, 0); eq(s.history.length, 0);
   eq(B.quote.totals(s).officialTotal, 1080);
   deep(s.compareColors, ['cream', 'grey']);
@@ -784,7 +786,7 @@ test('新增字段的存储清洗：脏数据不污染状态', () => {
   deep(s.learned, [1, 2]);
   deep(s.favorites, ['cream']);
   deep(s.apptPrep, ['floor']);
-  eq(s.version, 3);
+  eq(s.version, 4);
   eq(s.order, null, '非法订单号被丢弃');
   eq(s.build, null, '没有合法节点的施工单被丢弃');
   eq(s.procurement, undefined);
@@ -866,10 +868,10 @@ test('v1.4 七屏顺序：咨询 → 范围 → 风格配色 → 暂估 → 预�
   eq(B18.SCREEN_LIST[2].title, '风格与配色');
   deep(B18.STEP_ORDER, ['inquiry', 'scope', 'design', 'estimate', 'appointment', 'onsite', 'updated']);
   eq(B18.STEP_LABELS.scope, '已定范围');
-  eq(B18.version, '1.4.0');
+  eq(B18.version, '1.5.0');
   eq(B18.SCREEN_LIST[6].label, '施工');
   eq(B18.STEP_LABELS.updated, '已进施工');
-  eq(B18.DEFAULT_STATE.version, 3);
+  eq(B18.DEFAULT_STATE.version, 4);
   eq(B18.DEFAULT_STATE.order, null);
   eq(B18.DEFAULT_STATE.build, null);
   ok(!('progress' in B18.DEFAULT_STATE) && !('procurement' in B18.DEFAULT_STATE), '旧 progress / procurement 字段已移除');
@@ -1331,7 +1333,7 @@ test('v1.4 存储清洗：订单与施工单按白名单重建，未知节点 / 
   };
   const B3 = boot(makeStorage({ [key]: JSON.stringify(seed) }));
   const s3 = B3.store.get();
-  eq(s3.version, 3);
+  eq(s3.version, 4);
   eq(s3.order.code, 'DD-20261227-0042');
   eq(s3.order.total, 1080);
   eq(s3.build.orderCode, 'DD-20261227-0042');
@@ -1343,6 +1345,632 @@ test('v1.4 存储清洗：订单与施工单按白名单重建，未知节点 / 
   const B4 = boot(makeStorage({ [key]: JSON.stringify({ version: 2, onsiteConfirmed: false, scheme: 'cream', progress: [] }) }));
   eq(B4.store.get().order, null);
   eq(B4.store.get().build, null);
+});
+
+/* ================= v1.5：全屏上一步 / 多步回退 + 现场核查扩展 + 施工进度扩展 ================= */
+
+test('v1.5 版本与默认状态：version=4，新增现场核查与施工进度扩展字段', () => {
+  eq(B18.version, '1.5.0');
+  eq(B18.DEFAULT_STATE.version, 4);
+  const s = B18.store.get();
+  eq(s.version, 4);
+  deep(s.onsiteInfo, { date: '', weather: '', people: '', startDate: '' });
+  deep(s.onsiteChecks, {});
+  deep(s.onsiteMeasures, []);
+  deep(s.onsiteIssues, []);
+  deep(s.onsiteSign, { owner: '', inspector: '', agreed: false });
+  eq(B18.catalog.ONSITE_CHECKS.length, 8);
+  eq(B18.catalog.ONSITE_CHECKS.filter((c) => c.officialOnly).length, 4);
+  deep(B18.catalog.ONSITE_CHECKS.map((c) => c.id), ['paint', 'repair', 'edge', 'floor', 'door', 'window', 'plumbing', 'electric']);
+  eq(B18.catalog.ONSITE_CHECK_STATUS.length, 4);
+  eq(B18.catalog.ONSITE_WEATHER.length, 6);
+  eq(B18.catalog.REPORT_WEATHER.length, 5);
+  eq(B18.catalog.ISSUE_LEVELS.length, 3);
+  deep(['protect', 'mep', 'redo', 'masonry', 'paint', 'install', 'final'].map((id) => B18.catalog.BUILD_NODES[id].days), [1, 4, 4, 3, 3, 2, 1]);
+});
+
+test('v1.5 回退：空栈报错、操作后深度增加、撤销还原状态', () => {
+  eq(B18.store.undoInfo().depth, 0);
+  eq(B18.store.undoInfo().label, '');
+  const none = B18.actions.undo();
+  eq(none.ok, false);
+  ok(/没有可回退/.test(none.error));
+  eq(B18.actions.selectScheme('cream').ok, true);
+  eq(B18.store.undoInfo().depth, 1);
+  ok(B18.store.undoInfo().label.length > 0);
+  const r = B18.actions.undo();
+  eq(r.ok, true);
+  eq(r.remaining, 0);
+  eq(B18.store.get().scheme, null);
+  eq(B18.store.get().step, 'inquiry');
+  eq(B18.store.undoInfo().depth, 0);
+  eq(B18.actions.undo().ok, false);
+});
+
+test('v1.5 回退：同键 8 秒内合并为一步，不同键分开', () => {
+  B18.actions.setOnsiteInfo({ people: '甲' });
+  eq(B18.store.undoInfo().depth, 1);
+  B18.actions.setOnsiteInfo({ people: '乙' });
+  B18.actions.setOnsiteInfo({ people: '丙' });
+  eq(B18.store.undoInfo().depth, 1, '同一字段连续修改合并为一步');
+  eq(B18.store.undoInfo().label, '现场信息：在场人员');
+  B18.actions.setOnsiteInfo({ weather: 'sunny' });
+  eq(B18.store.undoInfo().depth, 2, '不同字段另起一步');
+  B18.actions.setOnsiteCheck('paint', { status: 'ok' });
+  B18.actions.setOnsiteCheck('paint', { note: '起皮' });
+  eq(B18.store.undoInfo().depth, 3, '同一核查项连续修改合并为一步');
+  eq(B18.store.undoInfo().label, '核查结论：墙面涂刷 → 正常', '合并时沿用该步第一次的标签');
+  B18.actions.undo();
+  eq(B18.store.get().onsiteChecks.paint, undefined, '一次撤销回到该核查项修改前');
+  B18.actions.undo();
+  eq(B18.store.get().onsiteInfo.weather, '');
+  eq(B18.store.get().onsiteInfo.people, '丙');
+  B18.actions.undo();
+  eq(B18.store.get().onsiteInfo.people, '', '一次撤销回到首次修改前');
+  eq(B18.store.undoInfo().depth, 0);
+});
+
+test('v1.5 回退：最多保留 20 步', () => {
+  for (let i = 0; i < 25; i++) {
+    if (i % 2 === 0) eq(B18.actions.setOnsiteInfo({ people: 'p' + i }).ok, true);
+    else eq(B18.actions.setOnsiteInfo({ weather: ['sunny', 'cloudy', 'rain'][i % 3] }).ok, true);
+  }
+  eq(B18.store.undoInfo().depth, 20, '超过 20 步时丢弃最早的快照');
+  let n = 0;
+  while (B18.actions.undo().ok) n++;
+  eq(n, 20);
+  eq(B18.store.undoInfo().depth, 0);
+  eq(B18.actions.undo().ok, false);
+});
+
+test('v1.5 回退：刷新（重新启动）后回退栈保留；reset 清空', () => {
+  const st = makeStorage();
+  const A = boot(st);
+  A.actions.selectScheme('cream');
+  eq(A.store.undoInfo().depth, 1);
+  ok(st.getItem(key + '.undo') != null, '回退栈写入独立存储键');
+  const B = boot(st);
+  eq(B.store.get().scheme, 'cream');
+  eq(B.store.undoInfo().depth, 1);
+  eq(B.actions.undo().ok, true);
+  eq(B.store.get().scheme, null);
+  eq(B.store.undoInfo().depth, 0);
+  eq(st.getItem(key + '.undo'), null, '栈空后移除存储键');
+  const st2 = makeStorage();
+  const C = boot(st2);
+  C.actions.selectScheme('grey');
+  eq(C.store.undoInfo().depth, 1);
+  C.actions.resetDemo();
+  eq(C.store.undoInfo().depth, 0);
+  eq(st2.getItem(key + '.undo'), null);
+  eq(C.store.get().scheme, null);
+});
+
+test('v1.5 回退：现场确认、应用范围、切换方案都能整步回退', () => {
+  officialReady();
+  eq(B18.actions.confirmOnsite().ok, true);
+  let s = B18.store.get();
+  eq(s.onsiteConfirmed, true);
+  ok(s.build);
+  ok(s.order);
+  eq(s.step, 'updated');
+  let r = B18.actions.undo();
+  eq(r.ok, true);
+  s = B18.store.get();
+  eq(s.onsiteConfirmed, false);
+  eq(s.build, null);
+  eq(s.order, null);
+  eq(s.step, 'appointment', 'step 随快照一起回退');
+  eq(B18.actions.confirmOnsite().ok, true, '回退后可重新现场确认');
+  ok(B18.store.get().build);
+
+  B18.actions.resetDemo();
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'standard', pack: 'half' }).ok);
+  s = B18.store.get();
+  ok(s.scope && s.customItems.length > 0);
+  r = B18.actions.undo();
+  eq(r.ok, true);
+  s = B18.store.get();
+  eq(s.scope, null);
+  eq(s.customItems.length, 0);
+  eq(s.templateId, 'official');
+
+  B18.actions.selectScheme('cream');
+  const tpl = B18.catalog.TEMPLATES.find((t) => !t.isOfficial && !t.hidden).id;
+  eq(B18.actions.switchTemplate(tpl).ok, true);
+  s = B18.store.get();
+  eq(s.templateId, tpl);
+  eq(s.step, 'design');
+  r = B18.actions.undo();
+  eq(r.ok, true);
+  s = B18.store.get();
+  eq(s.templateId, 'official');
+  eq(s.scheme, 'cream');
+});
+
+test('v1.5 现场核查：现场信息 / 核查表 / 实测 / 待整改 / 双方确认 校验', () => {
+  eq(B18.actions.setOnsiteInfo({ date: '2026-12-28', weather: 'sunny', people: '  王女士  ', startDate: '2027-01-04' }).ok, true);
+  let s = B18.store.get();
+  deep(s.onsiteInfo, { date: '2026-12-28', weather: 'sunny', people: '王女士', startDate: '2027-01-04' });
+  eq(B18.actions.setOnsiteInfo({ date: '2026-02-30' }).ok, false, '非法日期被拒绝');
+  eq(B18.actions.setOnsiteInfo({ startDate: '2027-13-01' }).ok, false);
+  eq(B18.actions.setOnsiteInfo({ weather: 'hail' }).ok, false);
+  eq(B18.store.get().onsiteInfo.date, '2026-12-28', '被拒绝的输入不写状态');
+  eq(B18.actions.setOnsiteInfo({ people: 'x'.repeat(60) }).ok, true);
+  eq(B18.store.get().onsiteInfo.people.length, 40, '在场人员截断 40 字');
+
+  eq(B18.actions.setOnsiteCheck('paint', { status: 'ok', note: ' 墙面干燥 ' }).ok, true);
+  eq(B18.actions.setOnsiteCheck('door', { status: 'fix' }).ok, true);
+  s = B18.store.get();
+  deep(s.onsiteChecks.paint, { status: 'ok', note: '墙面干燥' });
+  deep(s.onsiteChecks.door, { status: 'fix', note: '' });
+  eq(B18.actions.setOnsiteCheck('nope', { status: 'ok' }).ok, false);
+  eq(B18.actions.setOnsiteCheck('paint', { status: 'bad' }).ok, false);
+  eq(B18.actions.setOnsiteCheck('paint', { status: '', note: '' }).ok, true);
+  eq(B18.store.get().onsiteChecks.paint, undefined, '结论与备注都清空后移除该核查项');
+
+  eq(B18.actions.addSiteMeasure({ name: ' 墙面 ', qty: '32.456', unit: '平方米', note: ' 距地 1.2m ' }).ok, true);
+  eq(B18.actions.addSiteMeasure({ name: '门洞', qty: 2, unit: '光年' }).ok, true);
+  s = B18.store.get();
+  eq(s.onsiteMeasures.length, 2);
+  eq(s.onsiteMeasures[0].name, '墙面');
+  eq(s.onsiteMeasures[0].qty, 32.46);
+  eq(s.onsiteMeasures[0].note, '距地 1.2m');
+  eq(s.onsiteMeasures[1].unit, '项', '未知单位回落为「项」');
+  ok(/^om-/.test(s.onsiteMeasures[0].id));
+  eq(B18.actions.addSiteMeasure({ name: '', qty: 1 }).ok, false);
+  eq(B18.actions.addSiteMeasure({ name: 'x', qty: 0 }).ok, false);
+  eq(B18.actions.addSiteMeasure({ name: 'x', qty: 'abc' }).ok, false);
+  eq(B18.actions.removeSiteMeasure(s.onsiteMeasures[0].id).ok, true);
+  eq(B18.store.get().onsiteMeasures.length, 1);
+  eq(B18.actions.removeSiteMeasure('nope').ok, false);
+
+  eq(B18.actions.addSiteIssue({ title: ' 窗边起皮 ', place: '客厅', level: 'urgent', note: '铲到基层' }).ok, true);
+  eq(B18.actions.addSiteIssue({ title: '地漏返味', level: 'weird' }).ok, true);
+  s = B18.store.get();
+  eq(s.onsiteIssues.length, 2);
+  eq(s.onsiteIssues[0].title, '窗边起皮');
+  eq(s.onsiteIssues[0].level, 'urgent');
+  eq(s.onsiteIssues[0].status, 'open');
+  eq(s.onsiteIssues[1].level, 'normal', '未知等级回落为一般');
+  eq(B18.actions.addSiteIssue({ title: '' }).ok, false);
+  const iid = s.onsiteIssues[0].id;
+  eq(B18.actions.setSiteIssueStatus(iid, 'fixed').ok, true);
+  ok(B18.store.get().onsiteIssues[0].fixedAt > 0);
+  eq(B18.actions.setSiteIssueStatus(iid, 'done').ok, false);
+  eq(B18.actions.setSiteIssueStatus(iid, 'open').ok, true);
+  eq(B18.store.get().onsiteIssues[0].fixedAt, 0);
+  eq(B18.actions.setSiteIssueStatus('nope', 'fixed').ok, false);
+  eq(B18.actions.removeSiteIssue(iid).ok, true);
+  eq(B18.store.get().onsiteIssues.length, 1);
+
+  eq(B18.actions.setOnsiteSign({ owner: ' 王女士 ', inspector: '李工', agreed: 'yes' }).ok, true);
+  s = B18.store.get();
+  deep(s.onsiteSign, { owner: '王女士', inspector: '李工', agreed: false }, 'agreed 只认布尔 true');
+  eq(B18.actions.setOnsiteSign({ agreed: true }).ok, true);
+  eq(B18.store.get().onsiteSign.agreed, true);
+});
+
+test('v1.5 现场核查：实测 ≤12 条、待整改 ≤10 条', () => {
+  for (let i = 0; i < 12; i++) eq(B18.actions.addSiteMeasure({ name: '项' + i, qty: 1, unit: '项' }).ok, true);
+  const over = B18.actions.addSiteMeasure({ name: '多一条', qty: 1, unit: '项' });
+  eq(over.ok, false);
+  ok(/12/.test(over.error));
+  eq(B18.store.get().onsiteMeasures.length, 12);
+  for (let i = 0; i < 10; i++) eq(B18.actions.addSiteIssue({ title: '问题' + i }).ok, true);
+  const over2 = B18.actions.addSiteIssue({ title: '多一条' });
+  eq(over2.ok, false);
+  ok(/10/.test(over2.error));
+  eq(B18.store.get().onsiteIssues.length, 10);
+  eq(B18.actions.removeSiteIssue(B18.store.get().onsiteIssues[0].id).ok, true);
+  eq(B18.actions.addSiteIssue({ title: '腾出位置' }).ok, true, '删除后可再添加');
+});
+
+test('v1.5 现场核查：切范围清空扩展；现场确认后保留并决定默认计划起点', () => {
+  B18.actions.setOnsiteInfo({ people: '王女士', startDate: '2027-01-04' });
+  B18.actions.setOnsiteCheck('paint', { status: 'ok' });
+  B18.actions.addSiteMeasure({ name: '墙面', qty: 32, unit: '平方米' });
+  B18.actions.addSiteIssue({ title: '窗边起皮', level: 'important' });
+  B18.actions.setOnsiteSign({ owner: '王女士', agreed: true });
+  ok(B18.actions.applyScope({ kind: 'whole', level: 'standard', pack: 'half' }).ok);
+  let s = B18.store.get();
+  deep(s.onsiteInfo, { date: '', weather: '', people: '', startDate: '' });
+  deep(s.onsiteChecks, {});
+  eq(s.onsiteMeasures.length, 0);
+  eq(s.onsiteIssues.length, 0);
+  deep(s.onsiteSign, { owner: '', inspector: '', agreed: false });
+
+  B18.actions.resetDemo();
+  B18.actions.setOnsiteInfo({ people: '王女士', startDate: '2027-01-04' });
+  B18.actions.setOnsiteCheck('paint', { status: 'ok' });
+  B18.actions.addSiteMeasure({ name: '墙面', qty: 32, unit: '平方米' });
+  B18.actions.addSiteIssue({ title: '窗边起皮', level: 'important' });
+  B18.actions.setOnsiteSign({ owner: '王女士', agreed: true });
+  officialReady();
+  eq(B18.actions.confirmOnsite().ok, true);
+  s = B18.store.get();
+  eq(s.onsiteInfo.people, '王女士');
+  eq(s.onsiteInfo.startDate, '2027-01-04');
+  eq(s.onsiteChecks.paint.status, 'ok');
+  eq(s.onsiteMeasures.length, 1);
+  eq(s.onsiteIssues.length, 1);
+  eq(s.onsiteSign.agreed, true);
+  eq(s.build.nodes[0].planStart, '2027-01-04', '默认计划起点 = 可施工日期');
+  deep(s.build.nodes.map((n) => n.planEnd), ['2027-01-04', '2027-01-07', '2027-01-08']);
+});
+
+test('v1.5 施工计划：默认按目录工期顺延；调整日期逐项校验', () => {
+  officialReady();
+  eq(B18.actions.confirmOnsite().ok, true);
+  const today = B18.quote.build.ymd();
+  const add = B18.quote.build.addDays;
+  let s = B18.store.get();
+  deep(s.build.nodes.map((n) => n.planStart), [today, add(today, 1), add(today, 4)]);
+  deep(s.build.nodes.map((n) => n.planEnd), [today, add(today, 3), add(today, 4)]);
+  ok(s.build.nodes.every((n) => n.progress === 0));
+  deep(s.build.progressEntries, []);
+  deep(s.build.reports, []);
+  deep(s.build.materialUses, []);
+  eq(s.build.rates.labor, null);
+  eq(s.build.rates.equipment, null);
+  deep(s.build.rates.material, {});
+  eq(s.build.acceptedAt, 0);
+  let v = B18.quote.build.view(s);
+  eq(v.nodes[0].planDays, 1);
+  eq(v.nodes[1].planDays, 3);
+  eq(v.nodes[2].planDays, 1);
+
+  eq(B18.actions.setNodePlan('paint', add(today, 3), add(today, 9)).ok, true);
+  s = B18.store.get();
+  eq(s.build.nodes[1].planStart, add(today, 3));
+  eq(s.build.nodes[1].planEnd, add(today, 9));
+  eq(B18.actions.setNodePlan('paint', add(today, 3), add(today, 2)).ok, false, '完成早于开始被拒绝');
+  eq(B18.actions.setNodePlan('paint', add(today, 1), add(today, 95)).ok, false, '单节点 > 90 天被拒绝');
+  eq(B18.actions.setNodePlan('paint', add(today, 130), add(today, 131)).ok, false, '超出 +120 天被拒绝');
+  eq(B18.actions.setNodePlan('paint', add(today, -40), add(today, -39)).ok, false, '早于 −30 天被拒绝');
+  eq(B18.actions.setNodePlan('nope', add(today, 1), add(today, 2)).ok, false);
+  eq(B18.actions.setNodePlan('paint', '', '').ok, false);
+  eq(B18.store.get().build.nodes[1].planEnd, add(today, 9), '被拒绝的调整不写状态');
+});
+
+test('v1.5 进度填报：只对施工中节点、1–99 整数；总进度 = 各节点 pct 平均', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  eq(B18.actions.reportNodeProgress('protect', 50, '').ok, false, '未开工节点不能填报');
+  eq(B18.actions.startNode('protect').ok, true);
+  ok(B18.store.get().build.nodes[0].status === 'doing');
+  for (const bad of [0, 100, 60.5, 'x', '', null]) {
+    eq(B18.actions.reportNodeProgress('protect', bad, '').ok, false, '非法进度 ' + String(bad));
+  }
+  eq(B18.store.get().build.nodes[0].progress, 0, '非法值不写状态');
+  eq(B18.actions.reportNodeProgress('protect', 60, ' 基层清理 ').ok, true);
+  let s = B18.store.get();
+  eq(s.build.nodes[0].progress, 60);
+  eq(s.build.progressEntries.length, 1);
+  eq(s.build.progressEntries[0].note, '基层清理');
+  let v = B18.quote.build.view(s);
+  eq(v.nodes[0].pct, 60);
+  eq(v.pct, 20, '60 / 3 = 20');
+  ok(v.entries.some((e) => e.type === 'node_progress' && /60%/.test(e.text)));
+  eq(B18.actions.finishNode('protect').ok, true);
+  s = B18.store.get();
+  eq(s.build.nodes[0].progress, 100);
+  eq(B18.quote.build.view(s).pct, 33, '没有填报时与 done/total 一致');
+  for (const id of ['mat-paint', 'mat-repair']) { B18.actions.orderPurchase(id); B18.actions.receivePurchase(id); B18.actions.acceptPurchase(id); }
+  eq(B18.actions.startNode('paint').ok, true);
+  eq(B18.actions.reportNodeProgress('paint', 60, '').ok, true);
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.nodes[1].pct, 60);
+  eq(v.pct, 53, '(100 + 60 + 0) / 3 = 53');
+  eq(B18.actions.finishNode('paint').ok, true);
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.pct, 67);
+  eq(B18.actions.startNode('final').ok, true);
+  eq(B18.actions.finishNode('final').ok, true);
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.pct, 100);
+  eq(v.done, 3);
+  eq(v.total, 3);
+  ok(v.finishedAt > 0);
+  eq(B18.actions.reportNodeProgress('protect', 50, '').ok, false, '已完成节点不能再填报');
+});
+
+test('v1.5 节点延期：未完成按今天 vs 计划完成日，完成按完成日 vs 计划完成日', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  const today = B18.quote.build.ymd();
+  const add = B18.quote.build.addDays;
+  eq(B18.actions.setNodePlan('protect', add(today, -3), add(today, -1)).ok, true);
+  let v = B18.quote.build.view(B18.store.get());
+  eq(v.nodes[0].lateDays, 1);
+  eq(v.nodes[0].late, true);
+  eq(v.nodes[1].lateDays, 0);
+  eq(v.nodes[1].late, false);
+  for (const id of ['mat-paint', 'mat-repair']) { B18.actions.orderPurchase(id); B18.actions.receivePurchase(id); B18.actions.acceptPurchase(id); }
+  B18.actions.startNode('protect');
+  B18.actions.finishNode('protect');
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.nodes[0].status, 'done');
+  eq(v.nodes[0].lateDays, 1, '今天完成比计划完成日晚 1 天');
+  eq(v.nodes[0].actualEnd, today);
+  eq(v.nodes[0].actualStart, today);
+});
+
+test('v1.5 甘特与 S 曲线：范围含今日、计划线性累计、实际只算今天及以前', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  const today = B18.quote.build.ymd();
+  const add = B18.quote.build.addDays;
+  let v = B18.quote.build.view(B18.store.get());
+  ok(v.gantt.days.indexOf(today) >= 0, '甘特日期范围包含今天');
+  eq(v.gantt.days.length, 5, '默认 1 + 3 + 1 天');
+  eq(v.gantt.todayIndex, 0);
+  eq(v.gantt.rows.length, 3);
+  eq(v.gantt.rows[0].planFrom, 0);
+  eq(v.gantt.rows[0].planTo, 0);
+  eq(v.gantt.rows[1].planFrom, 1);
+  eq(v.gantt.rows[1].planTo, 3);
+  eq(v.gantt.rows[2].planFrom, 4);
+  eq(v.gantt.rows[2].planTo, 4);
+  eq(v.gantt.rows[0].actualFrom, -1);
+  eq(v.gantt.rows[0].actualTo, -1);
+  eq(v.curve.dates.length, 5);
+  deep(v.curve.plan, [33, 44, 56, 67, 100], '计划按节点等权线性累计并向下取整');
+  deep(v.curve.actual, [0, null, null, null, null], '未来日期的实际为 null');
+  eq(v.curve.planToday, 33);
+  eq(v.curve.actualToday, 0);
+  eq(v.curve.delta, -33);
+
+  B18.actions.startNode('protect');
+  B18.actions.reportNodeProgress('protect', 60, '');
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.curve.actualToday, 20, '实际今日 = 60 / 3');
+  eq(v.curve.planToday, 33);
+  eq(v.curve.delta, -13);
+  eq(v.gantt.rows[0].pct, 60);
+  eq(v.gantt.rows[0].actualFrom, 0);
+  eq(v.gantt.rows[0].actualTo, -1, '施工中的节点没有实际结束日');
+  B18.actions.finishNode('protect');
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.curve.actualToday, 33);
+  eq(v.curve.delta, 0);
+  eq(v.gantt.rows[0].actualTo, 0);
+
+  // 150 列上限：最早 −30 天、最晚 +120 天 → 151 天截断为 150 列
+  eq(B18.actions.setNodePlan('protect', add(today, -30), add(today, -30)).ok, true);
+  eq(B18.actions.setNodePlan('final', add(today, 120), add(today, 120)).ok, true);
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.gantt.days.length, 150, '甘特最多 150 列');
+  eq(v.gantt.days[0], add(today, -30));
+  eq(v.gantt.days[149], add(today, 119));
+});
+
+test('v1.5 施工日报：日期/人数/完成内容必填，累计人工工日与设备台班，可删除', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  const today = B18.quote.build.ymd();
+  eq(B18.actions.addDailyReport({ date: '', weather: 'sunny', workers: 2, work: 'x' }).ok, false);
+  eq(B18.actions.addDailyReport({ date: today, weather: 'sunny', workers: '', work: 'x' }).ok, false);
+  eq(B18.actions.addDailyReport({ date: today, weather: 'sunny', workers: 2, work: '  ' }).ok, false);
+  eq(B18.actions.addDailyReport({ date: today, weather: 'sunny', workers: 2.5, work: 'x' }).ok, false);
+  eq(B18.actions.addDailyReport({ date: today, weather: 'sunny', workers: 100, work: 'x' }).ok, false);
+  eq(B18.actions.addDailyReport({ date: today, weather: 'sunny', workers: 2, equipment: -1, work: 'x' }).ok, false);
+  const r1 = B18.actions.addDailyReport({ date: today, weather: 'sunny', trade: ' 油漆工 ', workers: '2', equipment: '1.5', work: ' 成品保护 ', issue: ' 无 ' });
+  eq(r1.ok, true);
+  eq(B18.actions.addDailyReport({ date: today, weather: 'weird', workers: 3, equipment: '', work: '墙面基层处理' }).ok, true);
+  let s = B18.store.get();
+  eq(s.build.reports.length, 2);
+  eq(s.build.reports[0].trade, '油漆工');
+  eq(s.build.reports[0].workers, 2);
+  eq(s.build.reports[0].equipment, 1.5);
+  eq(s.build.reports[0].work, '成品保护');
+  eq(s.build.reports[0].issue, '无');
+  eq(s.build.reports[1].weather, 'other', '未知天气回落为其它');
+  eq(s.build.reports[1].equipment, 0);
+  let v = B18.quote.build.view(s);
+  eq(v.cost.laborDays, 5, '2 + 3 人');
+  eq(v.cost.equipmentShifts, 1.5);
+  eq(v.reports.length, 2);
+  eq(v.entries.filter((e) => e.type === 'daily_report').length, 2);
+  eq(B18.actions.removeDailyReport(r1.id).ok, true);
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.reports.length, 1);
+  eq(v.cost.laborDays, 3);
+  eq(B18.actions.removeDailyReport('nope').ok, false);
+});
+
+test('v1.5 材料消耗：必须已验收入场，累计不能超过采购量，删除后余量恢复', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  const today = B18.quote.build.ymd();
+  eq(B18.actions.addMaterialUse({ purchaseId: 'mat-paint', qty: 5, date: today }).ok, false, '未进场不能登记消耗');
+  eq(B18.actions.orderPurchase('mat-paint').ok, true);
+  eq(B18.actions.receivePurchase('mat-paint').ok, true);
+  eq(B18.actions.addMaterialUse({ purchaseId: 'mat-paint', qty: 5, date: today }).ok, false, '到货未验收仍不能登记');
+  eq(B18.actions.acceptPurchase('mat-paint').ok, true);
+  eq(B18.actions.addMaterialUse({ purchaseId: 'mat-paint', qty: 0, date: today }).ok, false);
+  eq(B18.actions.addMaterialUse({ purchaseId: 'mat-paint', qty: 5, date: '' }).ok, false);
+  eq(B18.actions.addMaterialUse({ purchaseId: 'nope', qty: 5, date: today }).ok, false);
+  const u1 = B18.actions.addMaterialUse({ purchaseId: 'mat-paint', qty: 10, date: today });
+  eq(u1.ok, true);
+  eq(B18.actions.addMaterialUse({ purchaseId: 'mat-paint', qty: 22.01, date: today }).ok, false, '超出剩余 22 被拒绝');
+  eq(B18.actions.addMaterialUse({ purchaseId: 'mat-paint', qty: 22, date: today }).ok, true);
+  let v = B18.quote.build.view(B18.store.get());
+  const paint = v.materialSummary.find((m) => m.id === 'mat-paint');
+  eq(paint.qty, 32);
+  eq(paint.used, 32);
+  eq(paint.left, 0);
+  eq(paint.accepted, true);
+  eq(v.materialUses.length, 2);
+  eq(v.cost.materialCost, 0, '未填单价不计成本');
+  eq(B18.actions.removeMaterialUse(u1.id).ok, true);
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.materialSummary.find((m) => m.id === 'mat-paint').left, 10);
+  eq(B18.actions.removeMaterialUse('nope').ok, false);
+});
+
+test('v1.5 人材机成本：单价可空，未填单价不计成本并列出；成本、余额、占预算比', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  const today = B18.quote.build.ymd();
+  for (const id of ['mat-paint', 'mat-repair']) { B18.actions.orderPurchase(id); B18.actions.receivePurchase(id); B18.actions.acceptPurchase(id); }
+  B18.actions.addDailyReport({ date: today, weather: 'sunny', workers: 2, equipment: 1, work: '成品保护' });
+  B18.actions.addDailyReport({ date: today, weather: 'sunny', workers: 3, equipment: 2, work: '墙面施工' });
+  B18.actions.addMaterialUse({ purchaseId: 'mat-paint', qty: 10, date: today });
+  let v = B18.quote.build.view(B18.store.get());
+  eq(v.cost.budget, 1080);
+  eq(v.cost.laborDays, 5);
+  eq(v.cost.equipmentShifts, 3);
+  eq(v.cost.totalCost, 0);
+  eq(v.cost.hasRates, false);
+  deep(v.cost.missingRates, ['人工', '设备', '墙面涂料'], '有消耗但没单价的列出');
+  eq(B18.actions.setBuildRates({ labor: -1 }).ok, false);
+  eq(B18.actions.setBuildRates({ labor: 1000001 }).ok, false);
+  eq(B18.actions.setBuildRates({ labor: 300, equipment: 500, material: { 'mat-paint': 50 } }).ok, true);
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.cost.laborCost, 1500);
+  eq(v.cost.equipmentCost, 1500);
+  eq(v.cost.materialCost, 500);
+  eq(v.cost.totalCost, 3500);
+  eq(v.cost.remaining, -2420);
+  eq(v.cost.usedPct, 324);
+  deep(v.cost.missingRates, [], '单价齐了不再列缺失');
+  eq(v.cost.hasRates, true);
+  eq(v.rates.labor, 300);
+  ok(!('mat-repair' in v.rates.material), '未填的材料单价不写入视图');
+  eq(B18.actions.setBuildRates({ labor: '', material: { 'mat-paint': '' } }).ok, true);
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.cost.laborCost, 0);
+  eq(v.cost.materialCost, 0);
+  eq(v.cost.totalCost, 1500);
+  ok(v.cost.missingRates.indexOf('人工') >= 0);
+  ok(v.cost.missingRates.indexOf('墙面涂料') >= 0);
+  eq(B18.actions.setBuildRates({ material: { nope: 1 } }).ok, false);
+  eq(v.cost.equipmentCost, 1500, '清空一项单价不影响其它项');
+});
+
+test('v1.5 竣工验收：必须全部节点完成，验收人必填；登记后写入验收人/时间/备注', () => {
+  officialReady();
+  B18.actions.confirmOnsite();
+  eq(B18.actions.acceptBuild({ by: '王女士' }).ok, false, '未完工不能验收');
+  for (const id of ['mat-paint', 'mat-repair']) { B18.actions.orderPurchase(id); B18.actions.receivePurchase(id); B18.actions.acceptPurchase(id); }
+  B18.actions.startNode('protect');
+  B18.actions.finishNode('protect');
+  B18.actions.startNode('paint');
+  B18.actions.finishNode('paint');
+  eq(B18.actions.acceptBuild({ by: '王女士' }).ok, false, '最后一个节点未完成仍不能验收');
+  B18.actions.startNode('final');
+  eq(B18.actions.finishNode('final').ok, true);
+  eq(B18.actions.acceptBuild({ by: '  ' }).ok, false);
+  eq(B18.actions.acceptBuild({ by: ' 王女士 ', note: ' 无遗留问题 ' }).ok, true);
+  let v = B18.quote.build.view(B18.store.get());
+  ok(v.acceptedAt > 0);
+  eq(v.acceptBy, '王女士');
+  eq(v.acceptNote, '无遗留问题');
+  ok(v.entries.some((e) => e.type === 'acceptance' && /王女士/.test(e.text)));
+  eq(B18.actions.acceptBuild({ by: '李工' }).ok, true, '可再次登记，后者覆盖');
+  v = B18.quote.build.view(B18.store.get());
+  eq(v.acceptBy, '李工');
+  eq(v.acceptNote, '');
+});
+
+test('v1.5 存储清洗：v3 → v4 补默认计划；进度/日报/消耗/单价白名单', () => {
+  const at = new Date(2026, 11, 28, 10, 0, 0).getTime();
+  const dirty = {
+    version: 3, templateId: 'official', step: 'updated', scheme: 'cream', onsiteConfirmed: true,
+    order: { code: 'DD-20261228-0001', at: 10, total: 1080 },
+    onsiteInfo: { date: '2026-13-40', weather: 'hail', people: 'x'.repeat(80), startDate: '2027-01-04', evil: 1 },
+    onsiteChecks: { paint: { status: 'ok', note: 'n'.repeat(120), evil: 1 }, nope: { status: 'ok' }, door: { status: 'hacker' }, window: { status: '', note: '' } },
+    onsiteMeasures: [
+      { id: 'om-1', name: '墙面', qty: '32.006', unit: '平方米', note: 'n'.repeat(90), evil: 1 },
+      { id: 'om-1', name: '重复', qty: 1, unit: '项' },
+      { id: 'om-2', name: '', qty: 1, unit: '项' },
+      { id: 'om-3', name: '负', qty: -1, unit: '项' },
+      { id: 'om-4', name: '未知单位', qty: 2, unit: '光年' },
+      null
+    ],
+    onsiteIssues: [
+      { id: 'oi-1', title: '窗边起皮', place: '客厅', level: 'hack', note: 'n'.repeat(200), status: 'weird', at: 5, fixedAt: 9, evil: 1 },
+      { id: 'oi-2', title: '已整改', level: 'urgent', status: 'fixed', fixedAt: 7 },
+      { id: 'oi-3', title: '', status: 'open' },
+      { id: 'oi-1', title: '重复' }
+    ],
+    onsiteSign: { owner: 'o'.repeat(50), inspector: '李工', agreed: 'yes', evil: 1 },
+    build: {
+      code: 'SG-20261228-0002', at: at, orderCode: 'DD-20261228-0001', finishedAt: 0,
+      nodes: [
+        { id: 'protect', status: 'done', startedAt: 1, doneAt: 2 },
+        { id: 'paint', status: 'doing', progress: 88.6, planStart: '2026-12-29', planEnd: '2026-12-30' },
+        { id: 'final', status: 'todo', progress: 120 }
+      ],
+      purchase: [
+        { id: 'mat-paint', rowId: 'paint', material: '墙面涂料', qty: 32, unit: '平方米', nodeId: 'paint', source: '墙面涂刷', status: 'accepted', acceptedAt: 3, arrivedQty: 32 }
+      ],
+      progressEntries: [
+        { id: 'pe-1', nodeId: 'paint', pct: '60', note: ' ok ', at: 6, evil: 1 },
+        { id: 'pe-2', nodeId: 'paint', pct: 100 },
+        { id: 'pe-3', nodeId: 'nope', pct: 50 },
+        { id: 'pe-4', nodeId: 'paint', pct: 0 },
+        { id: '', nodeId: 'paint', pct: 10 }
+      ],
+      reports: [
+        { id: 'rp-1', date: '2026-12-28', weather: 'sunny', trade: '油漆工', workers: '2', equipment: '1.55', work: '基层处理', issue: '', at: 7, evil: 1 },
+        { id: 'rp-2', date: '2026-12-28', weather: 'hack', workers: 300, equipment: 120, work: '' },
+        { id: 'rp-3', date: '2026-12-28', weather: 'hack', workers: 300, equipment: 120, work: '有内容' }
+      ],
+      materialUses: [
+        { id: 'mu-1', purchaseId: 'mat-paint', qty: '10', date: '2026-12-28', at: 8, evil: 1 },
+        { id: 'mu-2', purchaseId: 'nope', qty: 1 },
+        { id: 'mu-3', purchaseId: 'mat-paint', qty: -1 }
+      ],
+      rates: { labor: '300.5', equipment: -5, material: { 'mat-paint': '50', nope: 1, 'mat-repair': 'x' } }
+    }
+  };
+  const B = boot(makeStorage({ [key]: JSON.stringify(dirty) }));
+  const s = B.store.get();
+  eq(s.version, 4);
+  deep(s.onsiteInfo, { date: '', weather: '', people: 'x'.repeat(40), startDate: '2027-01-04' }, '非法日期/天气清空、人员截断 40');
+  ok(!('evil' in s.onsiteInfo));
+  deep(s.onsiteChecks, { paint: { status: 'ok', note: 'n'.repeat(80) } }, '只保留已知核查项、白名单状态与 80 字备注');
+  deep(s.onsiteMeasures.map((m) => m.id), ['om-1', 'om-4']);
+  eq(s.onsiteMeasures[0].qty, 32.01);
+  eq(s.onsiteMeasures[0].note.length, 60);
+  eq(s.onsiteMeasures[1].unit, '项');
+  ok(!('evil' in s.onsiteMeasures[0]));
+  deep(s.onsiteIssues.map((i) => i.id), ['oi-1', 'oi-2']);
+  eq(s.onsiteIssues[0].level, 'normal');
+  eq(s.onsiteIssues[0].status, 'open');
+  eq(s.onsiteIssues[0].fixedAt, 0);
+  eq(s.onsiteIssues[0].note.length, 120);
+  eq(s.onsiteIssues[1].status, 'fixed');
+  eq(s.onsiteIssues[1].fixedAt, 7);
+  deep(s.onsiteSign, { owner: 'o'.repeat(30), inspector: '李工', agreed: false });
+  deep(s.build.nodes.map((n) => n.planStart), ['2026-12-28', '2026-12-29', '2026-12-31'], '缺失计划从生成日按目录工期顺延');
+  deep(s.build.nodes.map((n) => n.planEnd), ['2026-12-28', '2026-12-30', '2026-12-31']);
+  eq(s.build.nodes[0].progress, 100, 'done 节点进度补 100');
+  eq(s.build.nodes[1].progress, 89, 'doing 节点进度四舍五入并限 0–99');
+  eq(s.build.nodes[2].progress, 0, 'todo 节点进度清零');
+  eq(s.build.progressEntries.length, 1);
+  eq(s.build.progressEntries[0].pct, 60);
+  eq(s.build.progressEntries[0].note, 'ok');
+  ok(!('evil' in s.build.progressEntries[0]));
+  deep(s.build.reports.map((r) => r.id), ['rp-1', 'rp-3']);
+  eq(s.build.reports[0].workers, 2);
+  eq(s.build.reports[0].equipment, 1.6);
+  eq(s.build.reports[1].weather, 'other');
+  eq(s.build.reports[1].workers, 0);
+  eq(s.build.reports[1].equipment, 0);
+  eq(s.build.materialUses.length, 1);
+  eq(s.build.materialUses[0].qty, 10);
+  ok(!('evil' in s.build.materialUses[0]));
+  eq(s.build.rates.labor, 300.5);
+  eq(s.build.rates.equipment, null);
+  deep(s.build.rates.material, { 'mat-paint': 50 });
+  const v = B.quote.build.view(s);
+  eq(v.pct, 63, '(100 + 89 + 0) / 3 = 63');
+  eq(v.cost.budget, 1080);
+  eq(v.cost.laborDays, 2, '清洗后的日报仍计入工日：2 + 0');
+  eq(v.reports.length, 2);
 });
 
 console.log('\n' + passed + ' test groups passed, ' + assertions + ' assertions.');

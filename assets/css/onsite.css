@@ -297,3 +297,78 @@
   .onsite-sketch-row { grid-template-columns: 1fr; }
   .check-row { flex-wrap: wrap; }
 }
+
+/* v1.5 · 现场核查扩展区（信息 / 核查表 / 实测 / 待整改 / 双方确认 / 可打印核查单） */
+.onsite-info, .onsite-checks, .onsite-measures, .onsite-issues, .onsite-sign, .onsite-report { padding: 20px 22px 22px; }
+.onsite-info-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 12px; }
+.onsite-info-addr { margin-top: 10px; }
+.onsite-check-table { list-style: none; margin: 4px 0 10px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.onsite-check { display: grid; grid-template-columns: minmax(0, 1.1fr) auto minmax(0, .8fr); gap: 8px 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper-2); }
+.onsite-check.is-set { border-color: #cfdfd5; background: #f6faf7; }
+.onsite-check.is-fix { border-color: #e6c3a9; background: #fbf3ec; }
+.onsite-check-main strong { display: block; font-size: 14px; line-height: 1.45; }
+.onsite-check-main small { display: block; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.onsite-check-opts { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.check-opt { border: 1px solid var(--line-strong); background: var(--paper); color: var(--ink-2); border-radius: 999px; padding: 3px 10px; font-size: 12.5px; line-height: 1.5; cursor: pointer; }
+.check-opt:hover { border-color: var(--brand); color: var(--brand-600); }
+.check-opt.is-active { background: var(--brand); border-color: var(--brand); color: #fffdf9; font-weight: 600; }
+.check-opt.is-fix.is-active { background: var(--clay); border-color: var(--clay); }
+.onsite-check-note { min-height: 34px; padding: 4px 10px; font-size: 12.5px; }
+.onsite-inline-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 6px; }
+.onsite-inline-form .b18-input { min-height: 36px; padding: 5px 10px; font-size: 13px; flex: 1 1 120px; min-width: 0; }
+.onsite-inline-form .measure-qty-input { flex: 0 1 90px; }
+.onsite-inline-form .measure-unit-select { flex: 0 1 92px; }
+.onsite-inline-form .issue-place-input { flex: 0 1 110px; }
+.onsite-inline-form .issue-level-select { flex: 0 1 90px; }
+.onsite-inline-form .b18-btn { flex: none; }
+.measure-list, .issue-list { list-style: none; margin: 4px 0 10px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.measure-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper-2); font-size: 13.5px; }
+.measure-name { font-weight: 600; }
+.measure-qty { color: var(--brand-600); font-weight: 600; }
+.measure-note { color: var(--muted); font-size: 12.5px; }
+.measure-remove, .issue-remove { margin-left: auto; padding: 0; border: 0; background: transparent; color: var(--clay); font-size: 12.5px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.issue-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper-2); }
+.issue-row--fixed { opacity: .82; background: #f6faf7; border-color: #cfdfd5; }
+.issue-main { flex: 1 1 220px; min-width: 0; }
+.issue-main strong { display: block; font-size: 14px; line-height: 1.5; }
+.issue-meta { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.issue-level { color: var(--clay); font-weight: 600; }
+.issue-toggle { flex: none; }
+.onsite-sign-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; }
+.onsite-agree { display: flex; align-items: flex-start; gap: 8px; margin-top: 12px; font-size: 13.5px; line-height: 1.6; color: var(--ink-2); cursor: pointer; }
+.onsite-agree input { margin-top: 5px; flex: none; }
+.onsite-report { border: 1px solid var(--line-strong); background: #fffdf9; }
+.onsite-report-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.onsite-report-head h2 { margin: 0; font-family: var(--font-serif); font-size: 24px; }
+.onsite-report-meta { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px; margin: 0 0 10px; }
+.onsite-report-meta div { min-width: 0; }
+.onsite-report-meta dt { color: var(--muted); font-size: 11.5px; letter-spacing: .04em; }
+.onsite-report-meta dd { margin: 0; font-size: 13px; line-height: 1.6; word-break: break-word; }
+.onsite-report h3 { margin: 12px 0 4px; font-size: 13px; color: var(--clay); letter-spacing: .06em; }
+.report-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.report-list li { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; line-height: 1.7; border-bottom: 1px dotted var(--line); padding: 2px 0; }
+.report-list li span { flex: 1 1 160px; min-width: 0; }
+.report-list li b { flex: none; color: var(--brand-600); }
+.report-list li em { flex: 1 1 100%; font-style: normal; color: var(--muted); font-size: 12.5px; }
+.report-empty { color: var(--muted); }
+.onsite-report-sign { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.onsite-report-sign span { display: block; color: var(--muted); font-size: 11.5px; }
+.onsite-report-sign b { font-size: 13.5px; font-weight: 600; word-break: break-word; }
+.onsite-report-foot { margin: 10px 0 0; color: var(--muted); font-size: 12px; }
+@media (max-width: 760px) {
+  .onsite-info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .onsite-check { grid-template-columns: 1fr; }
+  .onsite-report-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .onsite-report-sign { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .onsite-info-grid, .onsite-sign-grid { grid-template-columns: 1fr; }
+  .onsite-inline-form .b18-input { flex: 1 1 100%; }
+  .onsite-inline-form .b18-btn { width: 100%; }
+}
+@media print {
+  .screen-onsite .b18-pager { display: none !important; }
+  .screen-onsite > .onsite-page > *:not(.onsite-report) { display: none !important; }
+  .onsite-report { display: block !important; border: 0 !important; padding: 0 !important; box-shadow: none !important; }
+  .onsite-report .no-print { display: none !important; }
+}

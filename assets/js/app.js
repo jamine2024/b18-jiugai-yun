@@ -19,6 +19,37 @@
     return i < 0 ? 0 : i;
   }
 
+  function screenIndex(id) {
+    for (var i = 0; i < B18.SCREEN_LIST.length; i++) {
+      if (B18.SCREEN_LIST[i].id === id) return i;
+    }
+    return -1;
+  }
+
+  function truncate(s, n) {
+    s = String(s == null ? '' : s);
+    return s.length > n ? s.slice(0, n) + '…' : s;
+  }
+
+  // v1.5：每屏统一注入「← 上一步：<上一屏>」+「↺ 回退」（多步撤销）。
+  // 上一步按固定 7 屏顺序（不依赖浏览器历史）；knowledge 是第一屏，不渲染 prev。
+  function renderPager(section, id) {
+    var idx = screenIndex(id);
+    var prev = idx > 0 ? B18.SCREEN_LIST[idx - 1] : null;
+    var info = B18.store.undoInfo();
+    var html = '<div class="b18-pager no-print" data-b18-pager>' +
+      (prev
+        ? '<a class="b18-pager-btn b18-pager-prev" data-pager="prev" href="#/' + prev.id + '">← 上一步：' + ui.esc(prev.label) + '</a>'
+        : '<span class="b18-pager-hint">第 1 步 · ' + ui.esc(screenDef(id).label) + '</span>') +
+      '<button type="button" class="b18-pager-btn b18-pager-undo" data-action="undo"' + (info.depth ? '' : ' disabled') + '>' +
+        '<span class="b18-pager-undo-ico" aria-hidden="true">↺</span>' +
+        '<span class="b18-pager-undo-text">' + (info.depth ? '回退：' + ui.esc(truncate(info.label, 24)) : '暂无可回退') + '</span>' +
+        (info.depth > 1 ? '<span class="b18-pager-depth">可回退 ' + info.depth + ' 步</span>' : '') +
+      '</button>' +
+    '</div>';
+    section.insertAdjacentHTML('afterbegin', html);
+  }
+
   function renderStepper(activeId, state) {
     if (!stepper) return;
     var doneIdx = stepIndex(state.step);
@@ -107,6 +138,8 @@
       section.innerHTML = '<div class="b18-card b18-note">页面出了点问题，请点右上角「重置」后重试。</div>';
     }
 
+    renderPager(section, id);
+
     if (lastScreen !== id) {
       lastScreen = id;
       window.scrollTo(0, 0);
@@ -115,6 +148,15 @@
 
   function bindGlobal() {
     document.addEventListener('click', function (e) {
+      var undoBtn = e.target.closest ? e.target.closest('[data-action="undo"]') : null;
+      if (undoBtn) {
+        e.preventDefault();
+        if (undoBtn.disabled) return;
+        var res = B18.actions.undo();
+        if (res && res.ok) ui.toast('已回退：' + res.label + (res.remaining ? '（还可回退 ' + res.remaining + ' 步）' : ''));
+        else ui.toast((res && res.error) || '没有可回退的操作。', 'error');
+        return;
+      }
       var restore = e.target.closest ? e.target.closest('[data-restore-official]') : null;
       if (restore) {
         e.preventDefault();
