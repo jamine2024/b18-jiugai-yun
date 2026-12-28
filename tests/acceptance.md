@@ -174,3 +174,10 @@
 
 - node tests/calc.test.js → 45 test groups passed, 692 assertions.
 - node tests/e2e.mjs → 278 checks, 0 failed（无外部网络请求；控制台零错误；375px 无横向溢出）
+
+## 发布与线上验收（feat/v13-scope-style）
+
+- 功能提交：`866ea41`（v1.3：新增改造范围屏与风格 → 配色，演示参考区间只读不进合计）。
+- 推送：`feat/v13-scope-style` 与 `main` 均指向 `866ea41`（main 为 fast-forward，无强推）。
+- 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **278 checks, 0 failed**（2026-12-28，GitHub Pages 已切到新版本后实测；无站外请求、控制台零错误）。
+- 合并后本地复跑：`node tests/calc.test.js` → 45 组 / 692 条断言；`node tests/e2e.mjs` → 278 条检查，0 失败。
