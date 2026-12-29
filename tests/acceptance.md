@@ -596,3 +596,53 @@
 - GitHub Pages 已上线：`assets/js/contract.js` 返回 `B18.version = '1.10.0'`（前 5 次轮询仍是 1.9.1 缓存，约 60 秒后生效）；`assets/js/roles.js` 含 `staffAction` / `refreshOrder`；`assets/js/admin.js` 含 `onsiteEditorHtml` / `recordsHtml` / `data-admin-flow`；`docs/flow-manual.html` HTTP 200；`admin.html` HTTP 200。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **517 checks, 0 failed**（静态托管无后端 → 本地演示模式；含 v1.10 的 ¥0 下单拒绝 + refreshOrder 按钮断言；无站外请求、控制台零错误）。
 - 收尾提交：本验收记录紧随 `1c63c9a`。
+
+## v1.11 验收记录（客户验收 / 可修改 / 点选预设 / 下一步引导）
+
+验收对象：`F:\ai现代商贸比赛\b18-jiugai-yun`（`main`，功能提交 `cdd821e`）
+版本：1.11.0（`assets/js/contract.js` / `package.json` / `/api/health` 同源）；`state.version` 仍为 5；本机 8787 引擎热重载后 `/api/health` → `{"ok":true,"name":"b18-jiugai-yun","version":"1.11.0"}`。
+
+### 改动范围
+
+- `assets/js/actions.js`：新增 `confirmNodeAccept / rejectNodeAccept / confirmBuildAccept / rejectBuildAccept / setNodeNote / updateSiteMeasure / updateSiteIssue / updateDailyReport / updateMaterialUse / updateJournal / updateContract / revokeContract`；`acceptBuild` 改为「提交竣工验收申请」（要求 12 道工序全部完成且每道 `acceptAt>0`）；`createContract` 写入 `terms`（默认 5 条）与 `note`。全部在同一个 `B18.actions` + `guard()` 角色守卫里，服务端 `/api/actions`、`/api/guest/actions` 同构执行。
+- `assets/js/roles.js`：`ACTIONS` 新增客户专属 `confirmNodeAccept / rejectNodeAccept / confirmBuildAccept / rejectBuildAccept`（admin 不可代做）；`setNodeNote / updateSiteMeasure / updateSiteIssue / updateDailyReport / updateMaterialUse / updateJournal` 给 manager（admin 代行）；`updateContract / revokeContract` 给 sales（admin 代行）。
+- `assets/js/store.js`：`cleanContract` 白名单加 `terms`（≤8 条、每条 ≤200）/ `note`（≤200）；`cleanBuild` 节点加 `note / acceptAt / acceptBy / acceptNote / rejectNote`，施工单加 `acceptAppliedAt / acceptedBy / acceptConfirmNote / acceptRejectNote`。
+- `assets/js/calc.js`：`buildView` 节点加 `note / acceptAt / acceptBy / acceptNote / rejectNote / waitingAccept / accepted`；`todo` 节点上一道已 done 但未验收 → `reasons` 加「等客户确认「X」验收」→ `ready=false`；视图加 `acceptAppliedAt / acceptedBy / acceptConfirmNote / acceptRejectNote / acceptQueue / allNodesAccepted`（旧数据 `acceptedAt>0` 无 `acceptedBy` 回落 `acceptBy`）；导出 `B18.quote.contractTerms`。
+- `assets/js/catalog.js`：新增 `PRESETS`（18 组约 80 条演示文案）并导出 `B18.catalog.PRESETS`。
+- `assets/js/pick.js`（新文件，两端共用，不进服务端引擎）：`B18.pick.field / bind / close / presets`；点输入框或 ▾ 在页面顶层弹选项（`[data-pick-menu]` → `[data-pick-value]`），点选写回输入框并派发 `input + change`（冒泡）→ 各屏既有 change 委托自动保存；仍可手打；disabled 不弹。
+- `assets/js/admin.js`：`CAN / ACTION_LABEL / MATRIX` 补新动作；`onAction` 接线 `setNodeNote / updateSiteMeasure / updateSiteIssue / updateDailyReport / updateMaterialUse / updateJournal / saveContractEdit / revokeContract` 与新的 acceptBuild 文案；`onsiteEditorHtml` 实测 / 待整改行内「修改」details + 点选输入；`recordsHtml` 日报 / 消耗 / 日志行内「修改」+ 点选输入；③ 节点 `data-node-accept` 徽标 / 客户验收信息 / 退回原因 / 节点备注输入（`data-node-note`，change 自动保存 + 保存按钮）；② 合同条款列表 `data-contract-terms` + `data-contract-note` + `data-contract-edit` 修改表单（甲乙方 / 地址 / 内容 / 金额 / 日期 / 工期 / 4 期付款比例 / 条款 textarea / 补充说明；只提交与原值不同的字段）+「撤回重签」；⑤ 竣工验收 `data-accept-state` = todo / waiting-nodes / ready / submitted / rejected / accepted；`data-admin-next` 下一步引导条（`nextStepOf / nextStepHtml / jumpToCard`）+ 4 步条 `data-flow-jump`；预约详情确定后 `data-appt-next` 去工地进度；`nodeBlockReason` 加「等客户确认「X」验收」；`render()` 关闭 pick 弹层，`boot()` 绑定 pick。
+- `assets/js/screens/build.js`：顶部新卡（在 `[data-build-panel]` 之外，客户可点）：`data-build-accept-queue`（待您验收：节点 / 完成时间 / 节点备注 / 上次退回 / `[data-accept-note]` 点选验收备注 / `confirm-node-accept` / `reject-node-accept`）、`data-accept-final`（applied / accepted / pending-submit，`[data-accept-final-note]`、`confirm-build-accept` / `reject-build-accept`）、`data-build-next` 引导条（`data-build-next-jump` 滚动）；节点徽标分「已完成 · 待客户验收」「客户已验收」，节点行显示备注 / 验收人 / 退回原因；时间线同步；`acceptBlock` 改两段文案（提交人 / 申请备注 / 等待客户确认 / 全部节点完成但待验收）；`bind()` 绑定验收与跳转并 `B18.pick.bind(root)`；日报 / 日志 / 提交人 / 申请备注改点选输入。
+- `assets/js/screens/contract.js`：`contractTerms(c)` 优先用 `c.terms`，旧合同回落默认 5 条；显示 `data-contract-terms` 与 `data-contract-note`；`draft()` 带 `terms / note`。
+- `assets/js/screens/onsite.js`：在场人员 / 核查表备注 / 实测项目与备注 / 待整改描述 · 位置 · 备注 / 双方确认姓名改点选输入（id 与 data-* 保持）。
+- `assets/js/screens/appointment.js`：上门地址 / 联系人 / 备注改点选输入（`name` 保留）。
+- `assets/js/app.js`：每屏 render 后调用 `B18.pick.bind(section)`（document 级委托只绑一次）。
+- `assets/css/base.css`：`.pick / .pick-btn / .pick-menu / .pick-opt`（顶层 fixed 菜单、手机不溢出）；`assets/css/build.css`：`.build-next / .build-accept-queue / .accept-queue* / .build-accept-final / .node-note / .node-accepted / .node-rejected / .tl-accept`；`assets/css/admin.css`：`.admin-next / .is-guide-target / .admin-row-edit / .admin-terms / .admin-contract-edit / .admin-node-note* / .admin-flow li[data-flow-jump]`。
+- `index.html`（ui.js 之后）、`admin.html`（catalog.js 之后）引入 `assets/js/pick.js`。
+- 文档：README、docs/backend.md、docs/one-page.html、docs/flow-manual.html（新增第 11 节 v1.11 增量，目录 11 条）。
+
+### 验收点
+
+- [x] 客户逐节点验收门禁：节点完成（`done` 且 `acceptAt=0`）→ 下一道工序 `ready=false`、管理端 startNode 禁用、原因「等客户确认「X」验收」；客户 `confirmNodeAccept` 写 `acceptAt / acceptBy / acceptNote`（缺省用预约联系人）后才解锁；`rejectNodeAccept` 原因必填、节点回 `doing` / `doneAt=0` / 进度 80% / 施工项清空 / `rejectNote`，返工后再完成可重新验收
+- [x] 竣工验收两段：12 道工序未全部验收 → `acceptBuild` 拒绝（「还有 n 道工序等待客户验收：…」）；提交申请写 `acceptAppliedAt / acceptBy / acceptNote` 而 `acceptedAt` 仍为 0；客户 `confirmBuildAccept` 才写 `acceptedAt / acceptedBy / acceptConfirmNote`；客户 `rejectBuildAccept`（原因必填）清申请写 `acceptRejectNote`、可重新提交；客户确认后不能再改申请 / 不能退回；管理员不能代做客户验收动作（403）
+- [x] 合同草稿可修改 / 撤回：`updateContract` 金额 → 重算大写与各期付款金额（不改 `order.total`）；只改日期 → 工期按日期差 +1；`payPlan` 合计必须 100%；`terms` 1–8 条非空；`revokeContract` 仅草稿可撤；生效后 `updateContract / revokeContract` 都返回「已生效」
+- [x] 已录入事项修改：实测 / 待整改（出具核查单后锁定，撤回后可改）/ 日报 / 消耗（排除自身累计不超采购量）/ 日志 / 节点备注，越权与非法入参不改状态
+- [x] 点选预设：18 组预设；点输入框 → 顶级菜单 → 点一条写回输入框并派发 change（管理端节点备注 change 自动保存成功；客户验收备注点选后确认写入 state）；仍可手打；disabled 不弹
+- [x] 下一步引导：管理端 `data-admin-next` 按状态派生 + `data-next-jump` 高亮滚动；4 步条 4 个 `data-flow-jump`；预约详情 `data-appt-next`；客户端 `data-build-next`（待您验收 / 待确认竣工验收 / 已确认）
+- [x] 375 宽无横向溢出；控制台零错误、无外部请求
+- [x] 手册 docs/flow-manual.html（Chrome headless + CDP）：标题 v1.11、11 个章节、目录 11 条链接零坏链、正文 15.5px、1440 / 375 无横向溢出、滚动到第 4 节目录高亮跟随、打印 PDF 1047 KB、打印隐藏目录
+
+### 自动化结果（2026-12-29 本机）
+
+- `node tests/calc.test.js` → **96 test groups passed, 2329 assertions.**（新增 v1.11 六组；既有 v1.4 / v1.5 门禁与验收用例按「客户验收后才可开下一道」改写）
+- `node tests/api.test.js` → **12 api test groups passed, 694 assertions.**（施工组走完 12 道工序 + 访客 `/api/guest/actions confirmNodeAccept` + `acceptBuild` 申请 + `confirmBuildAccept` 确认；管理员调客户验收动作 403；管理员代行 updateContract / setNodeNote / updateJournal；持久化校验 acceptedBy / 12 个 acceptAt）
+- `node tests/e2e.mjs`（本地 file://）→ **569 checks, 0 failed.**（新增 v1.11 段：预约页地址 / 联系人点选预设；合同条款 / 补充说明修改后在客户合同页渲染；完成节点 → 待您验收卡 + 下一步引导 → 点选验收备注 → 确认 / 退回返工 → 返工 → 重新验收；竣工验收提交 → 退回 → 重新提交 → 客户确认；`walkNodes` 每完成一个节点由客户验收后再开下一道）
+- `node tests/admin.e2e.mjs`（真后端 + Chrome headless）→ **153 checks, 0 failed.**（新增：完成后徽标「待客户验收」+ 下一步引导 + 下一道不可开工 → 访客 API 验收后解锁；合同草稿「修改合同」保存补充说明与条款；节点备注点选预设 change 自动保存；⑥ 施工日志行内修改 → 回退先撤修改、再撤节点备注、再撤新增日志）
+
+### 发布与线上验收
+
+- 功能提交：`cdd821e`（v1.11：客户逐节点验收与竣工验收两段 + 合同草稿/已录入事项可改 + 点选预设录入 + 下一步引导（客户系统/管理端），27 files，+2257 / −142）。
+- 推送：`origin/main` 由 `dc4f575` fast-forward 到 `cdd821e`（`git ls-remote origin refs/heads/main` = `cdd821e73411d84efd1a41dba4523ac06d5ab5d7` = 本地 HEAD）。
+- 本机 8787：引擎按 mtime 热重载，不重启即返回 `{"ok":true,"name":"b18-jiugai-yun","version":"1.11.0","engineAt":1798498937061}`。
+- GitHub Pages：轮询 `assets/js/contract.js` → `B18.version = '1.11.0'`、`assets/js/pick.js` HTTP 200（前 7 次轮询仍是 1.10.0 缓存，约 50 秒后生效）。
+- 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **569 checks, 0 failed**（静态托管无后端 → 本地演示模式；无站外请求、控制台零错误）。
+- 收尾提交：本验收记录紧随 `cdd821e`。
