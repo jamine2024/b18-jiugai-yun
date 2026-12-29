@@ -214,7 +214,7 @@ node server/server.js        # 或 npm start；默认 http://127.0.0.1:8787/
 ```
 
 - 客户系统：<http://127.0.0.1:8787/>（免登录，自动进入共用「访客」）
-- 管理系统：<http://127.0.0.1:8787/admin.html>（独立员工账号：`sales` 装修业务员 · 李顾问 / `manager` 工程管家 · 张工 / `admin` 管理员，密码都是 `b18demo`；v1.10 起 `admin` 可代行装修业务员 / 工程管家的全部业务动作，客户动作仍只能由客户系统访客做）
+- 管理系统：<http://127.0.0.1:8787/admin.html>（独立员工账号：`sales` 装修业务员 · 李顾问 / `manager` 工程管家 · 张工 / `admin` 管理员，密码都是 `b18demo`；登录卡下方三个角色按钮点一下自动把对应账号和演示密码填入输入框，再点「登录管理系统」提交；v1.10 起 `admin` 可代行装修业务员 / 工程管家的全部业务动作，客户动作仍只能由客户系统访客做）
 - 核对版本：<http://127.0.0.1:8787/api/health> 返回 `{ ok, name, version, engineAt }` —— `version` 是引擎里加载的 `B18.version`（应与 `assets/js/contract.js` 一致），`engineAt` 是脚本最近一次重编译的时间戳；改完前端脚本不用重启后端（`server/engine.js` 按 mtimeMs + size 热重载）
 - 环境变量：`PORT`（默认 8787）、`HOST`（默认 127.0.0.1）、`B18_DB`（默认 `server/data/b18.db`，SQLite 文件，已加入 `.gitignore`）。
 
