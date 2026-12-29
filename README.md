@@ -207,6 +207,8 @@ python -m http.server 8080
 
 打开 <http://localhost:8080/>。状态保存在 `localStorage`（键由 `assets/js/contract.js` 定义，v5 自动迁移 v1–v4 旧状态）；刷新不丢；右上角「重置」清空并回到官方初始态。页头角色条可切换 客户 / 装修业务员 / 工程管家 三种演示角色；页面不发起任何外部网络请求。
 
+管理系统 `admin.html` 在纯静态下同样可用：打开 <http://localhost:8080/admin.html>（或 GitHub Pages 上的 `/admin.html`）。点登录卡下方三个角色按钮会自动把对应账号和演示密码填入输入框，再点「登录管理系统」；没有 `/api` 后端时由 `assets/js/admin-local.js` 用同一套前端引擎 + `localStorage` 在浏览器里执行登录与动作，订单状态与客户系统「本地演示」共用一份，登录会话与操作动态保存在本机浏览器（`localStorage`），登录卡和顶栏会显示「纯静态演示」标记。有 Node 后端时管理端仍走 `/api/*`，角色与动作由服务端复核。
+
 ### B. 带演示后端（Node ≥ 22.5，零 npm 依赖）
 
 ```powershell
@@ -297,6 +299,7 @@ node tests/calc.test.js         # 数据 / 状态 / 角色（96 组 / 2329 条�
 node tests/api.test.js          # 演示后端 API（12 组 / 694 条断言）
 node tests/e2e.mjs              # 客户系统全链路（569 条检查，file:// 本地模式）
 node tests/admin.e2e.mjs        # 管理系统（含点选预设 / 合同修改 / 客户验收）+ 客户系统联机模式（153 条检查，真后端 + Chrome headless）
+node tests/admin-static.e2e.mjs # 管理系统纯静态演示模式（只托管静态文件、无 /api 后端 + Chrome headless，28 条检查）
 # 或：npm test · npm run test:api · npm run test:e2e · npm run test:admin
 ```
 
@@ -358,7 +361,7 @@ node tests/admin.e2e.mjs        # 管理系统（含点选预设 / 合同修改 
 
 ## 部署
 
-前端是纯静态站，GitHub Pages 从 `main` 根目录发布：<https://jamine2024.github.io/b18-jiugai-yun/>。任何静态托管（Cloudflare Pages / Netlify / 对象存储 / 内网静态服务器）均可直接使用仓库根目录（本地演示模式，角色条可切换）。演示后端与联机版 `/admin.html` 需要 Node ≥ 22.5：在装有 Node 的机器或服务器上 `npm start`（`server/` 会同时托管静态文件与 `/api/*`）。
+前端是纯静态站，GitHub Pages 从 `main` 根目录发布：<https://jamine2024.github.io/b18-jiugai-yun/>。任何静态托管（Cloudflare Pages / Netlify / 对象存储 / 内网静态服务器）均可直接使用仓库根目录：客户系统是本地演示模式（角色条可切换），管理系统 `/admin.html` 是纯静态演示模式（浏览器内同构引擎 + `localStorage`，无需后端也能登录与操作）。演示后端、SQLite 持久化与联机模式仍需要 Node ≥ 22.5：在装有 Node 的机器或服务器上 `npm start`（`server/` 会同时托管静态文件与 `/api/*`）。
 
 ## 设计决策
 
