@@ -646,3 +646,11 @@
 - GitHub Pages：轮询 `assets/js/contract.js` → `B18.version = '1.11.0'`、`assets/js/pick.js` HTTP 200（前 7 次轮询仍是 1.10.0 缓存，约 50 秒后生效）。
 - 线上复跑：`B18_E2E_URL=https://jamine2024.github.io/b18-jiugai-yun/ node tests/e2e.mjs` → **569 checks, 0 failed**（静态托管无后端 → 本地演示模式；无站外请求、控制台零错误）。
 - 收尾提交：本验收记录紧随 `cdd821e`。
+
+### 补充复测（v1.11 第二轮）
+
+- 四套测试再跑一遍：`tests/calc.test.js` 96 组 / 2329 条断言；`tests/api.test.js` 12 组 / 694 条断言；`tests/admin.e2e.mjs` 153 条检查；`tests/e2e.mjs`（本地 file://）569 条检查 —— 全部通过、0 failed。
+- 本机 8787 只读冒烟：`/api/health` → `1.11.0`（engineAt 1798498937061）；`assets/js/pick.js` / `screens/build.js` / `admin.js` / `docs/flow-manual.html` / `assets/css/admin.css` / `assets/css/build.css` 均 200；`index.html` 在 ui.js 之后、`admin.html` 在 admin.js 之前引入 pick.js。无头 Chrome 加载 `http://127.0.0.1:8787/#/build`：联机模式、身份 guest/customer、`B18.pick.field` 存在；加载 `/admin.html`：登录卡正常、`B18.pick.field` 存在；控制台除登录页探测 `/api/auth/me` 的预期 401（admin.e2e 同口径忽略）外无错误。
+- `docs/one-page.html`（无头 Chrome 离线打开）：含 `v1.11` 与 `1.11.0`、无 U+FFFD、无外链脚本 / 样式（0 个）、1440 宽与 375 宽均无横向溢出。
+- GitHub Pages 资源抽样（带时间戳绕过缓存）：`pick.js / admin.js / screens/build.js / actions.js / css/base.css / docs/flow-manual.html / docs/one-page.html` 均 200；`index.html` 与 `admin.html` 均已引入 pick.js；`actions.js` 含 12 个 v1.11 新函数（confirmNodeAccept / rejectNodeAccept / confirmBuildAccept / rejectBuildAccept / updateSiteMeasure / updateSiteIssue / updateDailyReport / updateMaterialUse / updateJournal / setNodeNote / updateContract / revokeContract）；`admin.js` 含 `data-admin-next / data-contract-edit / data-node-accept / data-edit-journal / saveContractEdit / nextStepOf`；`screens/build.js` 含 `data-build-accept-queue / data-accept-final / data-build-next / confirm-node-accept / confirm-build-accept`。
+- 本轮复测只改验收记录，不改业务代码。
